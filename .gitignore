@@ -1,0 +1,39 @@
+# 构建产物（可随时重建）
+/build/
+/build-c7/
+/build-*/
+/cmake-build-*/
+
+# 发布包与上传副本
+/dist/
+/*.tar.gz
+/*.sha256
+
+# 生成的大文件与验收截图（工具可重建）
+/bench/
+/artifacts/
+
+# 本地缓存/编辑器/系统杂项
+__pycache__/
+*.py[cod]
+*.log
+*.user
+.cache/
+.vscode/
+.idea/
+.DS_Store
+
+# CI 运行时生成的基线镜像标签
+.svedit-builder-image
+
+# 本机私有备注（含个人环境与交付偏好，不入库）
+/AGENTS.local.md
+
+# 本机工作记录（2026-10-31 模块图布局升级），不入库
+/工作记录-20261031.md
+
+# 本机协作代理的项目记忆与中间数据，不入库
+/.workbuddy/
+
+# 本机宣传素材与中间产物，不入库
+/marketing/

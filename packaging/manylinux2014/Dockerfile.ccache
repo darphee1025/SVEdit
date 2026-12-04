@@ -1,0 +1,36 @@
+# 在 Qt5 基线镜像上加装 ccache 的薄层镜像。
+#
+# 为什么单独一层：Qt5 基线镜像的哈希取自 packaging/manylinux2014/Dockerfile 与
+# build_qt5.sh，内容一变，stage-1 就会把 Qt 5.15 整包重编（几十分钟）。编译缓存
+# 与 Qt 本身无关，放在这里只重打一个 1 分钟的小层，基线镜像保持原样。
+#
+# 构建上下文仍是仓库根目录（与基线镜像一致）：
+#   docker build -f packaging/manylinux2014/Dockerfile.ccache \
+#     --build-arg BASE_IMAGE=<Qt5 基线镜像> -t <派生镜像> .
+#
+# ccache 3.7.7 来自 EPEL7：先用境内镜像站，再回落到 Fedora 归档；无论走哪条路，
+# 都必须通过固定 SHA-256 校验。CentOS 7 已 EOL，基础仓库里没有 ccache。
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+ARG CCACHE_VERSION=3.7.7
+ARG CCACHE_RPM_SHA256=4c480e041c1f02b9bf51066f3a9f23730eeac5bd9abe341c77ea6aa159de5fdb
+
+RUN set -eu; \
+    ok=0; \
+    for base in \
+        "https://mirrors.huaweicloud.com/epel/7/x86_64/Packages/c" \
+        "https://mirrors.aliyun.com/epel/7/x86_64/Packages/c" \
+        "https://archives.fedoraproject.org/pub/archive/epel/7/x86_64/Packages/c"; do \
+        url="$base/ccache-${CCACHE_VERSION}-1.el7.x86_64.rpm"; \
+        echo "尝试 $url"; \
+        if curl -fL --retry 2 --connect-timeout 20 -o /tmp/ccache.rpm "$url"; then \
+            ok=1; \
+            break; \
+        fi; \
+    done; \
+    if [ "$ok" != 1 ]; then echo "错误: 三个 EPEL7 镜像都没有取到 ccache rpm"; exit 1; fi; \
+    echo "${CCACHE_RPM_SHA256}  /tmp/ccache.rpm" | sha256sum -c -; \
+    rpm -i /tmp/ccache.rpm; \
+    rm -f /tmp/ccache.rpm; \
+    ccache --version | head -n1

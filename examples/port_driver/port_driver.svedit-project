@@ -1,0 +1,7 @@
+# 端口驱动追踪示例：top -> A -> C，C 的输出经 A.c_out 连接到 B.din
+-name port_driver
+-base .
+-workspace rtl
+-f rtl/files.f
+-filelistBase file
+-top top

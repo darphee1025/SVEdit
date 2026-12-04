@@ -1,0 +1,301 @@
+# SVEdit 发版流水线
+#   - 只监听 tag_push，tag 必须形如 v1.2.3（或 v1.2.3-rc1）
+#   - Qt5/CentOS 7 目录包与 Qt6/deepin 25 目录包都携带应用依赖，解压即运行
+#   - deepin 25 另产出使用系统 Qt 的 DEB，并在 clean 镜像里用 apt 实际安装验证
+#   - 三类产物及各自 SHA-256 在同一次 tag_push 中创建 Release 并挂附件
+
+"$":
+  tag_push:
+    - name: 构建并发布 Qt5 与 Qt6 安装包
+      lock:
+        key: svedit-release
+        wait: true
+        cancel-in-wait: true
+      services:
+        - docker
+      runner:
+        tags: cnb:arch:amd64
+      docker:
+        # 编译缓存目录：CNB 节点本地写时复制卷，跨流水线复用。
+        # 嵌套 docker run 用同一绝对路径挂成 /ccache（见 packaging/README.md）。
+        # 不设置 image，各 stage 继续使用自己声明的镜像。
+        volumes:
+          - /opt/svedit-ccache:copy-on-write
+      stages:
+        - name: 校验 tag 名
+          image: node:22
+          script: |
+            set -eu
+            echo "$CNB_BRANCH" | grep -qE '^v[0-9]+(\.[0-9]+)*([.-][0-9A-Za-z]+)?$' \
+              || { echo "【失败】Tag 名要形如 v0.1.0，当前是「$CNB_BRANCH」"; exit 1; }
+
+        - name: 准备两套构建镜像
+          env:
+            QT_VERSION: "5.15.2"
+            QT_SHA256: "3a530d1b243b5dec00bc54937455471aaa3e56849d2593edb8ded07228202240"
+            QT_URL_BASE: "https://mirrors.tuna.tsinghua.edu.cn/qt/archive/qt/5.15"
+            DEEPIN_BASE_IMAGE: "linuxdeepin/deepin:25@sha256:1f988aeed0675f2c594d253095dfda4e9f0242d2110f8a8618d9336695df66e1"
+          script: |
+            set -eu
+            echo "$CNB_TOKEN" | docker login "$CNB_DOCKER_REGISTRY" -u cnb --password-stdin
+
+            # 首次重建基线镜像时 Qt 编译会长时间没有 stdout，平台会按
+            # “10 分钟无输出”强杀任务；这里持续输出保活，结束时自动停止。
+            ( while :; do printf '[keepalive] %s\n' "$(date '+%H:%M:%S')"; sleep 120; done ) &
+            KEEPALIVE_PID=$!
+            trap 'kill "$KEEPALIVE_PID" 2>/dev/null || true' EXIT
+
+            # 跨节点复用 ccache：节点卷为空时从制品库的 ccache 快照镜像恢复，
+            # 卷里已有缓存（同节点二次发版）就不拉。快照由构建成功后的
+            # 「更新 ccache 快照镜像」阶段回写；拉取失败按全量编译继续。
+            SNAPSHOT_IMAGE="$CNB_DOCKER_REGISTRY/$CNB_REPO_SLUG_LOWERCASE:ccache-snapshot"
+            mkdir -p /opt/svedit-ccache 2>/dev/null || true
+            if [ -f /opt/svedit-ccache/ccache.conf ]; then
+              echo "节点卷已有 ccache，跳过快照恢复"
+            elif docker pull "$SNAPSHOT_IMAGE"; then
+              snapshot_cid="$(docker create "$SNAPSHOT_IMAGE")"
+              docker cp "$snapshot_cid:/cache/." /opt/svedit-ccache/
+              docker rm "$snapshot_cid" >/dev/null
+              # 快照镜像里的文件按打包时的 UID 还原；统一交给构建用户 1000。
+              chown -R 1000:1000 /opt/svedit-ccache 2>/dev/null || true
+              chmod -R a+rwX /opt/svedit-ccache 2>/dev/null || true
+              echo "已从快照镜像恢复 ccache（$(du -sh /opt/svedit-ccache | cut -f1)）"
+            else
+              echo "没有可用的 ccache 快照，本次从空缓存开始"
+            fi
+
+            # 镜像是内容哈希命名，标签即校验；节点上已有同标签镜像就跳过拉取。
+            # dind 存储不跨流水线时 inspect 落空，照旧 pull，行为与之前一致。
+            ensure_image() {
+              image="$1"
+              if docker image inspect "$image" >/dev/null 2>&1; then
+                echo "节点已有镜像，跳过拉取：$image"
+                return 0
+              fi
+              if docker pull "$image"; then
+                echo "拉取成功：$image"
+                return 0
+              fi
+              return 1
+            }
+
+            QT5_HASH="$(cat packaging/manylinux2014/Dockerfile \
+              packaging/manylinux2014/build_qt5.sh | sha256sum | cut -c1-12)"
+            QT5_BASE_IMAGE="$CNB_DOCKER_REGISTRY/$CNB_REPO_SLUG_LOWERCASE:baseline-c7-qt5152-$QT5_HASH"
+            if ! ensure_image "$QT5_BASE_IMAGE"; then
+              echo "首次构建 Qt5 基线镜像（通常需要较长时间）"
+              docker build \
+                -f packaging/manylinux2014/Dockerfile \
+                --build-arg QT_VERSION="$QT_VERSION" \
+                --build-arg QT_SHA256="$QT_SHA256" \
+                --build-arg QT_URL_BASE="$QT_URL_BASE" \
+                -t "$QT5_BASE_IMAGE" .
+              docker push "$QT5_BASE_IMAGE" || echo "【警告】Qt5 基线镜像推送失败，本次继续使用本地镜像"
+            fi
+
+            # ccache 薄层镜像：单独一层，避免改 Qt5 基线 Dockerfile 触发 Qt 整包重编。
+            CCACHE_LAYER_HASH="$(sha256sum packaging/manylinux2014/Dockerfile.ccache | cut -c1-12)"
+            QT5_IMAGE="$CNB_DOCKER_REGISTRY/$CNB_REPO_SLUG_LOWERCASE:baseline-c7-qt5152-$QT5_HASH-ccache-$CCACHE_LAYER_HASH"
+            if ! ensure_image "$QT5_IMAGE"; then
+              echo "构建带 ccache 的 Qt5 构建镜像（薄层，约一分钟）"
+              docker build \
+                -f packaging/manylinux2014/Dockerfile.ccache \
+                --build-arg BASE_IMAGE="$QT5_BASE_IMAGE" \
+                -t "$QT5_IMAGE" .
+              docker push "$QT5_IMAGE" || echo "【警告】ccache 镜像推送失败，本次继续使用本地镜像"
+            fi
+            echo "$QT5_IMAGE" > .svedit-builder-image
+
+            DEEPIN_HASH="$(cat packaging/deepin25/Dockerfile \
+              packaging/deepin25/build_app.sh packaging/deepin25/build_deb.sh \
+              packaging/deepin25/verify_deb.sh packaging/deepin25/smoke_install.sh \
+              packaging/deepin25/svedit.desktop | sha256sum | cut -c1-12)"
+            DEEPIN_IMAGE="$CNB_DOCKER_REGISTRY/$CNB_REPO_SLUG_LOWERCASE:deepin25-qt6-$DEEPIN_HASH"
+            echo "$DEEPIN_BASE_IMAGE" > .svedit-deepin-base
+            if ! ensure_image "$DEEPIN_IMAGE"; then
+              echo "首次构建 deepin 25 打包镜像"
+              docker build \
+                -f packaging/deepin25/Dockerfile \
+                --build-arg BASE_IMAGE="$DEEPIN_BASE_IMAGE" \
+                -t "$DEEPIN_IMAGE" .
+              docker push "$DEEPIN_IMAGE" || echo "【警告】deepin 打包镜像推送失败，本次继续使用本地镜像"
+            fi
+            echo "$DEEPIN_IMAGE" > .svedit-deepin-image
+
+        - name: 编译测试并生成 Qt5 目录包
+          script: |
+            set -eu
+            BUILDER_IMAGE="$(cat .svedit-builder-image)"
+            rm -rf build-c7 dist
+            mkdir -p build-c7 dist
+            chown -R 1000:1000 build-c7 dist
+            # 编译缓存卷：节点卷没挂进来时这里只是普通目录，构建脚本检测到不可写会退回全量编译。
+            mkdir -p /opt/svedit-ccache 2>/dev/null || true
+            chmod 777 /opt/svedit-ccache 2>/dev/null || true
+            docker run --rm \
+              --user 1000:1000 \
+              -e HOME=/tmp \
+              -e SVEDIT_VERSION="$CNB_BRANCH" \
+              -v "$PWD:/src/svedit" \
+              -v /opt/svedit-ccache:/ccache \
+              -e CCACHE_DIR=/ccache \
+              -e BASELINE=centos7 \
+              -e JOBS=8 \
+              "$BUILDER_IMAGE" \
+              bash -lc 'cd /src/svedit && bash packaging/manylinux2014/build_app.sh'
+            test -x dist/svedit-centos7/svedit
+            docker run --rm \
+              --user 1000:1000 \
+              -e HOME=/tmp \
+              -v "$PWD:/src/svedit" \
+              "$BUILDER_IMAGE" \
+              bash -lc 'cd /src/svedit && bash tools/verify_bundle.sh dist/svedit-centos7 centos7'
+
+        - name: 编译测试并生成 Qt6 目录包和 DEB
+          script: |
+            set -eu
+            BUILDER_IMAGE="$(cat .svedit-deepin-image)"
+            rm -rf build-deepin25
+            mkdir -p build-deepin25 dist
+            chown -R 1000:1000 build-deepin25 dist
+            mkdir -p /opt/svedit-ccache 2>/dev/null || true
+            chmod 777 /opt/svedit-ccache 2>/dev/null || true
+            docker run --rm \
+              --user 1000:1000 \
+              -e HOME=/home/svedit \
+              -e SVEDIT_VERSION="$CNB_BRANCH" \
+              -e JOBS=8 \
+              -v "$PWD:/src/svedit" \
+              -v /opt/svedit-ccache:/ccache \
+              -e CCACHE_DIR=/ccache \
+              "$BUILDER_IMAGE" \
+              /usr/local/src/build_app.sh
+            test -x dist/svedit-deepin25/svedit
+            test -f "dist/svedit-deepin25-$CNB_BRANCH.tar.gz"
+            test -f "dist/svedit-deepin25-$CNB_BRANCH.deb"
+
+        - name: 在干净 deepin 镜像中安装 DEB
+          script: |
+            set -eu
+            BASE_IMAGE="$(cat .svedit-deepin-base)"
+            docker run --rm \
+              -v "$PWD/dist:/artifacts:ro" \
+              -v "$PWD/packaging/deepin25/smoke_install.sh:/tmp/smoke_install.sh:ro" \
+              "$BASE_IMAGE" \
+              bash /tmp/smoke_install.sh "/artifacts/svedit-deepin25-$CNB_BRANCH.deb"
+
+        - name: 更新 ccache 快照镜像
+          allowFailure: true
+          script: |
+            set -eu
+            SNAPSHOT_IMAGE="$CNB_DOCKER_REGISTRY/$CNB_REPO_SLUG_LOWERCASE:ccache-snapshot"
+            if [ ! -f /opt/svedit-ccache/ccache.conf ]; then
+              echo "没有可打包的 ccache（卷未生效），跳过快照回写"
+              exit 0
+            fi
+            echo "$CNB_TOKEN" | docker login "$CNB_DOCKER_REGISTRY" -u cnb --password-stdin
+            # FROM scratch + ADD 解包成本就是缓存目录本身；恢复端用 docker cp 取出。
+            # *.marker 是卷验证时代留下的标记文件，不属于缓存，打包时排除。
+            tar --exclude='*.marker' -czf /tmp/ccache-snapshot.tar.gz -C /opt/svedit-ccache .
+            # CMD 只是占位：容器只用于 docker cp 取文件，从不启动（scratch 里也没有它）。
+            printf 'FROM scratch\nADD ccache-snapshot.tar.gz /cache/\nCMD ["ccache-snapshot"]\n' \
+              > /tmp/Dockerfile.ccache-snapshot
+            docker build -f /tmp/Dockerfile.ccache-snapshot -t "$SNAPSHOT_IMAGE" /tmp
+            docker push "$SNAPSHOT_IMAGE"
+            echo "ccache 快照已回写（$(du -h /tmp/ccache-snapshot.tar.gz | cut -f1)）"
+
+        - name: 生成 Qt5 发布文件与校验和
+          image: node:22
+          script: |
+            set -eu
+            TARBALL="svedit-centos7-$CNB_BRANCH.tar.gz"
+            tar -czf "$TARBALL" -C dist svedit-centos7
+            sha256sum "$TARBALL" > "$TARBALL.sha256"
+            ls -lh "$TARBALL" "$TARBALL.sha256"
+            ls -lh dist/svedit-deepin25-"$CNB_BRANCH".tar.gz \
+              dist/svedit-deepin25-"$CNB_BRANCH".deb \
+              dist/svedit-deepin25-"$CNB_BRANCH".tar.gz.sha256 \
+              dist/svedit-deepin25-"$CNB_BRANCH".deb.sha256
+            cat "$TARBALL.sha256"
+            cat dist/svedit-deepin25-"$CNB_BRANCH".tar.gz.sha256 \
+              dist/svedit-deepin25-"$CNB_BRANCH".deb.sha256
+
+        - name: 生成变动说明
+          image: cnbcool/changelog:latest
+          allowFailure: true
+          settings:
+            latestChangeLogTarget: LATEST_CHANGELOG.md
+            linkReferences: true
+            showPr: true
+
+        - name: 组装 Release 说明
+          image: node:22
+          script: |
+            set -eu
+            QT5_TAR="svedit-centos7-$CNB_BRANCH.tar.gz"
+            QT6_TAR="svedit-deepin25-$CNB_BRANCH.tar.gz"
+            DEB="svedit-deepin25-$CNB_BRANCH.deb"
+            {
+              echo "SVEdit $CNB_BRANCH"
+              echo
+              echo "Verilog/SystemVerilog/UVM 编辑器。本次发布包含 Qt5/CentOS 7 与 Qt6/deepin 25 两类目录包，"
+              echo "以及 deepin 25 的系统 Qt DEB。三类产物均附 SHA-256。"
+              echo
+              echo "CentOS 7.9 / Rocky 8.10（普通用户，解压即运行）："
+              echo '```sh'
+              echo "tar -xzf $QT5_TAR"
+              echo "cd svedit-centos7"
+              echo "./check_target_ready.sh ."
+              echo "./svedit"
+              echo '```'
+              echo
+              echo "deepin 25 / Qt6（普通用户，解压即运行）："
+              echo '```sh'
+              echo "tar -xzf $QT6_TAR"
+              echo "cd svedit-deepin25"
+              echo "./check_target_ready.sh ."
+              echo "./svedit"
+              echo '```'
+              echo
+              echo "deepin 25 DEB（联网并使用系统 Qt，需要管理员权限）："
+              echo '```sh'
+              echo "sudo apt install ./$DEB"
+              echo "svedit"
+              echo '```'
+              echo
+              echo "SHA-256："
+              echo '```'
+              cat "$QT5_TAR.sha256" "dist/$QT6_TAR.sha256" "dist/$DEB.sha256"
+              echo '```'
+              echo
+              echo "本版由 tag 触发构建：两套 Qt 均运行全部自动化测试；目录包完成依赖闭包、Qt 来源、"
+              echo "glibc 与无网络栈校验；DEB 在干净 deepin 25 镜像中由 apt 安装并完成 offscreen 启动。"
+              echo "真实桌面、输入法与字体渲染仍需按验收指南在目标机取证。"
+              echo
+              if [ -s LATEST_CHANGELOG.md ]; then
+                cat LATEST_CHANGELOG.md
+              else
+                echo "本次未生成自动变动说明，请查看提交记录。"
+              fi
+            } > RELEASE_NOTES.md
+            test -s RELEASE_NOTES.md
+            head -n 30 RELEASE_NOTES.md
+
+        - name: 创建 Release
+          type: git:release
+          options:
+            tag: "$CNB_BRANCH"
+            title: "SVEdit $CNB_BRANCH"
+            descriptionFromFile: RELEASE_NOTES.md
+            latest: true
+
+        - name: 上传 Release 附件
+          image: cnbcool/attachments:latest
+          settings:
+            attachments:
+              - "./svedit-centos7-$CNB_BRANCH.tar.gz"
+              - "./svedit-centos7-$CNB_BRANCH.tar.gz.sha256"
+              - "./dist/svedit-deepin25-$CNB_BRANCH.tar.gz"
+              - "./dist/svedit-deepin25-$CNB_BRANCH.tar.gz.sha256"
+              - "./dist/svedit-deepin25-$CNB_BRANCH.deb"
+              - "./dist/svedit-deepin25-$CNB_BRANCH.deb.sha256"

@@ -1,0 +1,7 @@
+# Verilog AUTO 示例：子模块只通过 Local Variables 库目录解析
+-name verilog_auto
+-base .
+-workspace rtl
+-f rtl/files.f
+-filelistBase file
+-top auto_top

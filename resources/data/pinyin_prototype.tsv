@@ -1,0 +1,178 @@
+# 原型词库：仅用于 M0 验证输入管线（预编辑/候选/提交/取消/撤销边界）。
+# 由本项目自行整理，不引用第三方词库；格式：词<TAB>拼音音节(空格分隔)<TAB>词频权重。
+# 最终引擎与正式词库按目标计划 R14/R19 另行选型并落实许可证。
+我	wo	900
+你	ni	880
+他	ta	850
+她	ta	700
+它	ta	600
+好	hao	800
+的	de	950
+了	le	940
+是	shi	930
+在	zai	920
+有	you	910
+和	he	890
+不	bu	880
+这	zhe	860
+那	na	760
+个	ge	840
+们	men	800
+来	lai	790
+去	qu	750
+要	yao	770
+会	hui	760
+说	shuo	700
+看	kan	690
+做	zuo	680
+用	yong	670
+大	da	660
+小	xiao	650
+多	duo	640
+少	shao	620
+时间	shi jian	830
+中文	zhong wen	810
+英文	ying wen	760
+拼音	pin yin	780
+输入	shu ru	800
+输出	shu chu	790
+测试	ce shi	780
+文件	wen jian	770
+目录	mu lu	720
+打开	da kai	730
+保存	bao cun	730
+搜索	sou suo	720
+替换	ti huan	680
+设置	she zhi	720
+注释	zhu shi	700
+代码	dai ma	760
+模块	mo kuai	720
+端口	duan kou	710
+信号	xin hao	730
+时钟	shi zhong	680
+复位	fu wei	660
+寄存器	ji cun qi	640
+逻辑	luo ji	660
+实例	shi li	640
+示例	shi li	600
+参数	can shu	680
+接口	jie kou	670
+序列	xu lie	640
+场景	chang jing	620
+环境	huan jing	650
+组件	zu jian	630
+对象	dui xiang	640
+函数	han shu	650
+任务	ren wu	620
+波形	bo xing	620
+仿真	fang zhen	640
+综合	zong he	600
+约束	yue shu	600
+断言	duan yan	580
+覆盖	fu gai	580
+功能	gong neng	640
+性能	xing neng	620
+错误	cuo wu	630
+警告	jing gao	600
+信息	xin xi	640
+问题	wen ti	630
+需要	xu yao	640
+可能	ke neng	620
+已经	yi jing	640
+当前	dang qian	630
+所有	suo you	620
+增加	zeng jia	610
+删除	shan chu	610
+修改	xiu gai	620
+选择	xuan ze	620
+确认	que ren	610
+取消	qu xiao	610
+开始	kai shi	640
+结束	jie shu	630
+完成	wan cheng	620
+检查	jian cha	610
+运行	yun xing	620
+编译	bian yi	600
+驱动	qu dong	590
+监视	jian shi	570
+验证	yan zheng	600
+模型	mo xing	590
+平台	ping tai	580
+工具	gong ju	590
+脚本	jiao ben	560
+文档	wen dang	590
+说明	shuo ming	570
+工程	gong cheng	600
+设计	she ji	620
+实现	shi xian	600
+要求	yao qiu	580
+目标	mu biao	570
+计划	ji hua	560
+注意	zhu yi	570
+理解	li jie	540
+使用	shi yong	600
+支持	zhi chi	590
+包含	bao han	560
+默认	mo ren	560
+启用	qi yong	540
+禁用	jin yong	520
+临时	lin shi	530
+固定	gu ding	530
+动态	dong tai	540
+静态	jing tai	530
+宽度	kuan du	520
+深度	shen du	510
+长度	chang du	510
+编号	bian hao	500
+名称	ming cheng	540
+类型	lei xing	540
+数值	shu zhi	510
+数组	shu zu	500
+列表	lie biao	520
+标记	biao ji	500
+标签	biao qian	500
+窗口	chuang kou	540
+页面	ye mian	520
+按钮	an niu	510
+菜单	cai dan	510
+光标	guang biao	520
+选区	xuan qu	480
+快捷键	kuai jie jian	470
+撤销	che xiao	500
+重做	chong zuo	480
+状态	zhuang tai	540
+状态机	zhuang tai ji	500
+时序	shi xu	520
+采样	cai yang	480
+使能	shi neng	480
+高电平	gao dian ping	450
+低电平	di dian ping	450
+边沿	bian yan	470
+触发	chu fa	500
+锁存	suo cun	460
+总线	zong xian	480
+地址	di zhi	490
+数据	shu ju	560
+有效	you xiao	500
+无效	wu xiao	490
+就绪	jiu xu	460
+握手	wo shou	450
+时钟周期	shi zhong zhou qi	420
+生成	sheng cheng	520
+引用	yin yong	500
+继承	ji cheng	480
+你好	ni hao	720
+谢谢	xie xie	640
+因为	yin wei	640
+所以	suo yi	620
+如果	ru guo	620
+可以	ke yi	640
+这个	zhe ge	620
+那个	na ge	560
+什么	shen me	620
+怎么	zen me	580
+现在	xian zai	600
+时候	shi hou	580
+东西	dong xi	560
+第一	di yi	540
+每个	mei ge	520

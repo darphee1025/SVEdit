@@ -1,0 +1,15 @@
+# ssh -X 测试台（Ubuntu 24.04 变体）：glibc 2.39，能直接跑本机构建的 Qt6 产物，
+# 用来在真实 X11 转发链路上验证独立候选窗与输入延迟——这些与发行版无关，
+# 不必等 CentOS 7 的 Qt5 产物编出来。
+#
+# 它同样**不是**交付验收环境（包是我们装的，也不是目标系统）。
+# 用法：TARGET=ubuntu2404 bash packaging/x11fwd/run.sh BUNDLE=...
+FROM ubuntu:24.04
+
+COPY x11fwd/setup_ubuntu.sh /tmp/setup.sh
+RUN bash /tmp/setup.sh && rm -f /tmp/setup.sh
+
+COPY x11fwd/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+EXPOSE 2222
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

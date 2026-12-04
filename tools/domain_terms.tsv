@@ -1,0 +1,475 @@
+# 自建领域词表（EDA/电子/半导体/软件/芯片/视频编解码）。
+# 拼音由 pypinyin (MIT) 生成后人工抽查；多音词用显式覆盖修正。
+# 词	拼音	权重
+集成电路	ji cheng dian lu	10000
+半导体	ban dao ti	10000
+芯片设计	xin pian she ji	10000
+芯片验证	xin pian yan zheng	10000
+芯片开发	xin pian kai fa	10000
+片上系统	pian shang xi tong	10000
+现场可编程门阵列	xian chang ke bian cheng men zhen lie	10000
+专用集成电路	zhuan yong ji cheng dian lu	10000
+微处理器	wei chu li qi	10000
+微控制器	wei kong zhi qi	10000
+数字信号处理器	shu zi xin hao chu li qi	10000
+模拟电路	mo ni dian lu	10000
+数字电路	shu zi dian lu	10000
+混合信号电路	hun he xin hao dian lu	10000
+射频电路	she pin dian lu	10000
+集成电路设计	ji cheng dian lu she ji	10000
+集成电路制造	ji cheng dian lu zhi zao	10000
+晶圆	jing yuan	10000
+晶圆制造	jing yuan zhi zao	10000
+光刻	guang ke	10000
+光刻胶	guang ke jiao	10000
+刻蚀	ke shi	20000
+薄膜沉积	bao mo chen ji	10000
+离子注入	li zi zhu ru	10000
+封装	feng zhuang	10000
+封装测试	feng zhuang ce shi	10000
+测试芯片	ce shi xin pian	10000
+流片	liu pian	10000
+制程	zhi cheng	10000
+工艺节点	gong yi jie dian	10000
+晶体管	jing ti guan	10000
+场效应管	chang xiao ying guan	10000
+双极晶体管	shuang ji jing ti guan	10000
+二极管	er ji guan	10000
+三极管	san ji guan	10000
+电阻	dian zu	10000
+电容	dian rong	10000
+电感	dian gan	10000
+变压器	bian ya qi	10000
+振荡器	zhen dang qi	10000
+锁相环	suo xiang huan	10000
+延迟锁相环	yan chi suo xiang huan	10000
+带隙基准	dai xi ji zhun	10000
+运算放大器	yun suan fang da qi	10000
+比较器	bi jiao qi	10000
+滤波器	lv bo qi	10000
+模数转换器	mo shu zhuan huan qi	10000
+数模转换器	shu mo zhuan huan qi	10000
+采样保持电路	cai yang bao chi dian lu	10000
+电源管理	dian yuan guan li	10000
+低压差稳压器	di ya cha wen ya qi	10000
+开关电源	kai guan dian yuan	10000
+电荷泵	dian he beng	10000
+时钟门控	shi zhong men kong	10000
+电源域	dian yuan yu	10000
+低功耗设计	di gong hao she ji	10000
+时钟树	shi zhong shu	10000
+时钟树综合	shi zhong shu zong he	10000
+布局	bu ju	10000
+布线	bu xian	10000
+布局布线	bu ju bu xian	10000
+静态时序分析	jing tai shi xu fen xi	10000
+时序收敛	shi xu shou lian	10000
+时序违例	shi xu wei li	10000
+建立时间	jian li shi jian	10000
+保持时间	bao chi shi jian	10000
+时钟偏斜	shi zhong pian xie	10000
+时钟不确定性	shi zhong bu que ding xing	10000
+多时钟域	duo shi zhong yu	10000
+跨时钟域	kua shi zhong yu	10000
+同步器	tong bu qi	10000
+亚稳态	ya wen tai	10000
+复位	fu wei	10000
+同步复位	tong bu fu wei	10000
+异步复位	yi bu fu wei	10000
+复位释放	fu wei shi fang	10000
+寄存器	ji cun qi	10000
+触发器	chu fa qi	10000
+锁存器	suo cun qi	10000
+移位寄存器	yi wei ji cun qi	10000
+计数器	ji shu qi	10000
+状态机	zhuang tai ji	10000
+有限状态机	you xian zhuang tai ji	10000
+组合逻辑	zu he luo ji	10000
+时序逻辑	shi xu luo ji	10000
+流水线	liu shui xian	10000
+流水线寄存器	liu shui xian ji cun qi	10000
+数据通路	shu ju tong lu	10000
+控制逻辑	kong zhi luo ji	10000
+仲裁器	zhong cai qi	10000
+总线	zong xian	10000
+总线协议	zong xian xie yi	10000
+片内总线	pian nei zong xian	10000
+交叉开关	jiao cha kai guan	10000
+桥接器	qiao jie qi	10000
+直接存储器访问	zhi jie cun chu qi fang wen	10000
+中断控制器	zhong duan kong zhi qi	10000
+存储器	cun chu qi	10000
+静态随机存储器	jing tai sui ji cun chu qi	10000
+动态随机存储器	dong tai sui ji cun chu qi	10000
+只读存储器	zhi du cun chu qi	10000
+闪存	shan cun	10000
+缓存	huan cun	10000
+高速缓存	gao su huan cun	10000
+内存控制器	nei cun kong zhi qi	10000
+存储控制器	cun chu kong zhi qi	10000
+纠错码	jiu cuo ma	10000
+奇偶校验	ji ou jiao yan	10000
+循环冗余校验	xun huan rong yu jiao yan	10000
+扫描链	sao miao lian	10000
+内建自测试	nei jian zi ce shi	10000
+边界扫描	bian jie sao miao	10000
+可测试性设计	ke ce shi xing she ji	10000
+形式验证	xing shi yan zheng	10000
+功能验证	gong neng yan zheng	10000
+静态验证	jing tai yan zheng	10000
+动态仿真	dong tai fang zhen	10000
+仿真	fang zhen	10000
+仿真器	fang zhen qi	10000
+波形	bo xing	10000
+断言	duan yan	10000
+覆盖率	fu gai lv	10000
+功能覆盖率	gong neng fu gai lv	10000
+代码覆盖率	dai ma fu gai lv	10000
+验证计划	yan zheng ji hua	10000
+验证环境	yan zheng huan jing	10000
+测试平台	ce shi ping tai	10000
+测试用例	ce shi yong li	10000
+回归测试	hui gui ce shi	10000
+随机测试	sui ji ce shi	10000
+定向测试	ding xiang ce shi	10000
+参考模型	can kao mo xing	10000
+记分板	ji fen ban	10000
+驱动器	qu dong qi	10000
+监视器	jian shi qi	10000
+代理	dai li	10000
+序列	xu lie	10000
+事务	shi wu	10000
+通用验证方法学	tong yong yan zheng fang fa xue	10000
+寄存器传输级	ji cun qi chuan shu ji	10000
+门级网表	men ji wang biao	10000
+网表	wang biao	10000
+标准单元	biao zhun dan yuan	10000
+宏单元	hong dan yuan	10000
+知识产权核	zhi shi chan quan he	10000
+硬核	ying he	10000
+软核	ruan he	10000
+固核	gu he	10000
+电子设计自动化	dian zi she ji zi dong hua	10000
+逻辑综合	luo ji zong he	10000
+物理综合	wu li zong he	10000
+高层次综合	gao ceng ci zong he	10000
+等价性检查	deng jia xing jian cha	10000
+功耗分析	gong hao fen xi	10000
+压降分析	ya jiang fen xi	10000
+电迁移	dian qian yi	10000
+信号完整性	xin hao wan zheng xing	10000
+电源完整性	dian yuan wan zheng xing	10000
+寄生参数提取	ji sheng can shu ti qu	10000
+版图	ban tu	10000
+版图设计	ban tu she ji	10000
+设计规则检查	she ji gui ze jian cha	10000
+电路仿真	dian lu fang zhen	10000
+晶体管级仿真	jing ti guan ji fang zhen	10000
+硬件描述语言	ying jian miao shu yu yan	10000
+硬件加速	ying jian jia su	10000
+现场可编程门阵列原型	xian chang ke bian cheng men zhen lie yuan xing	10000
+原型验证	yuan xing yan zheng	10000
+嵌入式系统	qian ru shi xi tong	10000
+单片机	dan pian ji	10000
+中断	zhong duan	10000
+定时器	ding shi qi	10000
+串行外设接口	chuan xing wai she jie kou	10000
+集成电路总线	ji cheng dian lu zong xian	10000
+通用异步收发器	tong yong yi bu shou fa qi	10000
+通用串行总线	tong yong chuan xing zong xian	10000
+以太网	yi tai wang	10000
+控制器局域网	kong zhi qi ju yu wang	10000
+外围组件互连	wai wei zu jian hu lian	10000
+双倍数据率	shuang bei shu ju lv	10000
+串行器解串器	chuan xing qi jie chuan qi	10000
+高速串行接口	gao su chuan xing jie kou	10000
+模数混合信号	mo shu hun he xin hao	10000
+数字锁相环	shu zi suo xiang huan	10000
+时钟发生器	shi zhong fa sheng qi	10000
+晶体振荡器	jing ti zhen dang qi	10000
+基准电压	ji zhun dian ya	10000
+基准电流	ji zhun dian liu	10000
+低压差线性稳压器	di ya cha xian xing wen ya qi	10000
+电源完整性分析	dian yuan wan zheng xing fen xi	10000
+静电放电	jing dian fang dian	10000
+闩锁效应	shuan suo xiao ying	10000
+电磁兼容	dian ci jian rong	10000
+封装寄生	feng zhuang ji sheng	10000
+焊盘	han pan	10000
+凸点	tu dian	10000
+硅通孔	gui tong kong	10000
+芯粒	xin li	20000
+三维封装	san wei feng zhuang	10000
+软件	ruan jian	10000
+软件工程	ruan jian gong cheng	10000
+软件开发	ruan jian kai fa	10000
+软件设计	ruan jian she ji	10000
+软件架构	ruan jian jia gou	10000
+软件测试	ruan jian ce shi	10000
+编译器	bian yi qi	10000
+解释器	jie shi qi	10000
+汇编器	hui bian qi	10000
+链接器	lian jie qi	10000
+加载器	jia zai qi	10000
+调试器	tiao shi qi	10000
+性能分析器	xing neng fen xi qi	10000
+代码编辑器	dai ma bian ji qi	10000
+集成开发环境	ji cheng kai fa huan jing	10000
+版本控制	ban ben kong zhi	10000
+代码仓库	dai ma cang ku	10000
+分支	fen zhi	10000
+合并	he bing	10000
+提交	ti jiao	10000
+代码审查	dai ma shen cha	10000
+单元测试	dan yuan ce shi	10000
+集成测试	ji cheng ce shi	10000
+系统测试	xi tong ce shi	10000
+接口测试	jie kou ce shi	10000
+自动化测试	zi dong hua ce shi	10000
+持续集成	chi xu ji cheng	10000
+持续交付	chi xu jiao fu	10000
+构建系统	gou jian xi tong	10000
+依赖管理	yi lai guan li	10000
+包管理	bao guan li	10000
+操作系统	cao zuo xi tong	10000
+内核	nei he	10000
+设备驱动	she bei qu dong	10000
+文件系统	wen jian xi tong	10000
+进程	jin cheng	10000
+线程	xian cheng	10000
+协程	xie cheng	10000
+并发	bing fa	10000
+并行	bing xing	10000
+同步	tong bu	10000
+互斥锁	hu chi suo	10000
+信号量	xin hao liang	10000
+条件变量	tiao jian bian liang	10000
+内存管理	nei cun guan li	10000
+虚拟内存	xu ni nei cun	10000
+垃圾回收	la ji hui shou	10000
+数据结构	shu ju jie gou	10000
+算法	suan fa	10000
+排序	pai xu	10000
+查找	cha zhao	10000
+哈希表	ha xi biao	10000
+二叉树	er cha shu	10000
+图算法	tu suan fa	10000
+动态规划	dong tai gui hua	10000
+设计模式	she ji mo shi	10000
+面向对象	mian xiang dui xiang	10000
+函数式编程	han shu shi bian cheng	10000
+泛型	fan xing	10000
+模板	mu ban	10000
+回调	hui diao	10000
+事件循环	shi jian xun huan	10000
+消息队列	xiao xi dui lie	10000
+微服务	wei fu wu	10000
+分布式系统	fen bu shi xi tong	10000
+数据库	shu ju ku	10000
+关系数据库	guan xi shu ju ku	10000
+索引	suo yin	10000
+查询优化	cha xun you hua	10000
+缓存策略	huan cun ce lve	10000
+网络协议	wang luo xie yi	10000
+传输控制协议	chuan shu kong zhi xie yi	10000
+用户数据报协议	yong hu shu ju bao xie yi	10000
+网络套接字	wang luo tao jie zi	10000
+服务器	fu wu qi	10000
+客户端	ke hu duan	10000
+负载均衡	fu zai jun heng	10000
+容器	rong qi	10000
+虚拟机	xu ni ji	10000
+云计算	yun ji suan	10000
+嵌入式软件	qian ru shi ruan jian	10000
+固件	gu jian	10000
+裸机	luo ji	10000
+实时操作系统	shi shi cao zuo xi tong	10000
+中断处理	zhong duan chu li	10000
+启动加载程序	qi dong jia zai cheng xu	10000
+设备树	she bei shu	10000
+交叉编译	jiao cha bian yi	10000
+工具链	gong ju lian	10000
+命令行	ming ling xing	10000
+脚本	jiao ben	10000
+日志	ri zhi	10000
+异常处理	yi chang chu li	10000
+内存泄漏	nei cun xie lou	10000
+竞态条件	jing tai tiao jian	10000
+死锁	si suo	10000
+代码重构	dai ma zhong gou	10000
+性能优化	xing neng you hua	10000
+# 视频编解码明确词组提高到 20000；“帧/场”单字仍保持 10000，避免歧义。
+视频编解码	shi pin bian jie ma	20000
+视频编码	shi pin bian ma	20000
+视频解码	shi pin jie ma	20000
+编码器	bian ma qi	20000
+解码器	jie ma qi	20000
+编解码器	bian jie ma qi	20000
+压缩	ya suo	20000
+解压缩	jie ya suo	20000
+无损压缩	wu sun ya suo	20000
+有损压缩	you sun ya suo	20000
+码流	ma liu	20000
+码率	ma lv	20000
+码率控制	ma lv kong zhi	20000
+恒定码率	heng ding ma lv	20000
+可变码率	ke bian ma lv	20000
+帧率	zhen lv	20000
+帧	zhen	10000
+场	chang	10000
+分辨率	fen bian lv	20000
+像素	xiang su	20000
+色度	se du	20000
+亮度	liang du	20000
+色彩空间	se cai kong jian	20000
+色域	se yu	20000
+伽马校正	ga ma jiao zheng	20000
+采样	cai yang	20000
+量化	liang hua	20000
+变换编码	bian huan bian ma	20000
+离散余弦变换	li san yu xian bian huan	20000
+小波变换	xiao bo bian huan	20000
+熵编码	shang bian ma	20000
+哈夫曼编码	ha fu man bian ma	20000
+算术编码	suan shu bian ma	20000
+预测编码	yu ce bian ma	20000
+帧内预测	zhen nei yu ce	20000
+帧间预测	zhen jian yu ce	20000
+运动估计	yun dong gu ji	20000
+运动补偿	yun dong bu chang	20000
+运动矢量	yun dong shi liang	20000
+参考帧	can kao zhen	20000
+关键帧	guan jian zhen	20000
+双向预测帧	shuang xiang yu ce zhen	20000
+环路滤波	huan lu lv bo	20000
+去块滤波	qu kuai lv bo	20000
+自适应滤波	zi shi ying lv bo	20000
+扫描	sao miao	20000
+交错	jiao cuo	20000
+逐行	zhu xing	20000
+图像处理	tu xiang chu li	20000
+图像增强	tu xiang zeng qiang	20000
+图像复原	tu xiang fu yuan	20000
+视频处理	shi pin chu li	20000
+视频采集	shi pin cai ji	20000
+视频渲染	shi pin xuan ran	20000
+视频显示	shi pin xian shi	20000
+视频会议	shi pin hui yi	20000
+流媒体	liu mei ti	20000
+直播	zhi bo	20000
+点播	dian bo	20000
+摄像头	she xiang tou	20000
+图像传感器	tu xiang chuan gan qi	20000
+显示接口	xian shi jie kou	20000
+高清	gao qing	20000
+超高清	chao gao qing	20000
+高动态范围	gao dong tai fan wei	20000
+宽色域	kuan se yu	20000
+视频质量评价	shi pin zhi liang ping jia	20000
+峰值信噪比	feng zhi xin zao bi	20000
+结构相似性	jie gou xiang si xing	20000
+光刻机	guang ke ji	10000
+刻蚀机	ke shi ji	10000
+离子注入机	li zi zhu ru ji	10000
+薄膜沉积设备	bao mo chen ji she bei	10000
+化学机械抛光	hua xue ji xie pao guang	10000
+晶圆代工	jing yuan dai gong	10000
+无晶圆厂	wu jing yuan chang	10000
+集成电路封装	ji cheng dian lu feng zhuang	10000
+系统级封装	xi tong ji feng zhuang	10000
+球栅阵列	qiu zha zhen lie	10000
+芯片封装	xin pian feng zhuang	10000
+测试机	ce shi ji	10000
+探针台	tan zhen tai	10000
+分选机	fen xuan ji	10000
+可测性设计	ke ce xing she ji	10000
+重构	chong gou	10000
+重载	chong zai	10000
+重入	chong ru	10000
+重置	chong zhi	10000
+重试	chong shi	10000
+重传	chong chuan	10000
+重采样	chong cai yang	10000
+重定时	chong ding shi	10000
+重编码	chong bian ma	20000
+重放	chong fang	10000
+重建	chong jian	10000
+重叠	chong die	10000
+重启	chong qi	10000
+重写	chong xie	10000
+重命名	chong ming ming	10000
+中文输入法	zhong wen shu ru fa	10000
+拼音输入法	pin yin shu ru fa	10000
+输入法	shu ru fa	10000
+事务处理	shi wu chu li	10000
+芯片	xin pian	10000
+电路	dian lu	10000
+信号	xin hao	10000
+时钟	shi zhong	10000
+验证	yan zheng	10000
+综合	zong he	10000
+程序	cheng xu	10000
+视频	shi pin	20000
+编码	bian ma	20000
+解码	jie ma	20000
+图像	tu xiang	20000
+测试	ce shi	10000
+生物芯片	sheng wu xin pian	10000
+电子	dian zi	10000
+硬件	ying jian	10000
+数据	shu ju	10000
+网络	wang luo	10000
+内存	nei cun	10000
+时序	shi xu	10000
+
+# 2026-11-27：真实 HDL/UVM 注释与接口描述高频词组；只补明确词组，不全局提升单字。
+使能	shi neng	10000
+置位	zhi wei	10000
+清零	qing ling	10000
+可写	ke xie	10000
+允许发送	yun xu fa song	10000
+本级	ben ji	10000
+下一级	xia yi ji	10000
+同拍	tong pai	10000
+本拍	ben pai	10000
+换新	huan xin	10000
+反压	fan ya	10000
+背压	bei ya	10000
+次态	ci tai	10000
+优先级	you xian ji	10000
+写入	xie ru	10000
+读出	du chu	10000
+读写	du xie	10000
+非空	fei kong	10000
+有效	you xiao	10000
+数据有效	shu ju you xiao	10000
+同步信息	tong bu xin xi	10000
+更新使能	geng xin shi neng	10000
+信号清零	xin hao qing ling	10000
+信号置位	xin hao zhi wei	10000
+第一笔数据	di yi bi shu ju	10000
+分像素	fen xiang su	10000
+分像素坐标	fen xiang su zuo biao	10000
+窄域	zhai yu	10000
+宽域	kuan yu	10000
+窄域坐标	zhai yu zuo biao	10000
+宽域坐标	kuan yu zuo biao	10000
+域坐标	yu zuo biao	10000
+图像尺寸	tu xiang chi cun	10000
+像素数据	xiang su shu ju	10000
+建立时间余量	jian li shi jian yu liang	10000
+保持时间违例	bao chi shi jian wei li	10000
+时序路径	shi xu lu jing	10000
+时钟域交叉	shi zhong yu jiao cha	10000
+亚稳态同步	ya wen tai tong bu	10000
+握手信号	wo shou xin hao	10000
+边界	bian jie	10000
+左边	zuo bian	10000
+右边	you bian	10000
+坐标	zuo biao	10000
+尺寸	chi cun	10000
+规范	gui fan	10000
+编码规范	bian ma gui fan	10000
+同拍换新	tong pai huan xin	10000
+本次有数据	ben ci you shu ju	10000
+与坐标	yu zuo biao	10000

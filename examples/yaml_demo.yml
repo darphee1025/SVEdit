@@ -1,0 +1,29 @@
+# SVEdit YAML 支持验收样例：缩进、序列、内联映射、块标量、流式集合。
+# 打开后：词法高亮（注释/键/值/true|false|null 关键字）、
+# 编辑引入缩进错误时状态栏即时提醒并画红色波浪线，
+# Ctrl+Alt+Shift+F 格式化（制表符缩进转空格、去尾随空白）。
+name: svedit-ci
+enabled: true
+timeout: null
+
+# 嵌套映射与序列项内联映射（续行键与 - 后的键对齐）
+pipeline:
+  stages:
+    - name: build
+      script: |
+        make -j8
+        echo done
+    - name: test
+      depends: [build]
+  artifacts:
+    paths:
+      - dist/
+      - build/bin/tst_*
+
+# 流式集合与带引号的值（冒号在值里是合法的）
+matrix: {os: [rocky8, centos7], arch: [x86_64]}
+description: "流水线说明：包含 # 与 ： 的字符串"
+
+# 多文档分隔
+---
+restart: never

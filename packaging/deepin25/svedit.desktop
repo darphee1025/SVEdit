@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=SVEdit
+Comment=Verilog/SystemVerilog/UVM editor for RTL design
+Comment[zh_CN]=面向 Verilog/SystemVerilog/UVM 的 RTL 代码编辑器
+Exec=svedit %F
+Icon=svedit-qt6
+Terminal=false
+Categories=Development;IDE;
+Keywords=Verilog;SystemVerilog;UVM;HDL;RTL;
+StartupNotify=true
+StartupWMClass=svedit

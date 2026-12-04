@@ -1,0 +1,13 @@
+.git
+.gitignore
+.build*
+/build/
+/build-c7/
+/build-*/
+/dist/
+/bench/
+/artifacts/
+__pycache__/
+*.py[cod]
+*.log
+.svedit-builder-image
