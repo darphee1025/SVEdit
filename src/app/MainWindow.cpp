@@ -1589,6 +1589,10 @@ void MainWindow::createMenus() {
 	});
 	toolsMenu->addAction(m_actGvimMode);
 	toolsMenu->addSeparator();
+	// 对比入口在「文件」菜单里也有（历史位置），这里按用户要求再挂一份到「工具」。
+	toolsMenu->addAction(m_actCompare);
+	toolsMenu->addAction(m_actCompareFolders);
+	toolsMenu->addSeparator();
 	QAction *uvmFieldEditor = toolsMenu->addAction(QStringLiteral("编辑 UVM 字段…"));
 	uvmFieldEditor->setObjectName(QStringLiteral("actionUvmFieldEditor"));
 	uvmFieldEditor->setToolTip(QStringLiteral(

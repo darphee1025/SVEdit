@@ -18,6 +18,7 @@
 #include <QActionGroup>
 #include <QCheckBox>
 #include <QMenu>
+#include <QPushButton>
 #include <Scintilla.h>
 
 using svedit::CompareView;
@@ -599,6 +600,28 @@ private slots:
 			QStringLiteral("/tmp/notes.txt"));
 		QCOMPARE(view.hunkCount(), 1);
 		QCOMPARE(view.ignoredLineCount(), 0);
+	}
+
+	// 窗口内「最大化 / 还原」按钮：点一下占满屏幕，再点一下回到原来的大小；
+	// 按钮文字跟着窗口状态走，窗口标志里也带上了窗口管理器要的最大化提示。
+	void maximizeButtonTogglesWindowState() {
+		CompareView view;
+		view.setSettings(svedit::AppSettings());
+		view.setContents(QStringLiteral("left"), QStringLiteral("a\n"), QStringLiteral("right"),
+			QStringLiteral("a\n"), QStringLiteral("/tmp/demo.sv"));
+		view.show();
+		QTest::qWait(30);
+		QVERIFY(view.windowFlags().testFlag(Qt::WindowMaximizeButtonHint));
+		QPushButton *button = view.findChild<QPushButton *>(QStringLiteral("compareMaximize"));
+		QVERIFY(button != nullptr);
+		QVERIFY(!view.isMaximized());
+		QCOMPARE(button->text(), QStringLiteral("最大化"));
+		button->click();
+		QVERIFY(view.isMaximized());
+		QCOMPARE(button->text(), QStringLiteral("还原"));
+		button->click();
+		QVERIFY(!view.isMaximized());
+		QCOMPARE(button->text(), QStringLiteral("最大化"));
 	}
 };
 

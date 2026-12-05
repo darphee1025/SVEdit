@@ -9,6 +9,7 @@
 #include <QActionGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QEvent>
 #include <QFileInfo>
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -160,6 +161,9 @@ CompareView::CompareView(QWidget *parent)
 	setWindowTitle(QStringLiteral("文件对比"));
 	setModal(false);
 	setSizeGripEnabled(true);
+	// QDialog 默认不带最大化按钮：补上窗口管理器要的这个提示，标题栏与窗口内的
+	// 「最大化 / 还原」按钮才都能生效。
+	setWindowFlags(windowFlags() | Qt::WindowMaximizeButtonHint);
 	resize(1180, 780);
 
 	auto *layout = new QVBoxLayout(this);
@@ -249,6 +253,9 @@ CompareView::CompareView(QWidget *parent)
 	styleMenuButton(m_optionsButton);
 	m_optionsButton->setMenu(m_optionsMenu);
 	topBar->addWidget(m_optionsButton);
+	m_maximize = new QPushButton(QStringLiteral("最大化"), this);
+	m_maximize->setObjectName(QStringLiteral("compareMaximize"));
+	topBar->addWidget(m_maximize);
 	auto *close = new QPushButton(QStringLiteral("关闭"), this);
 	topBar->addWidget(close);
 	layout->addLayout(topBar);
@@ -304,6 +311,8 @@ CompareView::CompareView(QWidget *parent)
 			syncHorizontal(m_left, m_right);
 	});
 	connect(close, &QPushButton::clicked, this, &QDialog::accept);
+	connect(m_maximize, &QPushButton::clicked, this, &CompareView::toggleMaximized);
+	updateMaximizeButton();
 	connect(m_prevDiff, &QToolButton::clicked, this, [this] { gotoHunk(-1); });
 	connect(m_nextDiff, &QToolButton::clicked, this, [this] { gotoHunk(1); });
 	connect(m_left, &ScintillaEditBase::verticalScrolled, this, [this](int) {
@@ -705,6 +714,33 @@ void CompareView::updateHunkNavigation() {
 		m_prevDiff->setEnabled(count > 0);
 	if (m_nextDiff)
 		m_nextDiff->setEnabled(count > 0);
+}
+
+void CompareView::toggleMaximized() {
+	// 被嵌进别的容器时不是顶层窗口，没有「最大化」可言。
+	if (!isWindow())
+		return;
+	if (isMaximized())
+		showNormal();
+	else
+		showMaximized();
+	updateMaximizeButton();
+}
+
+void CompareView::updateMaximizeButton() {
+	if (!m_maximize)
+		return;
+	const bool maximized = isMaximized();
+	m_maximize->setText(maximized ? QStringLiteral("还原") : QStringLiteral("最大化"));
+	m_maximize->setToolTip(maximized
+		? QStringLiteral("恢复窗口原来的大小")
+		: QStringLiteral("窗口占满屏幕；再点一次还原"));
+}
+
+void CompareView::changeEvent(QEvent *event) {
+	QDialog::changeEvent(event);
+	if (event->type() == QEvent::WindowStateChange)
+		updateMaximizeButton();
 }
 
 void CompareView::gotoHunk(int direction) {

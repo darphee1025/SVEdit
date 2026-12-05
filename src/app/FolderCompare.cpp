@@ -11,6 +11,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileIconProvider>
@@ -361,6 +362,9 @@ FolderCompare::FolderCompare(QWidget *parent)
 	setWindowTitle(QStringLiteral("文件夹对比"));
 	setModal(false);
 	setSizeGripEnabled(true);
+	// QDialog 默认不带最大化按钮：补上窗口管理器要的这个提示，标题栏与窗口内的
+	// 「最大化 / 还原」按钮才都能生效。
+	setWindowFlags(windowFlags() | Qt::WindowMaximizeButtonHint);
 	resize(1180, 720);
 	m_message = QStringLiteral("选择左右两个文件夹，然后点“比较”");
 
@@ -375,9 +379,14 @@ FolderCompare::FolderCompare(QWidget *parent)
 	title->setFont(titleFont);
 	header->addWidget(title);
 	header->addStretch();
+	m_maximize = new QPushButton(QStringLiteral("最大化"), this);
+	m_maximize->setObjectName(QStringLiteral("folderCompareMaximize"));
+	header->addWidget(m_maximize);
 	auto *close = new QPushButton(QStringLiteral("关闭"), this);
 	close->setObjectName(QStringLiteral("folderCompareClose"));
 	connect(close, &QPushButton::clicked, this, &QDialog::reject);
+	connect(m_maximize, &QPushButton::clicked, this, &FolderCompare::toggleMaximized);
+	updateMaximizeButton();
 	header->addWidget(close);
 	layout->addLayout(header);
 
@@ -1046,6 +1055,33 @@ void FolderCompare::updateSummary() {
 		m_chips[kind]->setChipText(QStringLiteral("%1 %2").arg(m_counts[kind]).arg(
 			QString::fromUtf8(kLabels[kind])));
 	}
+}
+
+void FolderCompare::toggleMaximized() {
+	// 被嵌进别的容器时不是顶层窗口，没有「最大化」可言。
+	if (!isWindow())
+		return;
+	if (isMaximized())
+		showNormal();
+	else
+		showMaximized();
+	updateMaximizeButton();
+}
+
+void FolderCompare::updateMaximizeButton() {
+	if (!m_maximize)
+		return;
+	const bool maximized = isMaximized();
+	m_maximize->setText(maximized ? QStringLiteral("还原") : QStringLiteral("最大化"));
+	m_maximize->setToolTip(maximized
+		? QStringLiteral("恢复窗口原来的大小")
+		: QStringLiteral("窗口占满屏幕；再点一次还原"));
+}
+
+void FolderCompare::changeEvent(QEvent *event) {
+	QDialog::changeEvent(event);
+	if (event->type() == QEvent::WindowStateChange)
+		updateMaximizeButton();
 }
 
 void FolderCompare::applyTheme() {

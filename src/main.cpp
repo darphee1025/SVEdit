@@ -1,3 +1,4 @@
+#include "app/ButtonFocusStyle.h"
 #include "app/MainWindow.h"
 #include "app/QtMessageFilter.h"
 #include "app/Version.h"
@@ -25,6 +26,9 @@ int main(int argc, char *argv[]) {
 	// 供 AT-18 计时使用：进程起点；只有设置 SVEDIT_TIMING 时才输出，正常使用无额外开销。
 	const qint64 processStartMs = QDateTime::currentMSecsSinceEpoch();
 	QApplication application(argc, argv);
+	// 必须在任何控件创建之前装：Qt6 + deepin chameleon 会把焦点圈画到按钮文字上，
+	// 圈要在应用样式这一层掐掉（见 app/ButtonFocusStyle.h）。Qt5 基线不动。
+	svedit::installButtonFocusRingSuppressStyle();
 	application.setProperty("sveditProcessStartMs", processStartMs);
 	QCoreApplication::setApplicationName(QStringLiteral("SVEdit"));
 	QCoreApplication::setOrganizationName(QStringLiteral("svedit"));

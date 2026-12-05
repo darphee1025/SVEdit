@@ -13,8 +13,10 @@
 
 class QCheckBox;
 class QComboBox;
+class QEvent;
 class QLabel;
 class QLineEdit;
+class QPushButton;
 class QStandardItemModel;
 class QToolButton;
 class QTreeView;
@@ -66,6 +68,10 @@ signals:
 	void openFileRequested(const QString &path);
 	void locateRequested(const QString &path);
 
+protected:
+	/// 窗口管理器改了窗口状态（标题栏双击、快捷键）时按钮文字要跟着变。
+	void changeEvent(QEvent *event) override;
+
 private:
 	struct Entry {
 		QString path;        ///< 相对路径
@@ -100,6 +106,9 @@ private:
 	void applyVisibility();
 	void updateSummary();
 	void applyTheme();
+	/// 「最大化 / 还原」切换：窗口内按钮与标题栏最大化按钮走同一条路。
+	void toggleMaximized();
+	void updateMaximizeButton();
 	void showContextMenu(const QPoint &pos);
 	const Entry *entryAt(const QModelIndex &index) const;
 	/// force 为假且输入与上一次完整比较完全相同时直接跳过（过滤框回车会重复触发两次）。
@@ -140,6 +149,7 @@ private:
 	QCheckBox *m_ignoreWhitespace = nullptr;
 	QComboBox *m_commentMode = nullptr;
 	QLabel *m_summaryLead = nullptr;
+	QPushButton *m_maximize = nullptr;
 	QVector<StatusChip *> m_chips; ///< 下标即 FolderEntryKind
 };
 

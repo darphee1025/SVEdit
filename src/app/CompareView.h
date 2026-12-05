@@ -11,8 +11,10 @@
 class QAction;
 class QCheckBox;
 class QComboBox;
+class QEvent;
 class QLabel;
 class QMenu;
+class QPushButton;
 class QSplitter;
 class QToolButton;
 class QPainter;
@@ -39,6 +41,10 @@ public:
 	int hunkCount() const { return m_navHunks.size(); }
 	int ignoredLineCount() const { return m_ignoredLines; }
 
+protected:
+	/// 窗口管理器改了窗口状态（标题栏双击、快捷键）时按钮文字要跟着变。
+	void changeEvent(QEvent *event) override;
+
 private:
 	void applyEditorSettings(EditorView *editor, const QString &path);
 	/// 两侧文件的注释写法；两边不一致时按不识别处理。
@@ -54,6 +60,9 @@ private:
 	void setOrientation(int index);
 	void updateHunkNavigation();
 	void gotoHunk(int direction);
+	/// 「最大化 / 还原」切换：窗口内按钮与标题栏最大化按钮走同一条路。
+	void toggleMaximized();
+	void updateMaximizeButton();
 	void updateDiffGutter();
 	void paintDiffConnectors(QPainter &painter, QWidget *gutter) const;
 	int lineTopInGutter(EditorView *editor, int line, QWidget *gutter) const;
@@ -80,6 +89,7 @@ private:
 	QMenu *m_optionsMenu = nullptr;
 	QVector<QAction *> m_commentActions; ///< 下标即 analysis::CommentMode
 	QToolButton *m_optionsButton = nullptr;
+	QPushButton *m_maximize = nullptr;
 	bool m_syncing = false;
 	/// 全部差异块（含被注释选项忽略的块）：滚动对齐要用到它们。
 	QVector<analysis::DiffHunk> m_hunks;

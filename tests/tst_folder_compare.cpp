@@ -12,6 +12,9 @@
 #include <QFontMetrics>
 #include <QHeaderView>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTreeView>
@@ -533,6 +536,55 @@ private slots:
 		QCOMPARE(view.countOf(FolderEntryKind::Same), 225);
 		QCOMPARE(view.statusOf(QStringLiteral("f000.sv")), QStringLiteral("不同"));
 		QCOMPARE(view.statusOf(QStringLiteral("f001.sv")), QStringLiteral("相同"));
+	}
+
+	// 窗口内「最大化 / 还原」按钮：点一下占满屏幕，再点一下回到原来的大小；
+	// 按钮文字跟着窗口状态走，窗口标志里也带上了窗口管理器要的最大化提示。
+	void maximizeButtonTogglesWindowState() {
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.show();
+		QTest::qWait(30);
+		QVERIFY(view.windowFlags().testFlag(Qt::WindowMaximizeButtonHint));
+		QPushButton *button = view.findChild<QPushButton *>(QStringLiteral("folderCompareMaximize"));
+		QVERIFY(button != nullptr);
+		QVERIFY(!view.isMaximized());
+		QCOMPARE(button->text(), QStringLiteral("最大化"));
+		button->click();
+		QVERIFY(view.isMaximized());
+		QCOMPARE(button->text(), QStringLiteral("还原"));
+		button->click();
+		QVERIFY(!view.isMaximized());
+		QCOMPARE(button->text(), QStringLiteral("最大化"));
+	}
+
+	// 「工具」菜单里也能打开两个对比窗口（原来只有「文件」菜单与快捷键）。
+	void toolsMenuOffersBothCompareEntries() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", QDir(dir.path()).filePath(QStringLiteral("state")).toLocal8Bit());
+		svedit::MainWindow window;
+		QAction *fileCompare = window.findChild<QAction *>(QStringLiteral("actionCompare"));
+		QAction *folderCompare = window.findChild<QAction *>(QStringLiteral("actionCompareFolders"));
+		QVERIFY(fileCompare != nullptr);
+		QVERIFY(folderCompare != nullptr);
+		QMenu *toolsMenu = nullptr;
+		for (QAction *action : window.menuBar()->actions()) {
+			if (action->menu() && action->menu()->title().contains(QStringLiteral("工具")))
+				toolsMenu = action->menu();
+		}
+		QVERIFY(toolsMenu != nullptr);
+		QVERIFY(toolsMenu->actions().contains(fileCompare));
+		QVERIFY(toolsMenu->actions().contains(folderCompare));
+		// 「文件」菜单里的老入口仍在。
+		QMenu *fileMenu = nullptr;
+		for (QAction *action : window.menuBar()->actions()) {
+			if (action->menu() && action->menu()->title().contains(QStringLiteral("文件")))
+				fileMenu = action->menu();
+		}
+		QVERIFY(fileMenu != nullptr);
+		QVERIFY(fileMenu->actions().contains(fileCompare));
+		QVERIFY(fileMenu->actions().contains(folderCompare));
 	}
 };
 
