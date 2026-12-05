@@ -87,7 +87,7 @@ private:
 	QVector<int> m_navHunks;
 	int m_hunkIndex = -1;
 	int m_ignoredLines = 0;
-	QVector<bool> m_leftSkipped;  ///< 仅注释、不参与比较的行：不加 token 框
+	QVector<bool> m_leftSkipped;  ///< 仅注释或与注释行配对的空行：不加 token 框
 	QVector<bool> m_rightSkipped;
 	QString m_leftPath;
 	QString m_rightPath;

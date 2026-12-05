@@ -6,8 +6,11 @@
 
 #include <QAction>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontMetrics>
+#include <QHeaderView>
 #include <QLineEdit>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -272,6 +275,264 @@ private slots:
 		QVERIFY(compare->rules().commentMode == svedit::analysis::CommentMode::All);
 		QVERIFY(compare->rules().ignoreWhitespace);
 		QCOMPARE(compare->hunkCount(), 0);
+	}
+
+	// 指向目录的符号链接照样跟进去比较（否则会被当成读不出的文件报「二进制」）；
+	// 成环的目录不再进入，差异列明说是「符号链接」，也不会无限递归。
+	void symlinkedDirectoriesAreFollowedAndCyclesAreNotWalked() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString left = dir.filePath(QStringLiteral("left"));
+		const QString right = dir.filePath(QStringLiteral("right"));
+		QVERIFY(writeFile(dir.filePath(QStringLiteral("shared/top.sv")),
+			"module top;\n  logic a;\nendmodule\n"));
+		QVERIFY(writeFile(right + QStringLiteral("/rtl/top.sv"),
+			"module top;\n  logic b;\nendmodule\n"));
+		QVERIFY(QDir().mkpath(left));
+		QVERIFY(QFile::link(dir.filePath(QStringLiteral("shared")), left + QStringLiteral("/rtl")));
+		// 两侧各放一个指回自己的环：只登记条目，不跟进去。
+		QVERIFY(QFile::link(left, left + QStringLiteral("/loop")));
+		QVERIFY(QFile::link(right, right + QStringLiteral("/loop")));
+
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.setFolders(left, right, true);
+		QCOMPARE(view.statusOf(QStringLiteral("rtl/top.sv")), QStringLiteral("不同"));
+		QCOMPARE(view.diffColumnOf(QStringLiteral("rtl/top.sv")), QStringLiteral("1 处"));
+		QCOMPARE(view.statusOf(QStringLiteral("rtl")), QStringLiteral("含差异"));
+		// 环没有被展开：里面不会出现重复一层的内容。
+		QVERIFY(view.statusOf(QStringLiteral("loop/rtl/top.sv")).isEmpty());
+		// 两侧都有、但都不敢跟进去的目录：不能假装相同，也不能报成「二进制」。
+		QCOMPARE(view.statusOf(QStringLiteral("loop")), QStringLiteral("含差异"));
+		QCOMPARE(view.diffColumnOf(QStringLiteral("loop")), QStringLiteral("符号链接"));
+		// 它里面没有可见文件，但自己这一行就是结论：不能被「文件夹里没有可见文件就隐藏」吞掉。
+		QVERIFY(!view.isRowHidden(QStringLiteral("loop")));
+	}
+
+	// 环藏在真实目录里、且那个目录里没有别的可见文件：环这一行仍要显示，
+	// 父目录也不能被汇总成「相同」。
+	void cycleInsideFolderWithoutOtherFilesStaysVisible() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString left = dir.filePath(QStringLiteral("left"));
+		const QString right = dir.filePath(QStringLiteral("right"));
+		QVERIFY(QDir().mkpath(left + QStringLiteral("/loop")));
+		QVERIFY(QDir().mkpath(right + QStringLiteral("/loop")));
+		QVERIFY(QFile::link(left, left + QStringLiteral("/loop/self")));
+		QVERIFY(QFile::link(right, right + QStringLiteral("/loop/self")));
+
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.setFolders(left, right, true);
+		QCOMPARE(view.diffColumnOf(QStringLiteral("loop/self")), QStringLiteral("符号链接"));
+		QVERIFY(!view.isRowHidden(QStringLiteral("loop/self")));
+		QVERIFY(!view.isRowHidden(QStringLiteral("loop")));
+		QCOMPARE(view.statusOf(QStringLiteral("loop")), QStringLiteral("含差异"));
+		// 父目录里没有可数的差异文件：不能报「0 个文件」，也不计入「N 个文件」。
+		QCOMPARE(view.diffColumnOf(QStringLiteral("loop")), QStringLiteral("含符号链接"));
+		// 环没有被展开：不会多出 loop/self/loop/self… 这样的重复层。
+		QVERIFY(view.statusOf(QStringLiteral("loop/self/loop")).isEmpty());
+	}
+
+	// 只在一侧存在的文件夹即使里面没有可见文件也要显示出来，否则看不到这边多了个目录；
+	// 关掉它那一类的开关片时才隐藏。文件夹本身不计入「共 N 个文件」。
+	void oneSidedFolderWithoutVisibleFilesStaysVisible() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString left = dir.filePath(QStringLiteral("left"));
+		const QString right = dir.filePath(QStringLiteral("right"));
+		QVERIFY(QDir().mkpath(left + QStringLiteral("/empty")));
+		QVERIFY(writeFile(left + QStringLiteral("/docs/readme.md"), "n\n"));
+		QVERIFY(writeFile(right + QStringLiteral("/a.sv"), "a\n"));
+		QVERIFY(writeFile(left + QStringLiteral("/a.sv"), "a\n"));
+
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.setFolders(left, right, true);
+		QCOMPARE(view.statusOf(QStringLiteral("empty")), QStringLiteral("仅左侧"));
+		QVERIFY(!view.isRowHidden(QStringLiteral("empty")));
+		QCOMPARE(view.statusOf(QStringLiteral("docs")), QStringLiteral("仅左侧"));
+		QVERIFY(!view.isRowHidden(QStringLiteral("docs")));
+		// 过滤掉 docs 里唯一的文件后，docs 仍然要看得见。
+		view.setFilter(QStringLiteral("*.sv"));
+		QVERIFY(!view.isRowHidden(QStringLiteral("docs")));
+		QCOMPARE(view.fileCount(), 1);
+		// 关掉「仅左侧」才隐藏。
+		view.setChipChecked(FolderEntryKind::LeftOnly, false);
+		QVERIFY(view.isRowHidden(QStringLiteral("empty")));
+		QVERIFY(view.isRowHidden(QStringLiteral("docs")));
+	}
+
+	// 只在一侧存在的子文件夹也算父目录的差异：否则父目录显示「相同」，用户会以为里面没东西变过。
+	// 差异列说清楚是哪一类，不写「0 个文件」，也不把子目录算进「N 个文件」。
+	void oneSidedSubfoldersMakeTheParentFolderDiffer() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString left = dir.filePath(QStringLiteral("left"));
+		const QString right = dir.filePath(QStringLiteral("right"));
+		QVERIFY(QDir().mkpath(left + QStringLiteral("/rtl/extra")));
+		QVERIFY(QDir().mkpath(right + QStringLiteral("/rtl/other")));
+		QVERIFY(QDir().mkpath(right + QStringLiteral("/rtl")));
+		QVERIFY(QDir().mkpath(left + QStringLiteral("/ip/only_left")));
+		QVERIFY(QDir().mkpath(right + QStringLiteral("/ip")));
+
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.setFolders(left, right, true);
+		QCOMPARE(view.statusOf(QStringLiteral("rtl/extra")), QStringLiteral("仅左侧"));
+		QCOMPARE(view.statusOf(QStringLiteral("rtl/other")), QStringLiteral("仅右侧"));
+		QCOMPARE(view.statusOf(QStringLiteral("rtl")), QStringLiteral("含差异"));
+		QCOMPARE(view.diffColumnOf(QStringLiteral("rtl")), QStringLiteral("含单侧目录"));
+		QVERIFY(!view.isRowHidden(QStringLiteral("rtl")));
+		// 只有一侧有子目录时也说「含单侧目录」：具体哪一侧由子目录那一行给，父行不重复。
+		QCOMPARE(view.statusOf(QStringLiteral("ip")), QStringLiteral("含差异"));
+		QCOMPARE(view.diffColumnOf(QStringLiteral("ip")), QStringLiteral("含单侧目录"));
+		// 子目录不是文件：汇总仍然只数文件。
+		QCOMPARE(view.fileCount(), 0);
+	}
+
+	// 数据列按实测文字宽度放宽：固定宽度是在 Qt6 上定的，Qt5（1× 缩放、更大的字体）会把
+	// 「大小 · 时间」和「含符号链接」这类中文标签截成省略号。手工拖宽的列不被重算收窄。
+	void dataColumnsGrowToFitLabelsAndNeverShrink() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString left = dir.filePath(QStringLiteral("left"));
+		const QString right = dir.filePath(QStringLiteral("right"));
+		QVERIFY(writeFile(left + QStringLiteral("/top.sv"), "module top;\nendmodule\n"));
+		QVERIFY(writeFile(right + QStringLiteral("/top.sv"), "module top;\n  logic a;\nendmodule\n"));
+		QVERIFY(QDir().mkpath(left + QStringLiteral("/loop")));
+		QVERIFY(QDir().mkpath(right + QStringLiteral("/loop")));
+		QVERIFY(QFile::link(left, left + QStringLiteral("/loop/self")));
+		QVERIFY(QFile::link(right, right + QStringLiteral("/loop/self")));
+
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.setFolders(left, right, true);
+		QCOMPARE(view.diffColumnOf(QStringLiteral("loop")), QStringLiteral("含符号链接"));
+		QTreeView *tree = view.findChild<QTreeView *>(QStringLiteral("folderCompareTree"));
+		QVERIFY(tree != nullptr);
+		const QFontMetrics metrics = tree->fontMetrics();
+		// 「差异」列至少放得下最宽的标签；「左侧 / 右侧」列至少放得下「大小 · 时间」。
+		QVERIFY2(tree->header()->sectionSize(4)
+				>= metrics.horizontalAdvance(QStringLiteral("含符号链接")),
+			qPrintable(QStringLiteral("差异列宽 %1").arg(tree->header()->sectionSize(4))));
+		const QString side = QStringLiteral("999.9 MB · 12-05 10:15");
+		QVERIFY2(tree->header()->sectionSize(2) >= metrics.horizontalAdvance(side),
+			qPrintable(QStringLiteral("左侧列宽 %1").arg(tree->header()->sectionSize(2))));
+		// 名称列仍是拉伸列。
+		QVERIFY(tree->header()->sectionSize(0) > 0);
+		// 手工拖宽后重算不会收窄。
+		tree->header()->resizeSection(4, 400);
+		view.runCompare();
+		QCOMPARE(tree->header()->sectionSize(4), 400);
+	}
+
+	// 断链的符号链接取不到修改时间：数据列只写大小，不留一个悬空的「·」。
+	void brokenSymlinkSideCellHasNoDanglingSeparator() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString left = dir.filePath(QStringLiteral("left"));
+		const QString right = dir.filePath(QStringLiteral("right"));
+		QVERIFY(QDir().mkpath(left));
+		QVERIFY(QDir().mkpath(right));
+		QVERIFY(QFile::link(QStringLiteral("nowhere.v"), left + QStringLiteral("/ghost.v")));
+		QVERIFY(QFile::link(QStringLiteral("nowhere.v"), right + QStringLiteral("/ghost.v")));
+
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.setFolders(left, right, true);
+		QCOMPARE(view.diffColumnOf(QStringLiteral("ghost.v")), QStringLiteral("符号链接"));
+		const QString cell = view.sideColumnOf(QStringLiteral("ghost.v"), true);
+		QVERIFY2(!cell.contains(QStringLiteral("·")), qPrintable(cell));
+		QVERIFY2(!cell.isEmpty(), qPrintable(cell));
+		// 正常文件仍然带时间。
+		QVERIFY(writeFile(left + QStringLiteral("/top.sv"), "module top;\nendmodule\n"));
+		QVERIFY(writeFile(right + QStringLiteral("/top.sv"), "module top;\n  logic a;\nendmodule\n"));
+		view.runCompare();
+		QVERIFY2(view.sideColumnOf(QStringLiteral("top.sv"), true).contains(QStringLiteral("·")),
+			qPrintable(view.sideColumnOf(QStringLiteral("top.sv"), true)));
+	}
+
+	// 过滤框里自己输入的模式不会追加进下拉列表（否则预设越用越多）。
+	void typedFilterDoesNotGrowThePresetList() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString left = dir.filePath(QStringLiteral("left"));
+		const QString right = dir.filePath(QStringLiteral("right"));
+		QVERIFY(writeFile(left + QStringLiteral("/a.sv"), "a\n"));
+		QVERIFY(writeFile(right + QStringLiteral("/a.sv"), "a\n"));
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.setFolders(left, right, true);
+		auto *filter = view.findChild<QComboBox *>(QStringLiteral("folderCompareFilter"));
+		QVERIFY(filter != nullptr);
+		const int presets = filter->count();
+		QCOMPARE(filter->insertPolicy(), QComboBox::NoInsert);
+		view.setFilter(QStringLiteral("*.sv;*.v"));
+		QCOMPARE(filter->count(), presets);
+		QCOMPARE(filter->currentText(), QStringLiteral("*.sv;*.v"));
+	}
+
+	// 输入完全相同的自动重算直接跳过（过滤框里按回车会让 activated 发出两次）；
+	// 显式「比较」始终重算，磁盘上的改动才会被看到。
+	void identicalAutomaticRunIsSkippedUntilExplicitCompare() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString left = dir.filePath(QStringLiteral("left"));
+		const QString right = dir.filePath(QStringLiteral("right"));
+		QVERIFY(writeFile(left + QStringLiteral("/a.sv"), "a\n"));
+		QVERIFY(writeFile(right + QStringLiteral("/a.sv"), "a\n"));
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.setFolders(left, right, true);
+		QCOMPARE(view.statusOf(QStringLiteral("a.sv")), QStringLiteral("相同"));
+		QVERIFY(writeFile(right + QStringLiteral("/a.sv"), "b\n"));
+		auto *filter = view.findChild<QComboBox *>(QStringLiteral("folderCompareFilter"));
+		QVERIFY(filter != nullptr);
+		QVERIFY(QMetaObject::invokeMethod(filter, "activated", Q_ARG(int, 0)));
+		QCOMPARE(view.statusOf(QStringLiteral("a.sv")), QStringLiteral("相同"));
+		view.runCompare();
+		QCOMPARE(view.statusOf(QStringLiteral("a.sv")), QStringLiteral("不同"));
+	}
+
+	// 一侧路径被清空时，窗口里不能留着上一对文件夹的结果。
+	void clearingOneSideDropsPreviousResults() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString left = dir.filePath(QStringLiteral("left"));
+		const QString right = dir.filePath(QStringLiteral("right"));
+		QVERIFY(writeFile(left + QStringLiteral("/a.sv"), "a\n"));
+		QVERIFY(writeFile(right + QStringLiteral("/a.sv"), "b\n"));
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.setFolders(left, right, true);
+		QCOMPARE(view.fileCount(), 1);
+		view.setFolders(left, QString(), false);
+		QCOMPARE(view.fileCount(), 0);
+		QVERIFY2(view.summaryText().contains(QStringLiteral("请选择左右两个文件夹")),
+			qPrintable(view.summaryText()));
+		QVERIFY(view.statusOf(QStringLiteral("a.sv")).isEmpty());
+	}
+
+	// 条目多时走带进度条（可取消）的那条路：期间会处理事件，结果不能漏项、也不能被重入打断。
+	void largeTreeComparesEveryEntryDespiteProgressDialog() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString left = dir.filePath(QStringLiteral("left"));
+		const QString right = dir.filePath(QStringLiteral("right"));
+		for (int i = 0; i < 250; ++i) {
+			const QString name = QStringLiteral("/f%1.sv").arg(i, 3, 10, QLatin1Char('0'));
+			QVERIFY(writeFile(left + name, "a\n"));
+			QVERIFY(writeFile(right + name, i % 10 == 0 ? "b\n" : "a\n"));
+		}
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.setFolders(left, right, true);
+		QCOMPARE(view.fileCount(), 250);
+		QCOMPARE(view.countOf(FolderEntryKind::Different), 25);
+		QCOMPARE(view.countOf(FolderEntryKind::Same), 225);
+		QCOMPARE(view.statusOf(QStringLiteral("f000.sv")), QStringLiteral("不同"));
+		QCOMPARE(view.statusOf(QStringLiteral("f001.sv")), QStringLiteral("相同"));
 	}
 };
 

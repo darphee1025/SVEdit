@@ -40,18 +40,19 @@ struct DiffHunk {
 struct LineDiffResult {
 	QVector<DiffLineKind> left;
 	QVector<DiffLineKind> right;
-	/// 仅注释、按注释模式不参与比较的行。数量与 left/right 一致；
-	/// 注释模式为 Keep 时恒为 false。
+	/// 仅注释、按注释模式不参与比较的行，以及与对侧注释行配对的纯空白行。
+	/// 数量与 left/right 一致；注释模式为 Keep 时恒为 false。
 	QVector<bool> leftSkipped;
 	QVector<bool> rightSkipped;
-	/// 与对侧代码相同、只是注释文字不同且已被注释模式忽略的行。
+	/// 与对侧代码相同、只是注释文字不同且已被注释模式忽略的行，
+	/// 以及与对侧注释行配对的纯空白行（两边都只标「已忽略」，不算差异）。
 	QVector<bool> leftIgnored;
 	QVector<bool> rightIgnored;
 	/// 按文档顺序的差异块（含 ignored 的块）。
 	QVector<DiffHunk> hunks;
 	int leftOnly = 0;
 	int rightOnly = 0;
-	/// leftIgnored / rightIgnored 为 true 的行数合计。
+	/// leftIgnored / rightIgnored 为 true 的行数合计（注释文字不同 + 与注释行配对的空白行）。
 	int ignoredLines = 0;
 	bool limited = false; ///< 文件过大时退化为同位置比较
 };

@@ -268,13 +268,19 @@ LineDiffResult diffLines(const QString &leftText, const QString &rightText,
 	QVector<QString> rightKey(m);
 	QVector<QString> leftRaw(n);
 	QVector<QString> rightRaw(m);
+	// 注释模式作用域内的纯空白行（既没有代码也没有注释）：可与对侧没配上的注释行配对。
+	QVector<bool> leftBlank;
+	QVector<bool> rightBlank;
+	leftBlank.fill(false, n);
+	rightBlank.fill(false, m);
 	for (int i = 0; i < n; ++i)
 		leftRaw[i] = options.ignoreWhitespace ? squeezed(leftLines.at(i)) : leftLines.at(i);
 	for (int j = 0; j < m; ++j)
 		rightRaw[j] = options.ignoreWhitespace ? squeezed(rightLines.at(j)) : rightLines.at(j);
 
 	auto prepareSide = [&](const QStringList &lines, bool scanned, const CommentScan &scan,
-		const QVector<QString> &raw, QVector<QString> &keys, QVector<bool> &skipped) {
+		const QVector<QString> &raw, QVector<QString> &keys, QVector<bool> &skipped,
+		QVector<bool> &blank) {
 		int headerEnd = lines.size();
 		if (scanned && options.commentMode == CommentMode::HeaderOnly) {
 			// 文件头 = 第一段代码之前的全部行。
@@ -293,14 +299,16 @@ LineDiffResult diffLines(const QString &leftText, const QString &rightText,
 				keys[i] = raw.at(i);
 				continue;
 			}
-			if (squeezed(scan.code.at(i)).isEmpty() && !scan.comments.at(i).isEmpty())
+			const bool noCode = squeezed(scan.code.at(i)).isEmpty();
+			if (noCode && !scan.comments.at(i).isEmpty())
 				skipped[i] = true; // 整行都是注释：不参与行比较
 			else
 				keys[i] = options.ignoreWhitespace ? squeezed(scan.code.at(i)) : scan.code.at(i);
+			blank[i] = noCode && scan.comments.at(i).isEmpty();
 		}
 	};
-	prepareSide(leftLines, leftScanned, leftScan, leftRaw, leftKey, result.leftSkipped);
-	prepareSide(rightLines, rightScanned, rightScan, rightRaw, rightKey, result.rightSkipped);
+	prepareSide(leftLines, leftScanned, leftScan, leftRaw, leftKey, result.leftSkipped, leftBlank);
+	prepareSide(rightLines, rightScanned, rightScan, rightRaw, rightKey, result.rightSkipped, rightBlank);
 
 	// 参与比较的行 intern 成整数后做 LCS。
 	QHash<QString, int> intern;
@@ -360,6 +368,43 @@ LineDiffResult diffLines(const QString &leftText, const QString &rightText,
 	const auto inGap = [](const QVector<DiffLineKind> &kinds, const QVector<bool> &skipped, int line) {
 		return skipped.at(line) || kinds.at(line) != DiffLineKind::Unchanged;
 	};
+	// 忽略注释时「这里空了一行」与「这里多了一行注释」是同一件事：把差异块里的纯空白行与
+	// 对侧没配上的注释行按出现顺序配对，两边都只标「已忽略」，不算差异，也不计入处数。
+	// 空白行与空白行、空白行与代码行仍照常算差异。
+	const bool pairBlanks = wantsComments && leftScanned && rightScanned;
+	const auto pairBlanksWithComments = [&](int leftStart, int leftEnd, int rightStart, int rightEnd) {
+		QVector<int> leftComments;
+		QVector<int> leftBlanks;
+		QVector<int> rightComments;
+		QVector<int> rightBlanks;
+		for (int i = leftStart; i < leftEnd; ++i) {
+			if (result.leftSkipped.at(i) && result.leftIgnored.at(i))
+				leftComments.append(i);
+			else if (leftBlank.at(i) && !result.leftSkipped.at(i))
+				leftBlanks.append(i);
+		}
+		for (int j = rightStart; j < rightEnd; ++j) {
+			if (result.rightSkipped.at(j) && result.rightIgnored.at(j))
+				rightComments.append(j);
+			else if (rightBlank.at(j) && !result.rightSkipped.at(j))
+				rightBlanks.append(j);
+		}
+		// 两侧各自的空白行只会出现在一个方向里，不会被重复配对。
+		const int leftPairs = std::min(leftBlanks.size(), rightComments.size());
+		for (int k = 0; k < leftPairs; ++k) {
+			const int line = leftBlanks.at(k);
+			result.leftSkipped[line] = true;
+			result.leftIgnored[line] = true;
+			result.left[line] = DiffLineKind::Unchanged;
+		}
+		const int rightPairs = std::min(rightBlanks.size(), leftComments.size());
+		for (int k = 0; k < rightPairs; ++k) {
+			const int line = rightBlanks.at(k);
+			result.rightSkipped[line] = true;
+			result.rightIgnored[line] = true;
+			result.right[line] = DiffLineKind::Unchanged;
+		}
+	};
 	int leftLine = 0;
 	int rightLine = 0;
 	while (true) {
@@ -369,14 +414,17 @@ LineDiffResult diffLines(const QString &leftText, const QString &rightText,
 			++leftLine;
 		while (rightLine < m && inGap(result.right, result.rightSkipped, rightLine))
 			++rightLine;
-		bool hasChange = false;
-		for (int i = leftGapStart; i < leftLine; ++i)
-			hasChange = hasChange || !result.leftSkipped.at(i);
-		for (int j = rightGapStart; j < rightLine; ++j)
-			hasChange = hasChange || !result.rightSkipped.at(j);
 		if (leftLine > leftGapStart || rightLine > rightGapStart) {
 			matchSkippedComments(leftRaw, leftGapStart, leftLine, result.leftSkipped, result.leftIgnored,
 				rightRaw, rightGapStart, rightLine, result.rightSkipped, result.rightIgnored);
+			if (pairBlanks)
+				pairBlanksWithComments(leftGapStart, leftLine, rightGapStart, rightLine);
+			// 配对之后才算「有没有真实改动」：被配对的空白行此时已经算作跳过的行。
+			bool hasChange = false;
+			for (int i = leftGapStart; i < leftLine; ++i)
+				hasChange = hasChange || !result.leftSkipped.at(i);
+			for (int j = rightGapStart; j < rightLine; ++j)
+				hasChange = hasChange || !result.rightSkipped.at(j);
 			bool hasIgnored = false;
 			for (int i = leftGapStart; i < leftLine && !hasIgnored; ++i)
 				hasIgnored = result.leftIgnored.at(i);

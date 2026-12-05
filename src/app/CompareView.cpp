@@ -10,6 +10,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLinearGradient>
@@ -31,6 +32,14 @@
 
 namespace svedit {
 namespace {
+
+/// 「共 N 处不同 · i/N」最长形态的实测宽度（三位数计数也放得下）。
+/// 工具栏在窄窗口里会把标签压到它自己的最小宽度以下、把「不同」两个字静默裁掉
+/// （Qt5 在高 DPI 的 Xft.dpi 下 12pt 界面字体的逻辑宽度比 Qt6 大得多），所以这里
+/// 按当前字体把最小宽度钉住：放不下时整条工具栏顶宽窗口，而不是裁字。
+int diffCountReservedWidth(const QFontMetrics &metrics) {
+	return metrics.horizontalAdvance(QStringLiteral("共 888 处不同 · 888/888")) + 6;
+}
 
 class DiffGutterHandle : public QSplitterHandle {
 public:
@@ -165,7 +174,7 @@ CompareView::CompareView(QWidget *parent)
 	topBar->addWidget(title);
 	m_diffCount = new QLabel(QStringLiteral("共 0 处不同"), this);
 	m_diffCount->setObjectName(QStringLiteral("compareDiffCount"));
-	m_diffCount->setMinimumWidth(90);
+	m_diffCount->setMinimumWidth(diffCountReservedWidth(m_diffCount->fontMetrics()));
 	topBar->addWidget(m_diffCount);
 	m_prevDiff = new QToolButton(this);
 	m_prevDiff->setObjectName(QStringLiteral("comparePrevDiff"));
@@ -556,10 +565,10 @@ void CompareView::markDifferences() {
 	QString commentTip;
 	if (commentsIgnored && result.ignoredLines > 0) {
 		ignoredNote = m_rules.commentMode == analysis::CommentMode::HeaderOnly
-			? QStringLiteral(" · 另有 %1 行仅文件头注释不同（已忽略）").arg(result.ignoredLines)
-			: QStringLiteral(" · 另有 %1 行仅注释不同（已忽略）").arg(result.ignoredLines);
-		commentTip = QStringLiteral("\n灰色细条：这一行与对侧只是注释不同，已按「注释」选项忽略——"
-			"不计入处数，也不参与“上一处/下一处”跳转。");
+			? QStringLiteral(" · 另有 %1 行仅文件头注释或空行不同（已忽略）").arg(result.ignoredLines)
+			: QStringLiteral(" · 另有 %1 行仅注释或空行不同（已忽略）").arg(result.ignoredLines);
+		commentTip = QStringLiteral("\n灰色细条：这一行与对侧只是注释不同（或是与对侧注释行配对的空行），"
+			"已按「注释」选项忽略——不计入处数，也不参与“上一处/下一处”跳转。");
 	} else if (commentsIgnored && m_commentStyle == analysis::CommentStyle::None) {
 		commentTip = QStringLiteral("\n当前文件的语言没有约定的注释写法，「注释」选项对它不起作用。");
 	}
@@ -681,6 +690,8 @@ void CompareView::markChangedTokens() {
 void CompareView::updateHunkNavigation() {
 	const int count = m_navHunks.size();
 	if (m_diffCount) {
+		// 界面字号可能在对话框打开后被改掉：每次刷新都按当前字体重新钉一次最小宽度。
+		m_diffCount->setMinimumWidth(diffCountReservedWidth(m_diffCount->fontMetrics()));
 		if (count == 0) {
 			m_diffCount->setText(QStringLiteral("共 0 处不同"));
 		} else if (m_hunkIndex < 0) {

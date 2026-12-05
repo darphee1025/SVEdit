@@ -51,6 +51,8 @@ public:
 	int countOf(FolderEntryKind kind) const;
 	QString statusOf(const QString &relativePath) const;
 	QString diffColumnOf(const QString &relativePath) const;
+	/// 左侧 / 右侧数据列的单元格文字（「大小 · 时间」；缺一侧为「—」）。
+	QString sideColumnOf(const QString &relativePath, bool left) const;
 	bool isRowHidden(const QString &relativePath) const;
 	QString summaryText() const;
 	/// 与双击结果行同一个动作。
@@ -76,22 +78,52 @@ private:
 		qint64 rightSize = -1;
 		QDateTime leftTime;
 		QDateTime rightTime;
-		/// 文件：未忽略的差异块数（不是文本时为 -1）；文件夹：内部有差异的文件数。
+		/// 文件：未忽略的差异块数（不是文本时为 -1，读不了的符号链接为 -2）；
+		/// 文件夹：内部有差异的文件数（不敢跟进去的符号链接目录为 -2）。
 		int differences = 0;
+		/// 文件夹：内部含「没法比的链接目录」（它们不计入 differences）。
+		bool linksInside = false;
+		/// 文件夹：内部含只在一侧存在的子目录（同样不计入 differences）。
+		bool leftOnlyInside = false;
+		bool rightOnlyInside = false;
+		bool leftLink = false;  ///< 左侧条目本身是符号链接
+		bool rightLink = false;
 	};
 	int entryIndex(const QString &relativePath) const;
-	/// 「差异」列的文字：文件给“N 处”，文件夹给“N 个文件”。
+	/// 「差异」列的文字：文件给“N 处”，文件夹给“N 个文件”“含符号链接”或“含单侧目录”。
 	static QString diffText(const Entry &entry);
+	/// 左侧 / 右侧两列的单元格文字。
+	static QString sideCellText(const Entry &entry, bool left);
+	/// 按当前字体的实测文字宽度放宽数据列（只放宽、不收窄），避免 Qt5 下中文标签被截断。
+	void fitColumns();
 	void rebuildTree();
 	void applyVisibility();
 	void updateSummary();
 	void applyTheme();
 	void showContextMenu(const QPoint &pos);
 	const Entry *entryAt(const QModelIndex &index) const;
+	/// force 为假且输入与上一次完整比较完全相同时直接跳过（过滤框回车会重复触发两次）。
+	void runCompareImpl(bool force);
+	void runCompareIfChanged() { runCompareImpl(false); }
 
 	AppSettings m_settings;
 	CompareRules m_rules;
 	bool m_updatingUi = false;
+	/// 正在比较：进度条期间处理事件会让选项开关再次触发重算，这里挡住重入。
+	bool m_running = false;
+	/// 上一次完整比较的输入签名（路径 + 过滤 + 递归 + 规则）；空串表示没有可复用的结果。
+	QString m_lastSignature;
+	QString m_cacheRoots; ///< 结论缓存对应的两侧根目录，换目录时清空
+	struct CachedVerdict {
+		qint64 leftSize = -1;
+		qint64 rightSize = -1;
+		QDateTime leftTime;
+		QDateTime rightTime;
+		FolderEntryKind kind = FolderEntryKind::Same;
+		int differences = 0;
+	};
+	/// 按「两侧路径 + 规则」缓存上一次的结论；大小与时间都没变时直接复用。
+	QHash<QString, CachedVerdict> m_verdicts;
 	QVector<Entry> m_entries;
 	QHash<QString, QPersistentModelIndex> m_rowOf;
 	int m_fileCount = 0;

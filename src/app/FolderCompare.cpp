@@ -23,8 +23,10 @@
 #include <QMenu>
 #include <QPainter>
 #include <QPolygonF>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardItemModel>
 #include <QStyledItemDelegate>
 #include <QToolButton>
@@ -40,6 +42,20 @@ namespace {
 constexpr int kIndexRole = Qt::UserRole + 1;  ///< m_entries 的下标（第 0 列）
 constexpr int kKindRole = Qt::UserRole + 2;   ///< FolderEntryKind（第 1 列）
 constexpr int kFolderRole = Qt::UserRole + 3; ///< 是否文件夹（第 0 列）
+
+/// Entry::differences 的特殊值：-1 是「二进制」，-2 是读不了或不敢跟进去的符号链接。
+constexpr int kLinkDifferences = -2;
+/// 条目数达到这个量才弹进度条（带取消）；小目录直接算完，不打扰。
+constexpr int kProgressThreshold = 200;
+/// 进度条期间每处理这么多条刷新一次并处理事件。
+constexpr int kProgressStep = 16;
+/// 数据列的固定下限（第 0 列「名称」是拉伸列）：Qt6 上按渲染图定稿的宽度。
+constexpr int kColumnBase[5] = {0, 118, 262, 262, 124};
+/// 单元格左右留白（实测 Qt5 下 124px 的列只放得下约 107px 文字）。
+constexpr int kCellPadding = 18;
+constexpr int kHeaderPadding = 18;
+/// 状态列文字前面还有一个状态图标。
+constexpr int kStatusIconWidth = 26;
 
 /// 两个文件都按 1MB 分块读到 EOF 为止，避免大文件整体进内存。
 bool fileBytesEqual(const QString &leftPath, const QString &rightPath) {
@@ -237,16 +253,18 @@ struct SideInfo {
 	QString absolute;
 	qint64 size = -1;
 	QDateTime time;
+	bool symlink = false;
 };
 using SideMap = QHash<QString, SideInfo>;
 
 /// 递归列出 root 下的文件与文件夹。以 . 开头的条目（.git、.svn 等）不参与；
-/// 指向目录的符号链接当作文件，不跟着走，避免绕圈。
+/// 指向目录的符号链接照样跟进去比较，但沿路记录规范路径，成环的目录不再进入
+/// （记进 unwalkable，由调用方在「差异」列明说是符号链接）。只读，不改任何文件。
 void scanSide(const QFileInfo &root, bool recursive,
 	const std::function<bool(const QString &)> &matches,
-	SideMap *files, SideMap *folders) {
-	std::function<void(const QString &absolute, const QString &prefix)> walk =
-		[&](const QString &absolute, const QString &prefix) {
+	SideMap *files, SideMap *folders, QSet<QString> *unwalkable) {
+	std::function<void(const QString &absolute, const QString &prefix, QSet<QString> chain)> walk =
+		[&](const QString &absolute, const QString &prefix, QSet<QString> chain) {
 			const QFileInfoList infos = QDir(absolute).entryInfoList(
 				QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::Name);
 			for (const QFileInfo &info : infos) {
@@ -254,16 +272,29 @@ void scanSide(const QFileInfo &root, bool recursive,
 				if (name.startsWith(QLatin1Char('.')))
 					continue;
 				const QString relative = prefix.isEmpty() ? name : prefix + QLatin1Char('/') + name;
-				if (info.isDir() && !info.isSymLink()) {
-					folders->insert(relative, {info.absoluteFilePath(), -1, QDateTime()});
-					if (recursive)
-						walk(info.absoluteFilePath(), relative);
+				const bool link = info.isSymLink();
+				if (info.isDir()) {
+					folders->insert(relative, {info.absoluteFilePath(), -1, QDateTime(), link});
+					if (!recursive)
+						continue;
+					const QString canonical = info.canonicalFilePath();
+					if (canonical.isEmpty() || chain.contains(canonical)) {
+						unwalkable->insert(relative);
+						continue;
+					}
+					chain.insert(canonical);
+					walk(info.absoluteFilePath(), relative, chain);
+					chain.remove(canonical);
 				} else if (matches(name)) {
-					files->insert(relative, {info.absoluteFilePath(), info.size(), info.lastModified()});
+					files->insert(relative, {info.absoluteFilePath(), info.size(), info.lastModified(), link});
 				}
 			}
 		};
-	walk(root.absoluteFilePath(), QString());
+	QSet<QString> chain;
+	const QString rootCanonical = root.canonicalFilePath();
+	if (!rootCanonical.isEmpty())
+		chain.insert(rootCanonical);
+	walk(root.absoluteFilePath(), QString(), chain);
 }
 
 } // namespace
@@ -384,6 +415,8 @@ FolderCompare::FolderCompare(QWidget *parent)
 	m_filter = new QComboBox(this);
 	m_filter->setObjectName(QStringLiteral("folderCompareFilter"));
 	m_filter->setEditable(true);
+	// 自己输入的过滤文字不进下拉列表：否则每敲一个模式就往预设里追加一条。
+	m_filter->setInsertPolicy(QComboBox::NoInsert);
 	m_filter->setMinimumWidth(220);
 	m_filter->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
 	m_filter->addItems(filterPresets());
@@ -486,25 +519,28 @@ FolderCompare::FolderCompare(QWidget *parent)
 		m_leftPath->setText(m_rightPath->text());
 		m_rightPath->setText(left);
 		if (!m_leftPath->text().trimmed().isEmpty() && !m_rightPath->text().trimmed().isEmpty())
-			runCompare();
+			runCompareIfChanged();
 	});
 	connect(run, &QPushButton::clicked, this, &FolderCompare::runCompare);
 	connect(m_leftPath, &QLineEdit::returnPressed, this, &FolderCompare::runCompare);
 	connect(m_rightPath, &QLineEdit::returnPressed, this, &FolderCompare::runCompare);
 	// 过滤框：选预设或按回车才重新比较，逐字输入时不打断。
-	connect(m_filter, qOverload<int>(&QComboBox::activated), this, [this](int) { runCompare(); });
-	connect(m_recursive, &QCheckBox::toggled, this, [this](bool) { runCompare(); });
+	// 输入没变的重算直接跳过——在过滤框里按回车会让 activated 发出两次。
+	connect(m_filter, qOverload<int>(&QComboBox::activated), this, [this](int) {
+		runCompareIfChanged();
+	});
+	connect(m_recursive, &QCheckBox::toggled, this, [this](bool) { runCompareIfChanged(); });
 	connect(m_ignoreWhitespace, &QCheckBox::toggled, this, [this](bool checked) {
 		if (m_updatingUi)
 			return;
 		m_rules.ignoreWhitespace = checked;
-		runCompare();
+		runCompareIfChanged();
 	});
 	connect(m_commentMode, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) {
 		if (m_updatingUi)
 			return;
 		m_rules.commentMode = static_cast<analysis::CommentMode>(index);
-		runCompare();
+		runCompareIfChanged();
 	});
 	connect(m_tree, &QTreeView::doubleClicked, this, [this](const QModelIndex &index) {
 		const Entry *entry = entryAt(index);
@@ -523,11 +559,16 @@ void FolderCompare::setSettings(const AppSettings &settings) {
 }
 
 void FolderCompare::setFolders(const QString &left, const QString &right, bool run) {
+	// 两侧都无条件覆盖：留空的一侧要真的清掉，否则窗口里还留着上一对文件夹的路径与结果。
 	if (!left.isEmpty())
 		m_leftPath->setText(QDir::cleanPath(left));
+	else
+		m_leftPath->clear();
 	if (!right.isEmpty())
 		m_rightPath->setText(QDir::cleanPath(right));
-	if (run)
+	else
+		m_rightPath->clear();
+	if (run || m_leftPath->text().trimmed().isEmpty() || m_rightPath->text().trimmed().isEmpty())
 		runCompare();
 }
 
@@ -554,13 +595,28 @@ void FolderCompare::setChipChecked(FolderEntryKind kind, bool checked) {
 }
 
 void FolderCompare::runCompare() {
+	runCompareImpl(true);
+}
+
+void FolderCompare::runCompareImpl(bool force) {
+	if (m_running)
+		return; // 进度条期间处理过事件，选项开关可能又触发了一次重算
 	const QString leftRoot = QDir::cleanPath(m_leftPath->text().trimmed());
 	const QString rightRoot = QDir::cleanPath(m_rightPath->text().trimmed());
+	const QString filterText = m_filter->currentText();
+	const bool recursive = m_recursive->isChecked();
+	const QString signature = leftRoot + QLatin1Char('\x1f') + rightRoot + QLatin1Char('\x1f')
+		+ filterText + QLatin1Char('\x1f') + (recursive ? QLatin1Char('1') : QLatin1Char('0'))
+		+ QLatin1Char('\x1f') + (m_rules.ignoreWhitespace ? QLatin1Char('1') : QLatin1Char('0'))
+		+ QLatin1Char(static_cast<char>('0' + int(m_rules.commentMode)));
+	if (!force && signature == m_lastSignature)
+		return; // 输入与上一次完整比较完全相同：那份结果仍然有效
 	auto fail = [this](const QString &message) {
 		m_message = message;
 		m_messageTier = SemanticTier::Warning;
 		m_entries.clear();
 		m_rowOf.clear();
+		m_lastSignature.clear();
 		m_fileCount = 0;
 		for (int &count : m_counts)
 			count = 0;
@@ -582,9 +638,10 @@ void FolderCompare::runCompare() {
 		return;
 	}
 
+	m_running = true;
 	QApplication::setOverrideCursor(Qt::WaitCursor);
 	// QDir::match 用通配符匹配文件名，不区分大小写。
-	const QStringList patterns = filterPatterns(m_filter->currentText());
+	const QStringList patterns = filterPatterns(filterText);
 	const auto matches = [&patterns](const QString &name) {
 		return patterns.isEmpty() || QDir::match(patterns, name);
 	};
@@ -592,8 +649,10 @@ void FolderCompare::runCompare() {
 	SideMap leftFolders;
 	SideMap rightFiles;
 	SideMap rightFolders;
-	scanSide(leftInfo, m_recursive->isChecked(), matches, &leftFiles, &leftFolders);
-	scanSide(rightInfo, m_recursive->isChecked(), matches, &rightFiles, &rightFolders);
+	QSet<QString> leftUnwalkable;
+	QSet<QString> rightUnwalkable;
+	scanSide(leftInfo, recursive, matches, &leftFiles, &leftFolders, &leftUnwalkable);
+	scanSide(rightInfo, recursive, matches, &rightFiles, &rightFolders, &rightUnwalkable);
 
 	// 两侧路径取并集；按路径排序后父文件夹一定排在子项前面。
 	QSet<QString> paths;
@@ -602,10 +661,21 @@ void FolderCompare::runCompare() {
 		paths.insert(path);
 	}
 	QStringList ordered(paths.cbegin(), paths.cend());
+	// 先按不区分大小写、再按区分大小写排：QSet 的遍历顺序每次进程都不同，
+	// 只用前一个比较时「只差大小写」的两个路径谁先谁后不确定，结果树会漂。
 	std::sort(ordered.begin(), ordered.end(), [](const QString &a, const QString &b) {
-		return QString::compare(a, b, Qt::CaseInsensitive) < 0;
+		const int insensitive = QString::compare(a, b, Qt::CaseInsensitive);
+		if (insensitive != 0)
+			return insensitive < 0;
+		return QString::compare(a, b, Qt::CaseSensitive) < 0;
 	});
 
+	const QString roots = leftRoot + QLatin1Char('\n') + rightRoot;
+	// 显式比较一律重算全部文件；自动重算才沿用「大小与时间都没变」的结论。
+	if (force || roots != m_cacheRoots) {
+		m_verdicts.clear();
+		m_cacheRoots = roots;
+	}
 	const QMap<QString, QString> suffixes = m_settings.languageSuffixes.isEmpty()
 		? lang::defaultSuffixMap() : m_settings.languageSuffixes;
 	analysis::DiffOptions diffOptions;
@@ -614,9 +684,30 @@ void FolderCompare::runCompare() {
 	DocumentService leftDocument;
 	DocumentService rightDocument;
 
+	// 条目多时给进度条和取消：逐条读盘 + diff，目录一大就要等很久。
+	const bool showProgress = ordered.size() >= kProgressThreshold;
+	QProgressDialog progress(QStringLiteral("正在比较文件…"), QStringLiteral("取消"),
+		0, ordered.size(), this);
+	progress.setWindowTitle(QStringLiteral("文件夹对比"));
+	progress.setWindowModality(Qt::WindowModal);
+	progress.setMinimumDuration(400);
+	progress.setAutoClose(false);
+	progress.setAutoReset(false);
+
 	m_entries.clear();
 	m_entries.reserve(ordered.size());
+	int done = 0;
+	bool canceled = false;
 	for (const QString &path : ordered) {
+		if (showProgress && done % kProgressStep == 0) {
+			progress.setValue(done);
+			QApplication::processEvents();
+			if (progress.wasCanceled()) {
+				canceled = true;
+				break;
+			}
+		}
+		++done;
 		Entry entry;
 		entry.path = path;
 		entry.name = QFileInfo(path).fileName();
@@ -627,6 +718,8 @@ void FolderCompare::runCompare() {
 		entry.folder = leftDir || rightDir;
 		entry.leftPath = leftDir ? leftFolders.value(path).absolute : leftFile.absolute;
 		entry.rightPath = rightDir ? rightFolders.value(path).absolute : rightFile.absolute;
+		entry.leftLink = leftDir ? leftFolders.value(path).symlink : leftFile.symlink;
+		entry.rightLink = rightDir ? rightFolders.value(path).symlink : rightFile.symlink;
 		if (!leftDir) {
 			entry.leftSize = leftFile.size;
 			entry.leftTime = leftFile.time;
@@ -635,6 +728,7 @@ void FolderCompare::runCompare() {
 			entry.rightSize = rightFile.size;
 			entry.rightTime = rightFile.time;
 		}
+		const bool bothSides = !entry.leftPath.isEmpty() && !entry.rightPath.isEmpty();
 		if (entry.folder) {
 			// 是否含差异在下面按子文件汇总；一侧是文件夹、另一侧是同名文件时直接算不同。
 			if (entry.leftPath.isEmpty())
@@ -643,11 +737,29 @@ void FolderCompare::runCompare() {
 				entry.kind = FolderEntryKind::LeftOnly;
 			else
 				entry.kind = FolderEntryKind::Same;
-			if (!entry.leftPath.isEmpty() && !entry.rightPath.isEmpty() && leftDir != rightDir) {
+			if (bothSides && leftDir != rightDir) {
 				entry.kind = FolderEntryKind::Different;
 				entry.differences = 1;
 			}
-		} else if (!entry.leftPath.isEmpty() && !entry.rightPath.isEmpty()) {
+			// 至少一侧是指向目录的符号链接、且成环没敢跟进去：内容没法比，明说是符号链接。
+			if (bothSides && (leftUnwalkable.contains(path) || rightUnwalkable.contains(path))) {
+				entry.kind = FolderEntryKind::Different;
+				entry.differences = kLinkDifferences;
+			}
+		} else if (bothSides) {
+			// 大小与时间都没变的文件对直接沿用上一次的结论（改过滤、改递归时不必重算全量）。
+			const QString key = entry.leftPath + QLatin1Char('\n') + entry.rightPath
+				+ QLatin1Char('\n') + (m_rules.ignoreWhitespace ? QLatin1Char('1') : QLatin1Char('0'))
+				+ QLatin1Char(static_cast<char>('0' + int(m_rules.commentMode)));
+			const auto cached = m_verdicts.constFind(key);
+			if (cached != m_verdicts.constEnd() && cached->leftSize == entry.leftSize
+				&& cached->rightSize == entry.rightSize && cached->leftTime == entry.leftTime
+				&& cached->rightTime == entry.rightTime) {
+				entry.kind = cached->kind;
+				entry.differences = cached->differences;
+				m_entries.append(entry);
+				continue;
+			}
 			QString leftText;
 			QString rightText;
 			const LoadReport leftReport = leftDocument.load(entry.leftPath, &leftText);
@@ -672,6 +784,11 @@ void FolderCompare::runCompare() {
 					entry.kind = result.leftOnly == 0 && result.rightOnly == 0
 						? FolderEntryKind::Same : FolderEntryKind::Different;
 				}
+			} else if ((entry.leftLink || entry.rightLink)
+				&& (!QFileInfo(entry.leftPath).exists() || !QFileInfo(entry.rightPath).exists())) {
+				// 悬空的符号链接读不出内容：它不是二进制文件，明说是符号链接。
+				entry.kind = FolderEntryKind::Different;
+				entry.differences = kLinkDifferences;
 			} else {
 				// 不是可解码的文本（二进制或其它编码）：按字节比较，没有「处数」。
 				const bool same = entry.leftSize == entry.rightSize
@@ -679,20 +796,49 @@ void FolderCompare::runCompare() {
 				entry.kind = same ? FolderEntryKind::Same : FolderEntryKind::Different;
 				entry.differences = -1;
 			}
+			m_verdicts.insert(key, {entry.leftSize, entry.rightSize, entry.leftTime,
+				entry.rightTime, entry.kind, entry.differences});
 		} else {
 			entry.kind = entry.leftPath.isEmpty() ? FolderEntryKind::RightOnly
 				: FolderEntryKind::LeftOnly;
 		}
 		m_entries.append(entry);
 	}
+	if (showProgress)
+		progress.setValue(ordered.size());
+	if (canceled) {
+		m_running = false;
+		QApplication::restoreOverrideCursor();
+		fail(QStringLiteral("已取消比较，未生成结果"));
+		return;
+	}
 
 	m_fileCount = 0;
 	for (int &count : m_counts)
 		count = 0;
 	QHash<QString, int> differingInside;
+	QSet<QString> linkInside;
+	QSet<QString> leftOnlyInside;
+	QSet<QString> rightOnlyInside;
 	for (const Entry &entry : m_entries) {
-		if (entry.folder)
+		if (entry.folder) {
+			// 文件夹自己就是一条结论、又不是可数的文件：没法比的链接目录、只在一侧存在的子目录
+			// 都要让父目录跟着算「含差异」，否则父目录会被汇总成相同。它们不计入「N 个文件」。
+			QSet<QString> *target = nullptr;
+			if (entry.differences == kLinkDifferences)
+				target = &linkInside;
+			else if (entry.kind == FolderEntryKind::LeftOnly)
+				target = &leftOnlyInside;
+			else if (entry.kind == FolderEntryKind::RightOnly)
+				target = &rightOnlyInside;
+			if (!target)
+				continue;
+			for (int slash = entry.path.indexOf(QLatin1Char('/')); slash >= 0;
+				slash = entry.path.indexOf(QLatin1Char('/'), slash + 1)) {
+				target->insert(entry.path.left(slash));
+			}
 			continue;
+		}
 		++m_fileCount;
 		++m_counts[int(entry.kind)];
 		if (entry.kind == FolderEntryKind::Same)
@@ -703,14 +849,23 @@ void FolderCompare::runCompare() {
 		}
 	}
 	for (Entry &entry : m_entries) {
-		if (!entry.folder || entry.differences > 0)
+		// kLinkDifferences 是「没法比」的结论，不能被子文件汇总覆盖。
+		if (!entry.folder || entry.differences > 0 || entry.differences == kLinkDifferences)
 			continue;
 		entry.differences = differingInside.value(entry.path);
+		entry.linksInside = linkInside.contains(entry.path);
+		entry.leftOnlyInside = leftOnlyInside.contains(entry.path);
+		entry.rightOnlyInside = rightOnlyInside.contains(entry.path);
+		const bool folderConclusion = entry.linksInside || entry.leftOnlyInside
+			|| entry.rightOnlyInside;
 		if (!entry.leftPath.isEmpty() && !entry.rightPath.isEmpty())
-			entry.kind = entry.differences > 0 ? FolderEntryKind::Different : FolderEntryKind::Same;
+			entry.kind = (entry.differences > 0 || folderConclusion)
+				? FolderEntryKind::Different : FolderEntryKind::Same;
 	}
 
 	m_message.clear();
+	m_lastSignature = signature;
+	m_running = false;
 	QApplication::restoreOverrideCursor();
 	rebuildTree();
 	updateSummary();
@@ -728,8 +883,19 @@ void FolderCompare::runCompare() {
 }
 
 QString FolderCompare::diffText(const Entry &entry) {
-	if (entry.folder)
-		return entry.differences > 0 ? QStringLiteral("%1 个文件").arg(entry.differences) : QString();
+	if (entry.differences == kLinkDifferences)
+		return QStringLiteral("符号链接");
+	if (entry.folder) {
+		if (entry.differences > 0)
+			return QStringLiteral("%1 个文件").arg(entry.differences);
+		// 里面没有可数的差异文件，只有「不是文件」的结论：说清楚是哪一类，不报「0 个文件」。
+		// 具体是哪一侧由子目录那一行给（仅左侧 / 仅右侧），这里不重复，免得把列撑得太宽。
+		if (entry.linksInside)
+			return QStringLiteral("含符号链接");
+		if (entry.leftOnlyInside || entry.rightOnlyInside)
+			return QStringLiteral("含单侧目录");
+		return QString();
+	}
 	if (entry.kind != FolderEntryKind::Different)
 		return QString();
 	return entry.differences >= 0 ? QStringLiteral("%1 处").arg(entry.differences)
@@ -761,12 +927,7 @@ void FolderCompare::rebuildTree() {
 
 		auto makeSide = [&](bool left) {
 			const bool present = left ? !entry.leftPath.isEmpty() : !entry.rightPath.isEmpty();
-			const QString text = entry.folder ? QString()
-				: present ? QStringLiteral("%1 · %2").arg(
-					formatSize(left ? entry.leftSize : entry.rightSize),
-					formatTime(left ? entry.leftTime : entry.rightTime))
-				: QStringLiteral("—");
-			auto *cell = new QStandardItem(text);
+			auto *cell = new QStandardItem(sideCellText(entry, left));
 			cell->setEditable(false);
 			if (!present)
 				cell->setForeground(muted);
@@ -785,10 +946,55 @@ void FolderCompare::rebuildTree() {
 			parents.insert(entry.path, name);
 	}
 	m_tree->expandAll();
+	fitColumns();
+}
+
+/// 左侧 / 右侧两列的单元格文字：文件夹留空，缺一侧写「—」。
+QString FolderCompare::sideCellText(const Entry &entry, bool left) {
+	if (entry.folder)
+		return QString();
+	const bool present = left ? !entry.leftPath.isEmpty() : !entry.rightPath.isEmpty();
+	if (!present)
+		return QStringLiteral("—");
+	const QString size = formatSize(left ? entry.leftSize : entry.rightSize);
+	// 断链的符号链接取不到修改时间：只写大小，别留一个悬空的「·」。
+	const QDateTime &time = left ? entry.leftTime : entry.rightTime;
+	if (!time.isValid())
+		return size;
+	return QStringLiteral("%1 · %2").arg(size, formatTime(time));
+}
+
+/// 列宽按当前字体的实测文字宽度放宽：固定宽度是在 Qt6 上定的，Qt5（1× 缩放、容器里更大的字体）
+/// 会把「大小 · 时间」和「含符号链接」这类中文标签截成省略号。只放宽、不收窄，手工拖宽的列也保留。
+void FolderCompare::fitColumns() {
+	if (!m_tree || m_entries.isEmpty())
+		return;
+	const QFontMetrics metrics = m_tree->fontMetrics();
+	QHeaderView *header = m_tree->header();
+	for (int column = 1; column <= 4; ++column) {
+		int needed = metrics.horizontalAdvance(
+			m_model->headerData(column, Qt::Horizontal).toString()) + kHeaderPadding;
+		for (const Entry &entry : m_entries) {
+			QString text;
+			switch (column) {
+			case 1: text = statusText(entry.folder, entry.kind); break;
+			case 2: text = sideCellText(entry, true); break;
+			case 3: text = sideCellText(entry, false); break;
+			default: text = diffText(entry); break;
+			}
+			// 状态列前面还有一个状态图标。
+			needed = qMax(needed, metrics.horizontalAdvance(text)
+				+ kCellPadding + (column == 1 ? kStatusIconWidth : 0));
+		}
+		const int width = qMax(kColumnBase[column], needed);
+		if (header->sectionSize(column) < width)
+			header->resizeSection(column, width);
+	}
 }
 
 void FolderCompare::applyVisibility() {
-	// 某一类被关掉时，这一类的文件不显示；文件夹里没有任何可见文件时整个文件夹也不显示。
+	// 某一类被关掉时，这一类的文件不显示；文件夹里没有任何可见文件时整个文件夹也不显示——
+	// 只在一侧存在的文件夹例外：它自己那一类的开关片开着就显示，否则用户看不到这边多了个目录。
 	std::function<bool(const QModelIndex &)> visit = [&](const QModelIndex &parent) -> bool {
 		bool any = false;
 		for (int row = 0; row < m_model->rowCount(parent); ++row) {
@@ -797,9 +1003,20 @@ void FolderCompare::applyVisibility() {
 			const Entry *entry = entryAt(index);
 			if (!entry)
 				visible = true;
-			else if (entry->folder)
+			else if (entry->folder) {
 				visible = visit(index);
-			else
+				if (!visible && (entry->kind == FolderEntryKind::LeftOnly
+						|| entry->kind == FolderEntryKind::RightOnly)) {
+					const StatusChip *chip = m_chips.value(int(entry->kind));
+					visible = chip && chip->isChecked();
+				}
+				// 没法比的链接目录：它自己那一行就是结论（差异列写「符号链接」），
+				// 里面没有可见文件也要显示，否则用户永远看不到这个环。
+				if (!visible && entry->differences == kLinkDifferences) {
+					const StatusChip *chip = m_chips.value(int(entry->kind));
+					visible = chip && chip->isChecked();
+				}
+			} else
 				visible = m_chips.value(int(entry->kind)) && m_chips.at(int(entry->kind))->isChecked();
 			m_tree->setRowHidden(row, parent, !visible);
 			any = any || visible;
@@ -854,6 +1071,7 @@ void FolderCompare::applyTheme() {
 	};
 	tint(QModelIndex());
 	updateSummary();
+	fitColumns();
 	m_tree->viewport()->update();
 }
 
@@ -887,6 +1105,11 @@ QString FolderCompare::diffColumnOf(const QString &relativePath) const {
 	return i < 0 ? QString() : diffText(m_entries.at(i));
 }
 
+QString FolderCompare::sideColumnOf(const QString &relativePath, bool left) const {
+	const int i = entryIndex(relativePath);
+	return i < 0 ? QString() : sideCellText(m_entries.at(i), left);
+}
+
 bool FolderCompare::isRowHidden(const QString &relativePath) const {
 	const QPersistentModelIndex index = m_rowOf.value(relativePath);
 	return index.isValid() && m_tree->isRowHidden(index.row(), index.parent());
@@ -910,35 +1133,45 @@ void FolderCompare::activate(const QString &relativePath) {
 }
 
 void FolderCompare::showContextMenu(const QPoint &pos) {
-	const QModelIndex index = m_tree->indexAt(pos);
-	const Entry *entry = entryAt(index);
-	QMenu menu(this);
-	QAction *compare = menu.addAction(QStringLiteral("对比左右文件…"));
-	QAction *openLeft = menu.addAction(QStringLiteral("打开左侧文件"));
-	QAction *openRight = menu.addAction(QStringLiteral("打开右侧文件"));
-	menu.addSeparator();
-	QAction *copyPath = menu.addAction(QStringLiteral("复制相对路径"));
-	QAction *locate = menu.addAction(QStringLiteral("在文件树中定位"));
-	const bool file = entry && !entry->folder;
-	const bool both = file && !entry->leftPath.isEmpty() && !entry->rightPath.isEmpty();
-	compare->setEnabled(both);
-	openLeft->setEnabled(file && !entry->leftPath.isEmpty());
-	openRight->setEnabled(file && !entry->rightPath.isEmpty());
-	copyPath->setEnabled(entry != nullptr);
-	locate->setEnabled(file && (!entry->leftPath.isEmpty() || !entry->rightPath.isEmpty()));
-	const QAction *chosen = menu.exec(m_tree->viewport()->mapToGlobal(pos));
+	const Entry *entry = entryAt(m_tree->indexAt(pos));
 	if (!entry)
+		return; // 空白处不弹菜单
+	// 菜单弹出期间可能重新比较（结果行会重建），先把需要的字段取出来。
+	const QString path = entry->path;
+	const bool folder = entry->folder;
+	const QString leftPath = entry->leftPath;
+	const QString rightPath = entry->rightPath;
+	const bool file = !folder;
+	QMenu menu(this);
+	// 不适用的动作直接不放进菜单，而不是留一条灰的。
+	QAction *compare = nullptr;
+	QAction *openLeft = nullptr;
+	QAction *openRight = nullptr;
+	if (file && !leftPath.isEmpty() && !rightPath.isEmpty())
+		compare = menu.addAction(QStringLiteral("对比左右文件…"));
+	if (file && !leftPath.isEmpty())
+		openLeft = menu.addAction(QStringLiteral("打开左侧文件"));
+	if (file && !rightPath.isEmpty())
+		openRight = menu.addAction(QStringLiteral("打开右侧文件"));
+	if (compare || openLeft || openRight)
+		menu.addSeparator();
+	QAction *copyPath = menu.addAction(QStringLiteral("复制相对路径"));
+	QAction *locate = nullptr;
+	if (!leftPath.isEmpty() || !rightPath.isEmpty())
+		locate = menu.addAction(QStringLiteral("在文件树中定位"));
+	const QAction *chosen = menu.exec(m_tree->viewport()->mapToGlobal(pos));
+	if (!chosen)
 		return;
 	if (chosen == compare) {
-		emit compareFilesRequested(entry->leftPath, entry->rightPath, m_rules);
+		emit compareFilesRequested(leftPath, rightPath, m_rules);
 	} else if (chosen == openLeft) {
-		emit openFileRequested(entry->leftPath);
+		emit openFileRequested(leftPath);
 	} else if (chosen == openRight) {
-		emit openFileRequested(entry->rightPath);
+		emit openFileRequested(rightPath);
 	} else if (chosen == copyPath) {
-		QApplication::clipboard()->setText(entry->path);
+		QApplication::clipboard()->setText(path);
 	} else if (chosen == locate) {
-		emit locateRequested(!entry->rightPath.isEmpty() ? entry->rightPath : entry->leftPath);
+		emit locateRequested(!rightPath.isEmpty() ? rightPath : leftPath);
 	}
 }
 

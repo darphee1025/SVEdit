@@ -145,7 +145,7 @@ private slots:
 			QVERIFY2(result.leftIgnored.at(line), qPrintable(QStringLiteral("左侧第 %1 行应标记为已忽略").arg(line)));
 		QVERIFY(result.rightIgnored.at(1));
 		QVERIFY(!result.leftIgnored.at(0));
-		QVERIFY(!result.leftSkipped.at(4)); // 空行不是注释，照常参与比较
+		QVERIFY(!result.leftSkipped.at(4)); // 空行与对侧的空行配对，不是被跳过的注释行
 		QVERIFY(!result.leftSkipped.at(8)); // 第一段代码之后的注释不属于文件头
 		// 文件头之外照常：行尾注释与整行注释的改动仍是差异。
 		QCOMPARE(result.leftOnly, 2);
@@ -335,6 +335,93 @@ private slots:
 		QCOMPARE(result.hunks.at(0).leftStart, 0);
 		QCOMPARE(result.hunks.at(0).leftCount, 3);
 		QCOMPARE(result.hunks.at(0).rightCount, 4);
+	}
+
+	// 忽略注释时「这里空了一行」与「这里多了一行注释」是同一件事：
+	// 纯空白行与对侧没配上的注释行配对，两边都只标「已忽略」，不计入处数。
+	void blankLinesPairWithUnmatchedComments() {
+		DiffOptions options;
+		options.commentMode = CommentMode::All;
+		const auto result = diffLines(QStringLiteral("a;\n\nb;\n"),
+			QStringLiteral("a;\n// note\nb;\n"), options);
+		QCOMPARE(result.leftOnly, 0);
+		QCOMPARE(result.rightOnly, 0);
+		QCOMPARE(result.ignoredLines, 2);
+		QVERIFY(result.leftSkipped.at(1));
+		QVERIFY(result.leftIgnored.at(1));
+		QVERIFY(result.left.at(1) == DiffLineKind::Unchanged);
+		QVERIFY(result.rightSkipped.at(1));
+		QVERIFY(result.rightIgnored.at(1));
+		QCOMPARE(result.hunks.size(), 1);
+		QVERIFY(result.hunks.at(0).ignored);
+		// 反方向同样成立：注释行在左、空白行在右。
+		const auto mirrored = diffLines(QStringLiteral("a;\n// note\nb;\n"),
+			QStringLiteral("a;\n\nb;\n"), options);
+		QCOMPARE(mirrored.leftOnly, 0);
+		QCOMPARE(mirrored.rightOnly, 0);
+		QCOMPARE(mirrored.ignoredLines, 2);
+		QVERIFY(mirrored.rightSkipped.at(1) && mirrored.rightIgnored.at(1));
+		QVERIFY(mirrored.leftIgnored.at(1));
+		// 不忽略注释时仍是真实差异。
+		const auto keep = diffLines(QStringLiteral("a;\n\nb;\n"),
+			QStringLiteral("a;\n// note\nb;\n"));
+		QCOMPARE(keep.leftOnly, 1);
+		QCOMPARE(keep.rightOnly, 1);
+	}
+
+	// 配对只在「空白行 ↔ 注释行」之间发生：空白行对面没有注释行时照常算差异。
+	void blankLinesWithoutMatchingCommentStayDifferences() {
+		DiffOptions options;
+		options.commentMode = CommentMode::All;
+		const auto nothing = diffLines(QStringLiteral("a;\n\nb;\n"), QStringLiteral("a;\nb;\n"), options);
+		QCOMPARE(nothing.leftOnly, 1);
+		QCOMPARE(nothing.rightOnly, 0);
+		QVERIFY(!nothing.leftSkipped.at(1));
+		QVERIFY(nothing.left.at(1) == DiffLineKind::LeftOnly);
+		QCOMPARE(nothing.ignoredLines, 0);
+		// 两侧都是空白行、只是行数不同：多出来的那一行仍算差异。
+		const auto both = diffLines(QStringLiteral("a;\n\n\nb;\n"), QStringLiteral("a;\n\nb;\n"), options);
+		QCOMPARE(both.leftOnly, 1);
+		QCOMPARE(both.rightOnly, 0);
+		QVERIFY(!both.leftIgnored.contains(true));
+	}
+
+	// 空白行与注释行配对后，即使旁边还有真实改动，同一块里也只剩真实改动计入处数。
+	void pairedBlankLinesNextToRealChangesKeepTheRealChange() {
+		DiffOptions options;
+		options.commentMode = CommentMode::All;
+		const auto result = diffLines(QStringLiteral("a;\n\nb;\n"),
+			QStringLiteral("a;\n// note\nc;\n"), options);
+		QCOMPARE(result.leftOnly, 1);
+		QCOMPARE(result.rightOnly, 1);
+		QCOMPARE(result.ignoredLines, 2);
+		QVERIFY(result.leftIgnored.at(1) && result.leftSkipped.at(1));
+		QVERIFY(result.left.at(2) == DiffLineKind::LeftOnly);
+		QVERIFY(result.right.at(2) == DiffLineKind::RightOnly);
+		QCOMPARE(result.hunks.size(), 1);
+		QVERIFY(!result.hunks.at(0).ignored);
+	}
+
+	// 仅忽略文件头注释时，只有文件头里的空白行参与配对；代码之后的空白行照常算差异。
+	void headerOnlyPairsBlankLinesInsideTheHeaderOnly() {
+		const QString left = QStringLiteral("// h\n\nmodule m;\nendmodule\n");
+		const QString right = QStringLiteral("// h\n// extra\nmodule m;\nendmodule\n");
+		DiffOptions options;
+		options.commentMode = CommentMode::HeaderOnly;
+		const auto result = diffLines(left, right, options);
+		QCOMPARE(result.leftOnly, 0);
+		QCOMPARE(result.rightOnly, 0);
+		QCOMPARE(result.ignoredLines, 2);
+		QVERIFY(result.leftSkipped.at(1) && result.leftIgnored.at(1));
+		QVERIFY(result.rightIgnored.at(1));
+
+		const QString bodyLeft = QStringLiteral("module m;\n\nendmodule\n");
+		const QString bodyRight = QStringLiteral("module m;\n// note\nendmodule\n");
+		const auto body = diffLines(bodyLeft, bodyRight, options);
+		QCOMPARE(body.leftOnly, 1);
+		QCOMPARE(body.rightOnly, 1);
+		QCOMPARE(body.ignoredLines, 0);
+		QVERIFY(!body.leftSkipped.at(1));
 	}
 };
 

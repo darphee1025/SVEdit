@@ -4,6 +4,7 @@
 #include <QComboBox>
 #include <QColor>
 #include <QFile>
+#include <QFontMetrics>
 #include <QImage>
 #include <QLabel>
 #include <QSplitter>
@@ -62,6 +63,14 @@ private slots:
 		QLabel *count = view.findChild<QLabel *>(QStringLiteral("compareDiffCount"));
 		QVERIFY(count != nullptr);
 		QVERIFY2(count->text().contains(QStringLiteral("2")), qPrintable(count->text()));
+		// 计数标签按最长形态预留宽度：窄窗口下整条工具栏顶宽窗口，而不是把「不同」裁掉。
+		const QFontMetrics metrics = count->fontMetrics();
+		const int reserved = count->minimumWidth();
+		QVERIFY2(reserved >= metrics.horizontalAdvance(QStringLiteral("共 888 处不同 · 888/888")),
+			qPrintable(QStringLiteral("预留宽度 %1").arg(reserved)));
+		QVERIFY2(count->width() >= metrics.horizontalAdvance(count->text()),
+			qPrintable(QStringLiteral("标签宽 %1，文字宽 %2")
+				.arg(count->width()).arg(metrics.horizontalAdvance(count->text()))));
 		QToolButton *prev = view.findChild<QToolButton *>(QStringLiteral("comparePrevDiff"));
 		QToolButton *next = view.findChild<QToolButton *>(QStringLiteral("compareNextDiff"));
 		QVERIFY(prev && next);
@@ -69,6 +78,11 @@ private slots:
 		QVERIFY(next->isEnabled());
 		next->click();
 		QVERIFY2(count->text().contains(QStringLiteral("1/2")), qPrintable(count->text()));
+		// 带上「第几处」后文字变长，但预留宽度不变，窗口不会在翻页时跳一下。
+		QCOMPARE(count->minimumWidth(), reserved);
+		QVERIFY2(count->width() >= metrics.horizontalAdvance(count->text()),
+			qPrintable(QStringLiteral("标签宽 %1，文字宽 %2")
+				.arg(count->width()).arg(metrics.horizontalAdvance(count->text()))));
 		prev->click();
 		QVERIFY2(count->text().contains(QStringLiteral("2/2")), qPrintable(count->text()));
 		QSplitter *splitter = view.findChild<QSplitter *>(QStringLiteral("compareSplitter"));
@@ -521,7 +535,7 @@ private slots:
 		QVERIFY((markers(leftEditor, 0) & grayBar) == 0); // 两侧相同的注释不算差异
 		QVERIFY((markers(leftEditor, 7) & redBar) != 0);  // 文件头之外照常算
 		QVERIFY((markers(rightEditor, 5) & greenBar) != 0);
-		QVERIFY2(summary->text().contains(QStringLiteral("另有 4 行仅文件头注释不同（已忽略）")),
+		QVERIFY2(summary->text().contains(QStringLiteral("另有 4 行仅文件头注释或空行不同（已忽略）")),
 			qPrintable(summary->text()));
 		QCOMPARE(group->checkedAction(), view.findChild<QAction *>(QStringLiteral("compareCommentMode1")));
 
@@ -539,7 +553,7 @@ private slots:
 		QVERIFY((markers(leftEditor, 8) & redBar) == 0); // TODO 注释行不再算差异
 		QVERIFY((markers(leftEditor, 9) & redBar) != 0);
 		QVERIFY((markers(rightEditor, 6) & greenBar) != 0);
-		QVERIFY2(summary->text().contains(QStringLiteral("另有 7 行仅注释不同（已忽略）")),
+		QVERIFY2(summary->text().contains(QStringLiteral("另有 7 行仅注释或空行不同（已忽略）")),
 			qPrintable(summary->text()));
 		next->click();
 		QVERIFY2(count->text().contains(QStringLiteral("1/1")), qPrintable(count->text()));
