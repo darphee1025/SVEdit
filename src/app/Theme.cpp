@@ -387,6 +387,13 @@ QString semanticMarkColorHtml(SemanticTier tier) {
 	return tierAnchor(tier).name(QColor::HexRgb);
 }
 
+QColor compareSideColor(bool left, bool dark, const QColor &background) {
+	const QColor mark = left
+		? (dark ? QColor(0xc0, 0x5a, 0x4e) : QColor(0xb8, 0x44, 0x35))
+		: (dark ? QColor(0x6f, 0x9f, 0x63) : QColor(0x4f, 0x8a, 0x50));
+	return background.isValid() ? readableColor(mark, background, 4.5) : mark;
+}
+
 QColor semanticColor(SemanticTier tier) {
 	return semanticColor(currentTheme(), tier);
 }

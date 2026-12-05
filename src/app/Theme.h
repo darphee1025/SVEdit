@@ -175,6 +175,10 @@ QColor semanticColor(SemanticTier tier);
 QColor semanticMarkColor(SemanticTier tier);
 /// 标记色的 #RRGGBB 串。
 QString semanticMarkColorHtml(SemanticTier tier);
+/// 文件对比 / 文件夹对比里「仅左侧 / 仅右侧」的固定色对（左红右绿）。它们表达的是方向而不是
+/// 严重度，不进语义档位（docs/语义色档位.md「刻意没有纳入档位体系的固定色」）。
+/// dark 取深色主题那一对；给了 background 就按 ≥4.5:1 兜底，可以直接当文字色用。
+QColor compareSideColor(bool left, bool dark, const QColor &background = QColor());
 /// 拼进富文本状态行的 #RRGGBB 串（当前主题）。
 QString semanticColorHtml(SemanticTier tier);
 /// 档位对应的状态图标字符（✓ / ! / ✕ / ◎；Info 档无图标，返回 0）。

@@ -2,14 +2,17 @@
 #pragma once
 
 #include "analysis/LineDiff.h"
+#include "app/CompareRules.h"
 #include "settings/AppSettings.h"
 
 #include <QDialog>
 #include <QVector>
 
+class QAction;
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QMenu;
 class QSplitter;
 class QToolButton;
 class QPainter;
@@ -29,17 +32,19 @@ public:
 	/// 直接比较两段内存文本（例如 Perforce head 与工作区），languagePath 用于词法高亮。
 	void setContents(const QString &leftLabel, const QString &leftText,
 		const QString &rightLabel, const QString &rightText, const QString &languagePath);
+	/// 比较规则（忽略空白、注释处理方式）。设完立即重算。
+	void setRules(const CompareRules &rules);
+	CompareRules rules() const { return m_rules; }
+	/// 计入「共 N 处不同」的差异块数（不含被注释选项忽略的块）。
+	int hunkCount() const { return m_navHunks.size(); }
+	int ignoredLineCount() const { return m_ignoredLines; }
 
 private:
-	struct DiffHunk {
-		int leftStart = 0;
-		int leftCount = 0;
-		int rightStart = 0;
-		int rightCount = 0;
-	};
 	void applyEditorSettings(EditorView *editor, const QString &path);
+	/// 两侧文件的注释写法；两边不一致时按不识别处理。
+	void updateCommentStyle();
 	void markDifferences();
-	void markChangedTokens(const analysis::LineDiffResult &result);
+	void markChangedTokens();
 	void markTokenRange(EditorView *editor, int byteStart, int byteLength);
 	/// 按差异块把一侧的文档行映射到另一侧：hunk 外按累计偏移平移，
 	/// hunk 内按相对位置比例落点（目标侧为空时落在 hunk 起点）。
@@ -55,6 +60,8 @@ private:
 	int lineHeight(EditorView *editor, int line) const;
 
 	AppSettings m_settings;
+	CompareRules m_rules;
+	analysis::CommentStyle m_commentStyle = analysis::CommentStyle::None;
 	DocumentService *m_leftDocument = nullptr;
 	DocumentService *m_rightDocument = nullptr;
 	EditorView *m_left = nullptr;
@@ -69,10 +76,19 @@ private:
 	QComboBox *m_orientation = nullptr;
 	QCheckBox *m_syncScroll = nullptr;
 	QCheckBox *m_syncHorizontal = nullptr;
-	QCheckBox *m_ignoreWhitespace = nullptr;
+	QAction *m_ignoreWhitespace = nullptr;
+	QMenu *m_optionsMenu = nullptr;
+	QVector<QAction *> m_commentActions; ///< 下标即 analysis::CommentMode
+	QToolButton *m_optionsButton = nullptr;
 	bool m_syncing = false;
-	QVector<DiffHunk> m_hunks;
+	/// 全部差异块（含被注释选项忽略的块）：滚动对齐要用到它们。
+	QVector<analysis::DiffHunk> m_hunks;
+	/// m_hunks 里未忽略块的下标：跳转与连接带只认这些。
+	QVector<int> m_navHunks;
 	int m_hunkIndex = -1;
+	int m_ignoredLines = 0;
+	QVector<bool> m_leftSkipped;  ///< 仅注释、不参与比较的行：不加 token 框
+	QVector<bool> m_rightSkipped;
 	QString m_leftPath;
 	QString m_rightPath;
 };

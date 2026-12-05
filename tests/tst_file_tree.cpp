@@ -209,6 +209,72 @@ private slots:
 		QVERIFY(paths.contains(QFileInfo(root + QStringLiteral("/b.sv")).canonicalFilePath()));
 	}
 
+	// 选中的两个文件夹交给文件夹对比时按树里的上下顺序：上面的在左侧，与点击先后无关。
+	void multiSelectionOffersCompareOfTwoFoldersInTreeOrder() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString root = QFileInfo(dir.path()).canonicalFilePath();
+		QVERIFY(QDir().mkdir(root + QStringLiteral("/alpha")));
+		QVERIFY(QDir().mkdir(root + QStringLiteral("/beta")));
+		FileTreePanel panel;
+		QVERIFY(panel.setRootDirectory(root));
+		panel.resize(500, 400);
+		panel.show();
+		QTreeView *view = panel.findChild<QTreeView *>(QStringLiteral("fileTreeView"));
+		QVERIFY(view);
+		QVERIFY(QTest::qWaitForWindowExposed(&panel));
+		auto findDir = [&](const QString &name) {
+			QModelIndex found;
+			for (int attempt = 0; attempt < 30 && !found.isValid(); ++attempt) {
+				const QModelIndexList matches = view->model()->match(view->rootIndex(),
+					Qt::DisplayRole, name, 1, Qt::MatchExactly | Qt::MatchRecursive);
+				if (!matches.isEmpty())
+					found = matches.first();
+				else
+					QTest::qWait(100);
+			}
+			return found;
+		};
+		const QModelIndex alpha = findDir(QStringLiteral("alpha"));
+		const QModelIndex beta = findDir(QStringLiteral("beta"));
+		QVERIFY(alpha.isValid() && beta.isValid());
+		// 先选下面的 beta，再补选上面的 alpha：交给文件夹对比时仍应 alpha 在左。
+		view->selectionModel()->select(beta,
+			QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+		view->selectionModel()->select(alpha,
+			QItemSelectionModel::Select | QItemSelectionModel::Rows);
+		QCOMPARE(view->selectionModel()->selectedRows(0).size(), 2);
+
+		QSignalSpy spy(&panel, &FileTreePanel::compareFoldersRequested);
+		bool sawAction = false;
+		QTimer::singleShot(20, [&] {
+			auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+			if (!menu)
+				return;
+			QAction *target = nullptr;
+			for (QAction *action : menu->actions()) {
+				if (action->text() == QStringLiteral("对比选中的两个文件夹"))
+					target = action;
+			}
+			if (!target || !target->isEnabled())
+				return;
+			sawAction = true;
+			QTimer::singleShot(200, menu, &QMenu::close);
+			QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+				menu->actionGeometry(target).center());
+		});
+		const QPoint pos = view->visualRect(alpha).center();
+		QContextMenuEvent event(QContextMenuEvent::Mouse, pos,
+			view->viewport()->mapToGlobal(pos));
+		QApplication::sendEvent(view->viewport(), &event);
+		QVERIFY2(sawAction, "多选两个文件夹时右键应提供“对比选中的两个文件夹”");
+		QCOMPARE(spy.size(), 1);
+		const QStringList paths = spy.at(0).at(0).toStringList();
+		QCOMPARE(paths.size(), 2);
+		QCOMPARE(paths.at(0), QFileInfo(root + QStringLiteral("/alpha")).canonicalFilePath());
+		QCOMPARE(paths.at(1), QFileInfo(root + QStringLiteral("/beta")).canonicalFilePath());
+	}
+
 	// 头行瘦身后的右键菜单口径：顶部固定「向上」、目录项给「打开目录」、
 	// 视图切换与「加入书签」都在菜单里。
 	//

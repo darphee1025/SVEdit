@@ -13,7 +13,10 @@
 #include <QDir>
 #include <QtTest>
 
+#include <QAction>
+#include <QActionGroup>
 #include <QCheckBox>
+#include <QMenu>
 #include <Scintilla.h>
 
 using svedit::CompareView;
@@ -332,7 +335,7 @@ private slots:
 		}
 	}
 
-	// 文件对比的「忽略空白」默认开：仅空白色差异不标行；关掉后立即重算。
+	// 文件对比的「忽略空白」默认开（在「比较选项」菜单里）：仅空白色差异不标行；关掉后立即重算。
 	void ignoreWhitespaceDefaultsOnAndRecomputesOnToggle() {
 		CompareView view;
 		view.setContents(QStringLiteral("left"),
@@ -340,8 +343,7 @@ private slots:
 			QStringLiteral("right"),
 			QStringLiteral("module top;\nwire a=b+c;\nendmodule\n"),
 			QStringLiteral("/tmp/spacing.sv"));
-		auto *ignore = view.findChild<QCheckBox *>(
-			QStringLiteral("compareIgnoreWhitespace"));
+		auto *ignore = view.findChild<QAction *>(QStringLiteral("compareIgnoreWhitespace"));
 		QVERIFY(ignore != nullptr);
 		QVERIFY2(ignore->isChecked(), "忽略空白默认开启");
 		const QList<EditorView *> editors = view.findChildren<EditorView *>();
@@ -420,6 +422,169 @@ private slots:
 			}
 		}
 		QVERIFY2(sawRed && sawGreen, "hunk 连接带应使用红/绿实色锚点");
+	}
+
+	// 「忽略空白」与「注释」收在工具栏的「比较选项」菜单里：单行工具栏在三档界面字体下都放得下
+	// （2026-12-05 用户在三种排布里选定）。「忽略空白」仍默认开，注释三态默认「不忽略注释」。
+	void optionsLiveInCompareOptionsMenu() {
+		CompareView view;
+		QVERIFY(view.findChild<QCheckBox *>(QStringLiteral("compareIgnoreWhitespace")) == nullptr);
+		QToolButton *button = view.findChild<QToolButton *>(QStringLiteral("compareOptionsButton"));
+		QVERIFY(button != nullptr);
+		QVERIFY(button->menu() != nullptr);
+		QVERIFY(button->popupMode() == QToolButton::InstantPopup);
+		QAction *ignore = view.findChild<QAction *>(QStringLiteral("compareIgnoreWhitespace"));
+		QVERIFY(ignore != nullptr);
+		QVERIFY(ignore->isCheckable());
+		QVERIFY(ignore->isChecked());
+		QActionGroup *group = view.findChild<QActionGroup *>(QStringLiteral("compareCommentGroup"));
+		QVERIFY(group != nullptr);
+		QCOMPARE(group->actions().size(), 3);
+		QAction *keep = view.findChild<QAction *>(QStringLiteral("compareCommentMode0"));
+		QVERIFY(keep != nullptr);
+		QCOMPARE(group->checkedAction(), keep);
+		QVERIFY(view.rules().ignoreWhitespace);
+		QVERIFY(view.rules().commentMode == svedit::analysis::CommentMode::Keep);
+	}
+
+	// 注释三态：默认「不忽略」与原来一致；「仅忽略文件头的注释」把文件头里文字不同的注释改成
+	// 灰色细条、不计入处数；「忽略全部注释」只剩代码改动。被忽略的块不参与「上一处/下一处」。
+	void commentModesMarkIgnoredLinesAsGrayBars() {
+		const QString left = QStringLiteral(
+			"//  ALU top\n"
+			"//  v1.2 2026-11-28\n"
+			"//  Copyright ACME\n"
+			"//\n"
+			"\n"
+			"module alu (\n"
+			"  input logic clk,\n"
+			"  assign y = a + b;   // add\n"
+			"  // TODO: pipeline\n"
+			"  assign z = 1'b0;\n"
+			"endmodule\n");
+		const QString right = QStringLiteral(
+			"//  ALU top\n"
+			"//  v1.3 2026-12-04\n"
+			"\n"
+			"module alu (\n"
+			"  input logic clk,\n"
+			"  assign y = a + b;   // sum\n"
+			"  assign z = 1'b1;\n"
+			"endmodule\n");
+		CompareView view;
+		view.setSettings(svedit::AppSettings());
+		view.setContents(QStringLiteral("left"), left, QStringLiteral("right"), right,
+			QStringLiteral("/tmp/alu_top.sv"));
+		const QList<EditorView *> editors = view.findChildren<EditorView *>();
+		QCOMPARE(editors.size(), 2);
+		EditorView *leftEditor = nullptr;
+		EditorView *rightEditor = nullptr;
+		for (EditorView *editor : editors) {
+			if (editor->documentText().contains(QStringLiteral("Copyright")))
+				leftEditor = editor;
+			else
+				rightEditor = editor;
+		}
+		QVERIFY(leftEditor && rightEditor);
+		const int grayBar = 1 << 19;
+		const int redBar = (1 << 20) | (1 << 22);
+		const int greenBar = (1 << 21) | (1 << 23);
+		auto markers = [](EditorView *editor, int line) {
+			return static_cast<int>(editor->send(SCI_MARKERGET, line));
+		};
+		QLabel *count = view.findChild<QLabel *>(QStringLiteral("compareDiffCount"));
+		QLabel *summary = view.findChild<QLabel *>(QStringLiteral("compareSummary"));
+		QToolButton *next = view.findChild<QToolButton *>(QStringLiteral("compareNextDiff"));
+		QVERIFY(count != nullptr);
+		QVERIFY(summary != nullptr);
+		QVERIFY(next != nullptr);
+		QActionGroup *group = view.findChild<QActionGroup *>(QStringLiteral("compareCommentGroup"));
+		QVERIFY(group != nullptr);
+
+		// 默认：注释照常算差异，没有灰色细条。
+		QCOMPARE(view.hunkCount(), 2);
+		QVERIFY2(count->text().contains(QStringLiteral("共 2 处不同")), qPrintable(count->text()));
+		QVERIFY((markers(leftEditor, 1) & grayBar) == 0);
+		QVERIFY((markers(leftEditor, 1) & redBar) != 0);
+
+		// 仅忽略文件头的注释。
+		view.setRules({true, svedit::analysis::CommentMode::HeaderOnly});
+		QCOMPARE(view.hunkCount(), 1);
+		QVERIFY2(count->text().contains(QStringLiteral("共 1 处不同")), qPrintable(count->text()));
+		QCOMPARE(view.ignoredLineCount(), 4);
+		for (int line : {1, 2, 3}) {
+			QVERIFY2((markers(leftEditor, line) & grayBar) != 0,
+				qPrintable(QStringLiteral("左侧第 %1 行应有灰色细条").arg(line)));
+			QVERIFY((markers(leftEditor, line) & redBar) == 0);
+		}
+		QVERIFY((markers(rightEditor, 1) & grayBar) != 0);
+		QVERIFY((markers(leftEditor, 0) & grayBar) == 0); // 两侧相同的注释不算差异
+		QVERIFY((markers(leftEditor, 7) & redBar) != 0);  // 文件头之外照常算
+		QVERIFY((markers(rightEditor, 5) & greenBar) != 0);
+		QVERIFY2(summary->text().contains(QStringLiteral("另有 4 行仅文件头注释不同（已忽略）")),
+			qPrintable(summary->text()));
+		QCOMPARE(group->checkedAction(), view.findChild<QAction *>(QStringLiteral("compareCommentMode1")));
+
+		// 忽略全部注释。
+		view.setRules({true, svedit::analysis::CommentMode::All});
+		QCOMPARE(view.hunkCount(), 1);
+		// 被忽略的注释行：文件头左 3 + 右 1、行尾注释左右各 1、TODO 1。
+		QCOMPARE(view.ignoredLineCount(), 7);
+		for (int line : {1, 2, 3, 7, 8})
+			QVERIFY2((markers(leftEditor, line) & grayBar) != 0,
+				qPrintable(QStringLiteral("左侧第 %1 行应有灰色细条").arg(line)));
+		for (int line : {1, 5})
+			QVERIFY2((markers(rightEditor, line) & grayBar) != 0,
+				qPrintable(QStringLiteral("右侧第 %1 行应有灰色细条").arg(line)));
+		QVERIFY((markers(leftEditor, 8) & redBar) == 0); // TODO 注释行不再算差异
+		QVERIFY((markers(leftEditor, 9) & redBar) != 0);
+		QVERIFY((markers(rightEditor, 6) & greenBar) != 0);
+		QVERIFY2(summary->text().contains(QStringLiteral("另有 7 行仅注释不同（已忽略）")),
+			qPrintable(summary->text()));
+		next->click();
+		QVERIFY2(count->text().contains(QStringLiteral("1/1")), qPrintable(count->text()));
+
+		// 切回「不忽略注释」恢复默认结果。
+		view.setRules({true, svedit::analysis::CommentMode::Keep});
+		QCOMPARE(view.hunkCount(), 2);
+		QCOMPARE(view.ignoredLineCount(), 0);
+		QVERIFY((markers(leftEditor, 1) & grayBar) == 0);
+		QVERIFY((markers(leftEditor, 1) & redBar) != 0);
+	}
+
+	// 规则由外部带入（文件夹对比打开文件对比时）：先设规则再装内容也生效。
+	void rulesAppliedBeforeContentsAndIgnoreWhitespaceFromMenu() {
+		CompareView view;
+		view.setRules({false, svedit::analysis::CommentMode::All});
+		QAction *ignore = view.findChild<QAction *>(QStringLiteral("compareIgnoreWhitespace"));
+		QVERIFY(ignore != nullptr);
+		QVERIFY(!ignore->isChecked());
+		view.setContents(QStringLiteral("left"),
+			QStringLiteral("# build\nSRCS = \"a.v\";\n"),
+			QStringLiteral("right"),
+			QStringLiteral("# BUILD\nSRCS=\"a.v\";\n"),
+			QStringLiteral("/tmp/build.sh"));
+		QCOMPARE(view.hunkCount(), 1); // 关掉忽略空白后，两侧代码行的空格差异是真的
+		QCOMPARE(view.ignoredLineCount(), 2);
+		ignore->setChecked(true);
+		QCOMPARE(view.hunkCount(), 0);
+		QVERIFY(view.rules().ignoreWhitespace);
+	}
+
+	// 注释按语言识别：脚本用 #；纯文本没有约定的注释写法，选项不起作用也不误伤。
+	void commentStyleFollowsFileLanguage() {
+		CompareView view;
+		view.setRules({true, svedit::analysis::CommentMode::All});
+		const QString left = QStringLiteral("# build\nSRCS=\"a.v\"\n");
+		const QString right = QStringLiteral("# BUILD\nSRCS=\"a.v\"\n");
+		view.setContents(QStringLiteral("left"), left, QStringLiteral("right"), right,
+			QStringLiteral("/tmp/build.sh"));
+		QCOMPARE(view.hunkCount(), 0);
+		QCOMPARE(view.ignoredLineCount(), 2);
+		view.setContents(QStringLiteral("left"), left, QStringLiteral("right"), right,
+			QStringLiteral("/tmp/notes.txt"));
+		QCOMPARE(view.hunkCount(), 1);
+		QCOMPARE(view.ignoredLineCount(), 0);
 	}
 };
 

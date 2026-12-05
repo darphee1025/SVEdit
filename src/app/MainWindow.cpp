@@ -3,6 +3,7 @@
 #include "app/EncodingRepairDialog.h"
 #include "app/ExternalEditor.h"
 #include "app/CompareView.h"
+#include "app/FolderCompare.h"
 #include "diagram/ModuleDiagramWindow.h"
 #include "app/AboutDialog.h"
 #include "app/ChangelogDialog.h"
@@ -1035,6 +1036,13 @@ void MainWindow::createActions() {
 		"选择两个文件做行级对比；支持左右/上下分栏和同步滚动。快捷键 Ctrl+Alt+C"));
 	connect(m_actCompare, &QAction::triggered, this, &MainWindow::compareFiles);
 
+	m_actCompareFolders = new QAction(QStringLiteral("文件夹对比…"), this);
+	m_actCompareFolders->setObjectName(QStringLiteral("actionCompareFolders"));
+	m_actCompareFolders->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+Shift+C")));
+	m_actCompareFolders->setToolTip(QStringLiteral(
+		"并排列出两个文件夹里的文件，标出不同、仅左侧、仅右侧；只读，不改文件。快捷键 Ctrl+Alt+Shift+C"));
+	connect(m_actCompareFolders, &QAction::triggered, this, &MainWindow::compareFolders);
+
 	m_actNew = new QAction(QStringLiteral("新建标签"), this);
 	m_actNew->setObjectName(QStringLiteral("actionNewTab"));
 	m_actNew->setShortcut(QKeySequence::New);
@@ -1316,7 +1324,7 @@ void MainWindow::createActions() {
 
 	for (QAction *action : {m_actOpen, m_actOpenFolder, m_actNewProject, m_actOpenProject,
 			m_actEditProject, m_actOpenFileList, m_actOpenUvm, m_actRefreshProject, m_actCloseProject, m_actSave, m_actSaveAs, m_actRepairEncoding, m_actNew, m_actQuit, m_actCloseTab,
-			m_actUndo, m_actRedo, m_actCompare, m_actLocateFile, m_actGotoLine, m_actAddCaret, m_actSingleCaret, m_actColumnMode, m_actToggleComment, m_actGenerateInstance, m_actFormat,
+			m_actUndo, m_actRedo, m_actCompare, m_actCompareFolders, m_actLocateFile, m_actGotoLine, m_actAddCaret, m_actSingleCaret, m_actColumnMode, m_actToggleComment, m_actGenerateInstance, m_actFormat,
 			m_actFontBigger, m_actFontSmaller,
 			m_actSpacingMore, m_actSpacingLess, actFontDiag, actEnvDiag, m_actFind, m_actReplace,
 			m_actFindNext, m_actFindPrev, m_actProjectSearch, m_actSettings,
@@ -1328,7 +1336,7 @@ void MainWindow::createActions() {
 	}
 
 	m_actionsFile = { m_actNew, m_actOpen, m_actOpenFolder, m_actSave, m_actSaveAs,
-		m_actRepairEncoding, m_actCompare, m_actCloseTab, m_actQuit };
+		m_actRepairEncoding, m_actCompare, m_actCompareFolders, m_actCloseTab, m_actQuit };
 	m_actionsProject = { m_actNewProject, m_actOpenProject };
 	if (m_recentProjectsMenu)
 		m_actionsProject.append(m_recentProjectsMenu->menuAction());
@@ -4142,12 +4150,14 @@ void MainWindow::openFile() {
 		navigateTo(path, 0, 0, true);
 }
 
-void MainWindow::openCompare(const QString &leftPath, const QString &rightPath) {
+void MainWindow::openCompare(const QString &leftPath, const QString &rightPath,
+	const CompareRules &rules) {
 	if (leftPath.isEmpty() || rightPath.isEmpty())
 		return;
 	auto *view = new CompareView(this);
 	view->setAttribute(Qt::WA_DeleteOnClose);
 	view->setSettings(m_settings);
+	view->setRules(rules);
 	if (!view->setFiles(leftPath, rightPath)) {
 		view->deleteLater();
 		return;
@@ -4155,6 +4165,45 @@ void MainWindow::openCompare(const QString &leftPath, const QString &rightPath) 
 	view->resize(1180, 780);
 	view->show();
 	view->raise();
+}
+
+void MainWindow::openFolderCompare(const QString &leftPath, const QString &rightPath) {
+	// 单实例：已经开着就复用，只换路径。
+	if (!m_folderCompare) {
+		m_folderCompare = new FolderCompare(this);
+		m_folderCompare->setAttribute(Qt::WA_DeleteOnClose);
+		m_folderCompare->setSettings(m_settings);
+		connect(m_folderCompare, &FolderCompare::compareFilesRequested, this,
+			[this](const QString &left, const QString &right, const CompareRules &rules) {
+				openCompare(left, right, rules);
+			});
+		connect(m_folderCompare, &FolderCompare::openFileRequested, this, [this](const QString &path) {
+			openPath(path);
+		});
+		connect(m_folderCompare, &FolderCompare::locateRequested, this, [this](const QString &path) {
+			revealFileInTree(path, 5);
+		});
+		m_folderCompare->resize(1180, 720);
+	}
+	m_folderCompare->setFolders(leftPath, rightPath, !leftPath.isEmpty() && !rightPath.isEmpty());
+	m_folderCompare->show();
+	m_folderCompare->raise();
+	m_folderCompare->activateWindow();
+}
+
+void MainWindow::compareFolders() {
+	QString left = m_settings.workspaceRoot;
+	if (DocumentService *document = currentDocument(); document && !document->filePath().isEmpty())
+		left = QFileInfo(document->filePath()).absolutePath();
+	openFolderCompare(left, QString());
+}
+
+void MainWindow::compareFolderWithOther(const QString &path) {
+	const QString start = QFileInfo(path).absolutePath();
+	const QString right = QFileDialog::getExistingDirectory(this,
+		QStringLiteral("选择右侧文件夹（与 %1 对比）").arg(QFileInfo(path).fileName()),
+		start.isEmpty() ? QDir::homePath() : start);
+	openFolderCompare(path, right);
 }
 
 void MainWindow::gotoLineNumber(int oneBasedLine) {
@@ -9760,6 +9809,13 @@ void MainWindow::createFileTreePanel() {
 		});
 	connect(m_fileTree, &FileTreePanel::compareWithActiveFileRequested, this,
 		&MainWindow::compareWithActiveFile);
+	connect(m_fileTree, &FileTreePanel::compareFoldersRequested, this,
+		[this](const QStringList &paths) {
+			if (paths.size() == 2)
+				openFolderCompare(paths.at(0), paths.at(1));
+		});
+	connect(m_fileTree, &FileTreePanel::compareFolderWithOtherRequested, this,
+		&MainWindow::compareFolderWithOther);
 	connect(m_fileTree, &FileTreePanel::notice, this, &MainWindow::onNotice);
 }
 
@@ -10163,6 +10219,8 @@ void MainWindow::applySettings(const AppSettings &settings) {
 			m_signalPathWindow->applyTheme(m_settings.theme);
 		// 对比窗口的 Scintilla 主题也是创建时写入的。
 		for (CompareView *view : findChildren<CompareView *>())
+			view->setSettings(m_settings);
+		for (FolderCompare *view : findChildren<FolderCompare *>())
 			view->setSettings(m_settings);
 	}
 	if (m_signalCycleTimer) {

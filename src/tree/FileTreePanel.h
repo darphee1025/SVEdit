@@ -181,6 +181,9 @@ signals:
 	void compareFilesRequested(const QStringList &paths);
 	/// 用选中的文件与当前激活文档对比（激活文档可为未保存内容）。
 	void compareWithActiveFileRequested(const QString &path);
+	/// 请求主窗口打开文件夹对比：选中两个文件夹时直接比，单个文件夹时由用户再选另一侧。
+	void compareFoldersRequested(const QStringList &paths);
+	void compareFolderWithOtherRequested(const QString &path);
 	/// 同步到指定版本/CL（对话框由主窗口负责）。
 	void p4SyncRevisionRequested(const QString &path);
 	/// 用外部 gvim 打开文件。

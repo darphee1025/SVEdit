@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include "app/CompareRules.h"
 #include "analysis/SignalNavigation.h"
 #include "analysis/SignalTrace.h"
 #include "analysis/TraceGraph.h"
@@ -92,6 +93,7 @@ class TracePopup;
 class OutlinePanel;
 class SearchPanel;
 class SearchWindow;
+class FolderCompare;
 class SignalPathWindow;
 class TasksPanel;
 class IssuesPanel;
@@ -109,8 +111,12 @@ public:
 	bool activateIfOpen(const QString &target);
 	/// 用已并行读好的结果开标签（批量恢复用），不重复读盘。
 	bool openPathPrepared(const QString &target, const PreparedLoad &prepared);
-	/// 直接打开两个文件的对比窗口（菜单与 --compare 共用）。
-	void openCompare(const QString &leftPath, const QString &rightPath);
+	/// 直接打开两个文件的对比窗口（菜单与 --compare 共用）。rules 由文件夹对比带过来；
+	/// 不传则用窗口默认值（忽略空白开、不忽略注释）。
+	void openCompare(const QString &leftPath, const QString &rightPath,
+		const CompareRules &rules = CompareRules());
+	/// 打开文件夹对比窗口；任一侧为空时留待用户选择（菜单入口），两侧都有则立即比较。
+	void openFolderCompare(const QString &leftPath, const QString &rightPath);
 	/// 1 基行号跳转（菜单/测试与对话框共用）。
 	void gotoLineNumber(int oneBasedLine);
 	/// 命令行参数入口：目录设为工作区，文件打开为标签。
@@ -224,6 +230,10 @@ private slots:
 	/// 编辑区里的一次 URL 拖放（Scintilla 的 uriDropped，每个 URL 一次）。
 	void openDroppedUri(const QString &uri);
 	void compareFiles();
+	/// 文件夹对比：左侧预填当前文件所在目录（没有打开文件时取工作区），右侧留待选择。
+	void compareFolders();
+	/// 用文件树选中的文件夹与用户另选的文件夹对比。
+	void compareFolderWithOther(const QString &path);
 	/// 用文件树选中的文件与当前激活文档对比（激活文档可能是未保存内容）。
 	void compareWithActiveFile(const QString &path);
 	/// 把当前编辑器光标/选区处的信号加入模块图（Ctrl+W）。
@@ -782,6 +792,7 @@ private:
 	QAction *m_actOpenTerminal = nullptr;
 	QAction *m_actSave = nullptr;
 	QAction *m_actCompare = nullptr;
+	QAction *m_actCompareFolders = nullptr;
 	QAction *m_actGotoLine = nullptr;
 	QAction *m_actLocateFile = nullptr;
 	QAction *m_actOpenInGvim = nullptr;
@@ -849,6 +860,7 @@ private:
 	};
 	QVector<DiagramTab> m_diagramTabs;
 	QPointer<SignalPathWindow> m_signalPathWindow;
+	QPointer<FolderCompare> m_folderCompare;
 	QTabWidget *m_signalPathGroup = nullptr;
 	diagram::ModuleDiagramWindow *diagramAt(QTabWidget *group, int pageIndex) const;
 	SignalPathWindow *signalPathAt(QTabWidget *group, int pageIndex) const;

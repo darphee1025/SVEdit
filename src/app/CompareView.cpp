@@ -6,15 +6,18 @@
 #include "editor/EditorView.h"
 #include "editor/Language.h"
 
+#include <QActionGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLinearGradient>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QSplitterHandle>
 #include <QToolButton>
 #include <QPushButton>
@@ -75,6 +78,9 @@ constexpr int kDiffLeftMarker = 20;
 constexpr int kDiffRightMarker = 21;
 constexpr int kDiffLeftBarMarker = 22;
 constexpr int kDiffRightBarMarker = 23;
+// 「已忽略」灰色细条：这一行只是注释不同、已被「注释」选项放过。19 在书签区里且
+// EditorView 自己不用；对比视图又关了改动脉条与隐式线网标记，所以这里可以取它。
+constexpr int kIgnoredBarMarker = 19;
 // 差异色条专用列：页边布局重排后行号占 margin 1，色条移到 margin 2
 // （0=改动脉条[对比视图关闭、宽度 0]、1=行号、2=差异色条、3=折叠）。
 constexpr int kDiffBarMargin = 2;
@@ -193,13 +199,47 @@ CompareView::CompareView(QWidget *parent)
 		"开启后两侧保持相同的水平滚动位置，长行代码可以逐列对照；"
 		"两侧行宽不同时以内容允许的最大偏移为准"));
 	topBar->addWidget(m_syncHorizontal);
-	m_ignoreWhitespace = new QCheckBox(QStringLiteral("忽略空白"), this);
+	// 「忽略空白」与「注释」收进「比较选项」菜单：单行工具栏在三档界面字体下都放得下
+	// （2026-12-05 用户在三种排布里选定这一种；菜单项沿用原复选框的 objectName 方便测试）。
+	m_optionsMenu = new QMenu(this);
+	m_optionsMenu->setObjectName(QStringLiteral("compareOptionsMenu"));
+	m_optionsMenu->setToolTipsVisible(true);
+	m_ignoreWhitespace = m_optionsMenu->addAction(QStringLiteral("忽略空白"));
 	m_ignoreWhitespace->setObjectName(QStringLiteral("compareIgnoreWhitespace"));
-	m_ignoreWhitespace->setChecked(true);
+	m_ignoreWhitespace->setCheckable(true);
+	m_ignoreWhitespace->setChecked(m_rules.ignoreWhitespace);
 	m_ignoreWhitespace->setToolTip(QStringLiteral(
 		"比较时忽略空格、制表符等空白字符的差异（默认开）；关闭后缩进与行内空格的改动也计入行差异。"));
-	topBar->addWidget(m_ignoreWhitespace);
-	connect(m_ignoreWhitespace, &QCheckBox::toggled, this, [this](bool) { markDifferences(); });
+	connect(m_ignoreWhitespace, &QAction::toggled, this, [this](bool checked) {
+		m_rules.ignoreWhitespace = checked;
+		markDifferences();
+	});
+	QMenu *commentMenu = m_optionsMenu->addMenu(QStringLiteral("注释"));
+	commentMenu->menuAction()->setObjectName(QStringLiteral("compareCommentMenu"));
+	commentMenu->menuAction()->setToolTip(commentModeToolTip());
+	QActionGroup *commentGroup = new QActionGroup(m_optionsMenu);
+	commentGroup->setObjectName(QStringLiteral("compareCommentGroup"));
+	const QStringList commentLabels = commentModeLabels();
+	for (int i = 0; i < commentLabels.size(); ++i) {
+		QAction *action = commentMenu->addAction(commentLabels.at(i));
+		action->setObjectName(QStringLiteral("compareCommentMode%1").arg(i));
+		action->setCheckable(true);
+		action->setChecked(i == static_cast<int>(m_rules.commentMode));
+		action->setData(i);
+		commentGroup->addAction(action);
+		m_commentActions.append(action);
+	}
+	connect(commentGroup, &QActionGroup::triggered, this, [this](QAction *action) {
+		m_rules.commentMode = static_cast<analysis::CommentMode>(action->data().toInt());
+		markDifferences();
+	});
+	m_optionsButton = new CompactToolButton(this);
+	m_optionsButton->setObjectName(QStringLiteral("compareOptionsButton"));
+	m_optionsButton->setText(QStringLiteral("比较选项 ▾"));
+	m_optionsButton->setToolTip(QStringLiteral("忽略空白、注释处理方式"));
+	styleMenuButton(m_optionsButton);
+	m_optionsButton->setMenu(m_optionsMenu);
+	topBar->addWidget(m_optionsButton);
 	auto *close = new QPushButton(QStringLiteral("关闭"), this);
 	topBar->addWidget(close);
 	layout->addLayout(topBar);
@@ -235,6 +275,7 @@ CompareView::CompareView(QWidget *parent)
 	layout->addWidget(m_splitter, 1);
 
 	m_summary = new QLabel(this);
+	m_summary->setObjectName(QStringLiteral("compareSummary"));
 	m_summary->setWordWrap(false);
 	m_summary->setTextFormat(Qt::RichText);
 	m_summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -349,6 +390,7 @@ bool CompareView::setFiles(const QString &leftPath, const QString &rightPath) {
 	m_rightHeader->setToolTip(m_rightPath);
 	setWindowTitle(QStringLiteral("文件对比 — %1 ↔ %2")
 		.arg(QFileInfo(m_leftPath).fileName(), QFileInfo(m_rightPath).fileName()));
+	updateCommentStyle();
 	markDifferences();
 	m_left->send(SCI_SETFIRSTVISIBLELINE, 0);
 	m_right->send(SCI_SETFIRSTVISIBLELINE, 0);
@@ -373,17 +415,45 @@ void CompareView::setContents(const QString &leftLabel, const QString &leftText,
 	m_rightHeader->setText(rightLabel);
 	m_rightHeader->setToolTip(rightLabel);
 	setWindowTitle(QStringLiteral("文件对比 — %1 ↔ %2").arg(leftLabel, rightLabel));
+	updateCommentStyle();
 	markDifferences();
 	m_left->send(SCI_SETFIRSTVISIBLELINE, 0);
 	m_right->send(SCI_SETFIRSTVISIBLELINE, 0);
 	m_left->setFocus();
 }
 
+void CompareView::setRules(const CompareRules &rules) {
+	if (m_rules == rules)
+		return;
+	m_rules = rules;
+	{
+		QSignalBlocker blocker(m_ignoreWhitespace);
+		m_ignoreWhitespace->setChecked(rules.ignoreWhitespace);
+	}
+	// 注释三态是互斥组：setChecked 会经 changed() 让组内其它项自动取消勾选，所以这里不能屏蔽信号；
+	// 组的 triggered 只在用户点选时发出，不会在这里重复触发重算。
+	for (int i = 0; i < m_commentActions.size(); ++i)
+		m_commentActions.at(i)->setChecked(i == static_cast<int>(rules.commentMode));
+	markDifferences();
+}
+
+void CompareView::updateCommentStyle() {
+	const QMap<QString, QString> suffixes = m_settings.languageSuffixes.isEmpty()
+		? lang::defaultSuffixMap() : m_settings.languageSuffixes;
+	const analysis::CommentStyle left = commentStyleForFile(
+		m_leftPath, m_left->lineTextAt(0), suffixes);
+	const analysis::CommentStyle right = commentStyleForFile(
+		m_rightPath, m_right->lineTextAt(0), suffixes);
+	// 两边语言的注释写法不同（例如 .sv 对 .sh）时没有统一的剥注释规则，按不识别处理。
+	m_commentStyle = left == right ? left : analysis::CommentStyle::None;
+}
+
 void CompareView::markDifferences() {
 	const int leftMarker = kDiffLeftMarker;
 	const int rightMarker = kDiffRightMarker;
 	for (EditorView *editor : {m_left, m_right}) {
-		for (int marker : {leftMarker, rightMarker, kDiffLeftBarMarker, kDiffRightBarMarker})
+		for (int marker : {kIgnoredBarMarker, leftMarker, rightMarker, kDiffLeftBarMarker,
+				 kDiffRightBarMarker})
 			editor->send(SCI_MARKERDELETEALL, marker);
 		editor->send(SCI_SETINDICATORCURRENT, kDiffTokenIndicator, 0);
 		editor->send(SCI_INDICATORCLEARRANGE, 0,
@@ -396,11 +466,13 @@ void CompareView::markDifferences() {
 		: QColor(QStringLiteral("#ff9b9b"));
 	const QColor rightColor = dark ? QColor(QStringLiteral("#2f6f3c"))
 		: QColor(QStringLiteral("#95e6a1"));
-	const QColor leftBar = dark ? QColor(QStringLiteral("#c05a4e"))
-		: QColor(QStringLiteral("#b84435"));
-	const QColor rightBar = dark ? QColor(QStringLiteral("#6f9f63"))
-		: QColor(QStringLiteral("#4f8a50"));
+	// 左红右绿是方向色，不是严重度档位；数值的唯一出处在 Theme.cpp（文件夹对比共用）。
+	const QColor leftBar = compareSideColor(true, dark);
+	const QColor rightBar = compareSideColor(false, dark);
 	const int lineAlpha = dark ? 60 : 60;
+	// 「已忽略」灰条：明显弱于红/绿实色条，只说明「这里有注释差异但没计入」。
+	const QColor ignoredBar = dark ? QColor(QStringLiteral("#5f6672"))
+		: QColor(QStringLiteral("#b9bdc6"));
 	for (EditorView *editor : {m_left, m_right}) {
 		for (int marker : {leftMarker, rightMarker}) {
 			editor->send(SCI_MARKERDEFINE, marker, SC_MARK_BACKGROUND);
@@ -417,7 +489,8 @@ void CompareView::markDifferences() {
 		// → maskDrawInText），底色 marker 虽不在边条里出符号也必须登记，漏掉时行底静默消失。
 		editor->send(SCI_SETMARGINMASKN, kDiffBarMargin,
 			(1u << kDiffLeftMarker) | (1u << kDiffRightMarker)
-				| (1u << kDiffLeftBarMarker) | (1u << kDiffRightBarMarker));
+				| (1u << kDiffLeftBarMarker) | (1u << kDiffRightBarMarker)
+				| (1u << kIgnoredBarMarker));
 		editor->send(SCI_SETMARGINSENSITIVEN, kDiffBarMargin, 0);
 		for (int marker : {kDiffLeftBarMarker, kDiffRightBarMarker}) {
 			editor->send(SCI_MARKERDEFINE, marker, SC_MARK_BAR);
@@ -426,6 +499,9 @@ void CompareView::markDifferences() {
 			editor->send(SCI_MARKERSETBACK, marker,
 				colour(marker == kDiffLeftBarMarker ? leftBar : rightBar));
 		}
+		editor->send(SCI_MARKERDEFINE, kIgnoredBarMarker, SC_MARK_BAR);
+		editor->send(SCI_MARKERSETFORE, kIgnoredBarMarker, colour(ignoredBar));
+		editor->send(SCI_MARKERSETBACK, kIgnoredBarMarker, colour(ignoredBar));
 		// D：token 级指示器使用半透明直框，并强制绘制在文字下方。
 		editor->send(SCI_INDICSETSTYLE, kDiffTokenIndicator, INDIC_STRAIGHTBOX);
 		editor->send(SCI_INDICSETFORE, kDiffTokenIndicator,
@@ -437,81 +513,76 @@ void CompareView::markDifferences() {
 	}
 
 	analysis::DiffOptions diffOptions;
-	diffOptions.ignoreWhitespace = m_ignoreWhitespace && m_ignoreWhitespace->isChecked();
+	diffOptions.ignoreWhitespace = m_ignoreWhitespace->isChecked();
+	diffOptions.commentMode = m_rules.commentMode;
+	diffOptions.commentStyle = m_commentStyle;
 	const analysis::LineDiffResult result = analysis::diffLines(
 		m_left->documentText(), m_right->documentText(), diffOptions);
 	for (int line = 0; line < result.left.size(); ++line) {
-		if (result.left.at(line) != analysis::DiffLineKind::Unchanged) {
+		if (!result.leftSkipped.at(line) && result.left.at(line) != analysis::DiffLineKind::Unchanged) {
 			m_left->send(SCI_MARKERADD, line, leftMarker);
 			m_left->send(SCI_MARKERADD, line, kDiffLeftBarMarker);
+		} else if (result.leftIgnored.at(line)) {
+			m_left->send(SCI_MARKERADD, line, kIgnoredBarMarker);
 		}
 	}
 	for (int line = 0; line < result.right.size(); ++line) {
-		if (result.right.at(line) != analysis::DiffLineKind::Unchanged) {
+		if (!result.rightSkipped.at(line) && result.right.at(line) != analysis::DiffLineKind::Unchanged) {
 			m_right->send(SCI_MARKERADD, line, rightMarker);
 			m_right->send(SCI_MARKERADD, line, kDiffRightBarMarker);
+		} else if (result.rightIgnored.at(line)) {
+			m_right->send(SCI_MARKERADD, line, kIgnoredBarMarker);
 		}
 	}
-	m_hunks.clear();
-	m_hunkIndex = -1;
-	int leftLine = 0;
-	int rightLine = 0;
-	while (leftLine < result.left.size() || rightLine < result.right.size()) {
-		const bool leftDiff = leftLine < result.left.size()
-			&& result.left.at(leftLine) != analysis::DiffLineKind::Unchanged;
-		const bool rightDiff = rightLine < result.right.size()
-			&& result.right.at(rightLine) != analysis::DiffLineKind::Unchanged;
-		if (!leftDiff && !rightDiff) {
-			++leftLine;
-			++rightLine;
-			continue;
-		}
-		DiffHunk hunk;
-		hunk.leftStart = leftLine;
-		hunk.rightStart = rightLine;
-		while (leftLine < result.left.size() || rightLine < result.right.size()) {
-			const bool leftChanged = leftLine < result.left.size()
-				&& result.left.at(leftLine) != analysis::DiffLineKind::Unchanged;
-			const bool rightChanged = rightLine < result.right.size()
-				&& result.right.at(rightLine) != analysis::DiffLineKind::Unchanged;
-			if (!leftChanged && !rightChanged)
-				break;
-			if (leftChanged) {
-				++leftLine;
-				++hunk.leftCount;
-			}
-			if (rightChanged) {
-				++rightLine;
-				++hunk.rightCount;
-			}
-		}
-		m_hunks.append(hunk);
+	// 全部差异块留给滚动对齐（被注释选项放过的行也占位置）；跳转与连接带只认未忽略的块。
+	m_hunks = result.hunks;
+	m_leftSkipped = result.leftSkipped;
+	m_rightSkipped = result.rightSkipped;
+	m_ignoredLines = result.ignoredLines;
+	m_navHunks.clear();
+	for (int i = 0; i < m_hunks.size(); ++i) {
+		if (!m_hunks.at(i).ignored)
+			m_navHunks.append(i);
 	}
 	m_hunkIndex = -1;
-	markChangedTokens(result);
+	markChangedTokens();
 	updateHunkNavigation();
 	updateDiffGutter();
 
 	const bool ignoreWhitespace = diffOptions.ignoreWhitespace;
+	// 被「注释」选项放过的差异不计入处数，只在汇总里报个数，免得以为漏掉了。
+	const bool commentsIgnored = m_rules.commentMode != analysis::CommentMode::Keep;
+	QString ignoredNote;
+	QString commentTip;
+	if (commentsIgnored && result.ignoredLines > 0) {
+		ignoredNote = m_rules.commentMode == analysis::CommentMode::HeaderOnly
+			? QStringLiteral(" · 另有 %1 行仅文件头注释不同（已忽略）").arg(result.ignoredLines)
+			: QStringLiteral(" · 另有 %1 行仅注释不同（已忽略）").arg(result.ignoredLines);
+		commentTip = QStringLiteral("\n灰色细条：这一行与对侧只是注释不同，已按「注释」选项忽略——"
+			"不计入处数，也不参与“上一处/下一处”跳转。");
+	} else if (commentsIgnored && m_commentStyle == analysis::CommentStyle::None) {
+		commentTip = QStringLiteral("\n当前文件的语言没有约定的注释写法，「注释」选项对它不起作用。");
+	}
 	if (result.leftOnly == 0 && result.rightOnly == 0) {
-		m_summary->setText(QStringLiteral("%1 未发现行级差异")
-			.arg(statusIconHtml(SemanticTier::Success)));
-		m_summary->setToolTip(ignoreWhitespace
-			? QStringLiteral("两侧文本按行一致（已忽略空白字符；可在工具栏取消“忽略空白”）。")
-			: QStringLiteral("两侧文本按行完全一致。"));
+		m_summary->setText(QStringLiteral("%1 未发现行级差异%2")
+			.arg(statusIconHtml(SemanticTier::Success), ignoredNote));
+		m_summary->setToolTip((ignoreWhitespace
+			? QStringLiteral("两侧文本按行一致（已忽略空白字符；可在「比较选项」菜单里取消“忽略空白”）。")
+			: QStringLiteral("两侧文本按行完全一致。")) + commentTip);
 	} else {
 		QString text = QStringLiteral("%1 差异：左侧 %2 行，右侧 %3 行")
 			.arg(statusIconHtml(SemanticTier::Warning))
 			.arg(result.leftOnly).arg(result.rightOnly);
 		if (result.limited)
 			text += QStringLiteral("（文件较大，仅按同位置比较）");
-		m_summary->setText(text);
+		m_summary->setText(text + ignoredNote);
 		m_summary->setToolTip(QStringLiteral(
 			"红色标记：左侧独有的行；绿色标记：右侧独有的行。\n"
 			"使用最长公共子序列做行级比较，不改变文件内容。")
 			+ (ignoreWhitespace
-				? QStringLiteral("\n已忽略空白字符差异（可在工具栏取消“忽略空白”）。")
-				: QString()));
+				? QStringLiteral("\n已忽略空白字符差异（可在「比较选项」菜单里取消“忽略空白”）。")
+				: QString())
+			+ commentTip);
 	}
 }
 
@@ -522,8 +593,7 @@ void CompareView::markTokenRange(EditorView *editor, int byteStart, int byteLeng
 	editor->send(SCI_INDICATORFILLRANGE, static_cast<uptr_t>(byteStart), byteLength);
 }
 
-void CompareView::markChangedTokens(const analysis::LineDiffResult &result) {
-	Q_UNUSED(result);
+void CompareView::markChangedTokens() {
 	if (!m_left || !m_right || m_hunks.isEmpty())
 		return;
 	const QStringList leftLines = m_left->documentText().split(QLatin1Char('\n'));
@@ -585,44 +655,56 @@ void CompareView::markChangedTokens(const analysis::LineDiffResult &result) {
 		}
 	};
 
-	for (const DiffHunk &hunk : m_hunks) {
-		const int pairs = std::min(hunk.leftCount, hunk.rightCount);
+	for (int index : m_navHunks) {
+		const analysis::DiffHunk &hunk = m_hunks.at(index);
+		// 仅注释行已被「注释」选项放过：不参与逐行配对，也不加 token 框。
+		QVector<int> leftReal;
+		QVector<int> rightReal;
+		for (int i = hunk.leftStart; i < hunk.leftStart + hunk.leftCount; ++i) {
+			if (!m_leftSkipped.at(i))
+				leftReal.append(i);
+		}
+		for (int j = hunk.rightStart; j < hunk.rightStart + hunk.rightCount; ++j) {
+			if (!m_rightSkipped.at(j))
+				rightReal.append(j);
+		}
+		const int pairs = std::min(leftReal.size(), rightReal.size());
 		for (int i = 0; i < pairs; ++i)
-			markPair(m_left, m_right, leftLines, rightLines,
-				hunk.leftStart + i, hunk.rightStart + i);
-		for (int i = pairs; i < hunk.leftCount; ++i)
-			markLineTokens(m_left, leftLines, hunk.leftStart + i);
-		for (int i = pairs; i < hunk.rightCount; ++i)
-			markLineTokens(m_right, rightLines, hunk.rightStart + i);
+			markPair(m_left, m_right, leftLines, rightLines, leftReal.at(i), rightReal.at(i));
+		for (int i = pairs; i < leftReal.size(); ++i)
+			markLineTokens(m_left, leftLines, leftReal.at(i));
+		for (int i = pairs; i < rightReal.size(); ++i)
+			markLineTokens(m_right, rightLines, rightReal.at(i));
 	}
 }
 
 void CompareView::updateHunkNavigation() {
+	const int count = m_navHunks.size();
 	if (m_diffCount) {
-		if (m_hunks.isEmpty()) {
+		if (count == 0) {
 			m_diffCount->setText(QStringLiteral("共 0 处不同"));
 		} else if (m_hunkIndex < 0) {
-			m_diffCount->setText(QStringLiteral("共 %1 处不同").arg(m_hunks.size()));
+			m_diffCount->setText(QStringLiteral("共 %1 处不同").arg(count));
 		} else {
 			m_diffCount->setText(QStringLiteral("共 %1 处不同 · %2/%1")
-				.arg(m_hunks.size()).arg(m_hunkIndex + 1));
+				.arg(count).arg(m_hunkIndex + 1));
 		}
 	}
 	if (m_prevDiff)
-		m_prevDiff->setEnabled(!m_hunks.isEmpty());
+		m_prevDiff->setEnabled(count > 0);
 	if (m_nextDiff)
-		m_nextDiff->setEnabled(!m_hunks.isEmpty());
+		m_nextDiff->setEnabled(count > 0);
 }
 
 void CompareView::gotoHunk(int direction) {
-	if (m_hunks.isEmpty())
+	if (m_navHunks.isEmpty())
 		return;
-	const int count = m_hunks.size();
+	const int count = m_navHunks.size();
 	if (m_hunkIndex < 0)
 		m_hunkIndex = direction < 0 ? count - 1 : 0;
 	else
 		m_hunkIndex = (m_hunkIndex + direction + count) % count;
-	const DiffHunk &hunk = m_hunks.at(m_hunkIndex);
+	const analysis::DiffHunk &hunk = m_hunks.at(m_navHunks.at(m_hunkIndex));
 	m_syncing = true;
 	const int leftTarget = std::max(0, hunk.leftStart - 2);
 	const int rightTarget = std::max(0, hunk.rightStart - 2);
@@ -674,7 +756,9 @@ void CompareView::paintDiffConnectors(QPainter &painter, QWidget *gutter) const 
 	const int rightOnScreen = static_cast<int>(m_right->send(SCI_LINESONSCREEN));
 	const qreal leftRowHeight = lineHeight(m_left, leftFirst);
 	const qreal rightRowHeight = lineHeight(m_right, rightFirst);
-	for (const DiffHunk &hunk : m_hunks) {
+	for (const analysis::DiffHunk &hunk : m_hunks) {
+		if (hunk.ignored)
+			continue; // 被「注释」选项放过的块不画连接带
 		const int leftRows = std::max(1, hunk.leftCount);
 		const int rightRows = std::max(1, hunk.rightCount);
 		const bool leftVisible = hunk.leftStart + leftRows - 1 >= leftFirst
@@ -755,7 +839,7 @@ int CompareView::mapLineToOtherSide(int line, bool fromLeft) const {
 	}
 	if (found < 0)
 		return line;
-	const DiffHunk &hunk = m_hunks.at(found);
+	const analysis::DiffHunk &hunk = m_hunks.at(found);
 	const int sourceStart = fromLeft ? hunk.leftStart : hunk.rightStart;
 	const int sourceCount = fromLeft ? hunk.leftCount : hunk.rightCount;
 	const int targetStart = fromLeft ? hunk.rightStart : hunk.leftStart;

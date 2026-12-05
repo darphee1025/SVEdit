@@ -2198,6 +2198,37 @@ void FileTreePanel::showContextMenu(QAbstractItemView *view, const QPoint &pos) 
 				selectedFiles.append(selectedPathValue);
 		}
 	}
+	QStringList selectedDirs;
+	if (view->selectionModel()) {
+		QModelIndexList dirIndexes;
+		for (const QModelIndex &row : view->selectionModel()->selectedRows(0)) {
+			const QString selectedPathValue = pathForIndex(row);
+			if (!selectedPathValue.isEmpty() && isDirIndex(row)
+				&& !selectedDirs.contains(selectedPathValue)) {
+				selectedDirs.append(selectedPathValue);
+				dirIndexes.append(row);
+			}
+		}
+		// 选择顺序由点击决定（先点的在后点左边），文件夹对比的左右按结果树里的上下顺序：
+		// 上面的在左。同一父目录下的兄弟自然成立，跨层级按逐级行号比较。
+		std::sort(dirIndexes.begin(), dirIndexes.end(), [](QModelIndex a, QModelIndex b) {
+			QVector<int> rowsA;
+			QVector<int> rowsB;
+			for (QModelIndex index = a; index.isValid(); index = index.parent())
+				rowsA.prepend(index.row());
+			for (QModelIndex index = b; index.isValid(); index = index.parent())
+				rowsB.prepend(index.row());
+			const int count = std::min(rowsA.size(), rowsB.size());
+			for (int i = 0; i < count; ++i) {
+				if (rowsA.at(i) != rowsB.at(i))
+					return rowsA.at(i) < rowsB.at(i);
+			}
+			return rowsA.size() < rowsB.size();
+		});
+		selectedDirs.clear();
+		for (const QModelIndex &index : dirIndexes)
+			selectedDirs.append(pathForIndex(index));
+	}
 	const QString targetPath = index.isValid() ? pathForIndex(index) : QString();
 	const QString path = index.isValid() && !isDirIndex(index) ? targetPath : QString();
 	// 删除按整份选中走：只删"右键那一项"会让多选看起来失效。
@@ -2246,6 +2277,16 @@ void FileTreePanel::showContextMenu(QAbstractItemView *view, const QPoint &pos) 
 		comparePair->setEnabled(selectedFiles.size() == 2);
 		compareActive = menu.addAction(QStringLiteral("与当前激活文件对比"));
 		compareActive->setEnabled(selectedFiles.size() == 1);
+		menu.addSeparator();
+	}
+
+	QAction *compareFolderPair = nullptr;
+	QAction *compareFolderOther = nullptr;
+	if (!selectedDirs.isEmpty()) {
+		compareFolderPair = menu.addAction(QStringLiteral("对比选中的两个文件夹"));
+		compareFolderPair->setEnabled(selectedDirs.size() == 2);
+		compareFolderOther = menu.addAction(QStringLiteral("与另一个文件夹对比…"));
+		compareFolderOther->setEnabled(selectedDirs.size() == 1);
 		menu.addSeparator();
 	}
 
@@ -2334,6 +2375,10 @@ void FileTreePanel::showContextMenu(QAbstractItemView *view, const QPoint &pos) 
 		emit compareFilesRequested({selectedFiles.at(0), selectedFiles.at(1)});
 	} else if (compareActive && chosen == compareActive && selectedFiles.size() == 1) {
 		emit compareWithActiveFileRequested(selectedFiles.first());
+	} else if (compareFolderPair && chosen == compareFolderPair && selectedDirs.size() == 2) {
+		emit compareFoldersRequested({selectedDirs.at(0), selectedDirs.at(1)});
+	} else if (compareFolderOther && chosen == compareFolderOther && selectedDirs.size() == 1) {
+		emit compareFolderWithOtherRequested(selectedDirs.first());
 	} else if (chosen == viewMode)
 		setIconMode(!m_iconMode);
 	else if (chosen == showHidden)

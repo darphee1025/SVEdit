@@ -57,6 +57,8 @@ int main(int argc, char *argv[]) {
 	QString fileListPath;
 	QString compareLeft;
 	QString compareRight;
+	QString compareDirLeft;
+	QString compareDirRight;
 	QStringList positional;
 	for (int i = 1; i < arguments.size(); ++i) {
 		const QString &argument = arguments.at(i);
@@ -72,6 +74,10 @@ int main(int argc, char *argv[]) {
 			|| argument == QStringLiteral("-diff")) && i + 2 < arguments.size()) {
 			compareLeft = arguments.at(++i);
 			compareRight = arguments.at(++i);
+		} else if ((argument == QStringLiteral("--compare-dir")
+			|| argument == QStringLiteral("-compare-dir")) && i + 2 < arguments.size()) {
+			compareDirLeft = arguments.at(++i);
+			compareDirRight = arguments.at(++i);
 		} else if (!argument.startsWith(QStringLiteral("-"))) {
 			positional.append(argument);
 		}
@@ -79,7 +85,8 @@ int main(int argc, char *argv[]) {
 
 	// 命令行已明确指定内容时不再弹启动选择窗口（目录参数也算明确指定）。
 	if (!projectPath.isEmpty() || !fileListPath.isEmpty() || !positional.isEmpty()
-		|| (!compareLeft.isEmpty() && !compareRight.isEmpty())) {
+		|| (!compareLeft.isEmpty() && !compareRight.isEmpty())
+		|| (!compareDirLeft.isEmpty() && !compareDirRight.isEmpty())) {
 		window.setStartupChooserEnabled(false);
 	}
 
@@ -95,6 +102,8 @@ int main(int argc, char *argv[]) {
 	}
 	if (!compareLeft.isEmpty() && !compareRight.isEmpty())
 		window.openCompare(compareLeft, compareRight);
+	if (!compareDirLeft.isEmpty() && !compareDirRight.isEmpty())
+		window.openFolderCompare(compareDirLeft, compareDirRight);
 
 	// SVEDIT_DIAG=1：把字体诊断打印到标准输出，便于跨环境对比证据。
 	if (qEnvironmentVariableIsSet("SVEDIT_DIAG")) {
