@@ -10841,6 +10841,302 @@ private slots:
 		QCOMPARE(static_cast<int>(editor->send(SCI_GETMARGINRIGHT)), 1);
 		QVERIFY(minimap->isHidden());
 	}
+
+	// ---- 赋值跳转 / 定义循环 / 上下级跳转 ----
+
+	static QPair<int, int> caretForToken(const QString &text, const QString &needle, int from) {
+		const int index = text.indexOf(needle, from);
+		if (index < 0)
+			return {-1, -1};
+		const int line = text.left(index).count(QLatin1Char('\n'));
+		const int lineStart = text.lastIndexOf(QLatin1Char('\n'), index - 1) + 1;
+		return {line, text.mid(lineStart, index - lineStart).toUtf8().size()};
+	}
+
+	static QString writeScratch(const QString &dirPath, const QString &name, const QByteArray &body) {
+		const QString path = QDir(dirPath).filePath(name);
+		QFile file(path);
+		if (!file.open(QIODevice::WriteOnly))
+			return QString();
+		file.write(body);
+		file.close();
+		return path;
+	}
+
+	void assignmentActionSitsRightOfDefinitionInToolBar() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", QDir(dir.path()).filePath(QStringLiteral("state")).toLocal8Bit());
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		window.resize(1200, 800);
+		window.show();
+
+		QAction *definition = window.findChild<QAction *>(QStringLiteral("actionDefinition"));
+		QAction *assignment = window.findChild<QAction *>(QStringLiteral("actionAssignment"));
+		QVERIFY(definition != nullptr);
+		QVERIFY(assignment != nullptr);
+		// 赋值不占快捷键，避免与既有领域快捷键冲突。
+		QVERIFY(assignment->shortcut().isEmpty());
+		QCOMPARE(assignment->iconText(), QStringLiteral("赋值"));
+
+		QToolBar *toolBar = window.mainToolBar();
+		QVERIFY(toolBar != nullptr);
+		const QList<QAction *> actions = toolBar->actions();
+		const int definitionIndex = actions.indexOf(definition);
+		QVERIFY(definitionIndex >= 0);
+		QVERIFY(definitionIndex + 1 < actions.size());
+		QCOMPARE(actions.at(definitionIndex + 1), assignment);
+	}
+
+	void definitionCyclesBetweenNonAnsiPortDeclarations() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", QDir(dir.path()).filePath(QStringLiteral("state")).toLocal8Bit());
+		const QString path = writeScratch(dir.path(), QStringLiteral("non_ansi.v"),
+			"module non_ansi (\n"
+			"  l2cif_piu_read_data_vld,\n"
+			"  other\n"
+			");\n"
+			"  input l2cif_piu_read_data_vld;\n"
+			"  output other;\n"
+			"  assign other = l2cif_piu_read_data_vld;\n"
+			"endmodule\n");
+		QVERIFY(!path.isEmpty());
+
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		window.resize(1200, 800);
+		window.show();
+		QVERIFY(window.openPath(path));
+		EditorView *editor = window.currentEditor();
+		QVERIFY(editor != nullptr);
+		QAction *definition = window.findChild<QAction *>(QStringLiteral("actionDefinition"));
+		QVERIFY(definition != nullptr);
+
+		const QString text = editor->documentText();
+		const QPair<int, int> caret = caretForToken(text,
+			QStringLiteral("l2cif_piu_read_data_vld"), text.indexOf(QStringLiteral("assign other")));
+		QVERIFY(caret.first >= 0);
+		editor->setCaretPosition(caret.first, caret.second);
+		editor->setFocus();
+
+		// 从使用处按 F3：先到端口表行（原有行为不变）。
+		definition->trigger();
+		QTest::qWait(20);
+		QCOMPARE(window.currentEditor()->currentLine(), 1);
+		QCOMPARE(window.currentEditor()->selectedText(), QStringLiteral("l2cif_piu_read_data_vld"));
+		// 再按：到体内 input 声明行。
+		definition->trigger();
+		QTest::qWait(20);
+		QCOMPARE(window.currentEditor()->currentLine(), 4);
+		QCOMPARE(window.currentEditor()->selectedText(), QStringLiteral("l2cif_piu_read_data_vld"));
+		// 再按：回到端口表行。
+		definition->trigger();
+		QTest::qWait(20);
+		QCOMPARE(window.currentEditor()->currentLine(), 1);
+	}
+
+	void assignmentActionCyclesAndFallsBackToPortDeclaration() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", QDir(dir.path()).filePath(QStringLiteral("state")).toLocal8Bit());
+		const QString path = writeScratch(dir.path(), QStringLiteral("demo.v"),
+			"module demo (\n"
+			"  clk,\n"
+			"  dout\n"
+			");\n"
+			"  input clk;\n"
+			"  output dout;\n"
+			"  wire w;\n"
+			"  assign w = clk;\n"
+			"  assign dout = w;\n"
+			"  assign w = ~clk;\n"
+			"endmodule\n");
+		QVERIFY(!path.isEmpty());
+
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		window.resize(1200, 800);
+		window.show();
+		QVERIFY(window.openPath(path));
+		EditorView *editor = window.currentEditor();
+		QVERIFY(editor != nullptr);
+		QAction *assignment = window.findChild<QAction *>(QStringLiteral("actionAssignment"));
+		QVERIFY(assignment != nullptr);
+
+		const QString text = editor->documentText();
+		const QPair<int, int> onUse = caretForToken(text, QStringLiteral("w"),
+			text.indexOf(QStringLiteral("assign dout = w")));
+		QVERIFY(onUse.first == 8);
+		editor->setCaretPosition(onUse.first, onUse.second);
+		editor->setFocus();
+
+		// 两处赋值：连续点击在两行之间切换（先取光标之后的那一处，再回绕）。
+		assignment->trigger();
+		QTest::qWait(20);
+		QCOMPARE(window.currentEditor()->currentLine(), 9);
+		assignment->trigger();
+		QTest::qWait(20);
+		QCOMPARE(window.currentEditor()->currentLine(), 7);
+		assignment->trigger();
+		QTest::qWait(20);
+		QCOMPARE(window.currentEditor()->currentLine(), 9);
+
+		// 输入端口且没有层次结构：跳到 input 声明行。
+		const QPair<int, int> onClock = caretForToken(text, QStringLiteral("clk"),
+			text.indexOf(QStringLiteral("assign w = clk")));
+		QVERIFY(onClock.first == 7);
+		editor->setCaretPosition(onClock.first, onClock.second);
+		editor->setFocus();
+		assignment->trigger();
+		QTest::qWait(20);
+		QCOMPARE(window.currentEditor()->currentLine(), 4);
+		QCOMPARE(window.currentEditor()->selectedText(), QStringLiteral("clk"));
+	}
+
+	void assignmentAndHierarchyStopAtModuleBoundaries() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", QDir(dir.path()).filePath(QStringLiteral("state")).toLocal8Bit());
+		const QString childPath = writeScratch(dir.path(), QStringLiteral("child.sv"),
+			"module child (\n"
+			"  a,\n"
+			"  y\n"
+			");\n"
+			"  input a;\n"
+			"  output y;\n"
+			"  assign y = a;\n"
+			"endmodule\n");
+		const QString midPath = writeScratch(dir.path(), QStringLiteral("mid.sv"),
+			"module mid (\n"
+			"  clk,\n"
+			"  dout\n"
+			");\n"
+			"  input clk;\n"
+			"  output dout;\n"
+			"  wire w;\n"
+			"  assign w = clk;\n"
+			"  child u_child (\n"
+			"    .a(w),\n"
+			"    .y(dout)\n"
+			"  );\n"
+			"endmodule\n");
+		const QString topPath = writeScratch(dir.path(), QStringLiteral("top.sv"),
+			"module top (\n"
+			"  clk\n"
+			");\n"
+			"  input clk;\n"
+			"  wire m_dout;\n"
+			"  mid u_mid (\n"
+			"    .clk(clk),\n"
+			"    .dout(m_dout)\n"
+			"  );\n"
+			"endmodule\n");
+		QVERIFY(!childPath.isEmpty() && !midPath.isEmpty() && !topPath.isEmpty());
+
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		window.resize(1200, 800);
+		window.show();
+		// 三个文件都打开成标签：没有工程时追踪/跳转仍能看到彼此的单元。
+		QVERIFY(window.openPath(childPath));
+		QVERIFY(window.openPath(topPath));
+		QVERIFY(window.openPath(midPath));
+		QAction *assignment = window.findChild<QAction *>(QStringLiteral("actionAssignment"));
+		QVERIFY(assignment != nullptr);
+
+		// 1) 输出端口由子模块接出：先停在例化连接处（模块边界）。
+		EditorView *editor = window.currentEditor();
+		QVERIFY(editor != nullptr);
+		const QString midText = editor->documentText();
+		const QPair<int, int> onDout = caretForToken(midText, QStringLiteral("dout"),
+			midText.indexOf(QStringLiteral("output dout")));
+		QVERIFY(onDout.first == 5);
+		editor->setCaretPosition(onDout.first, onDout.second);
+		editor->setFocus();
+		assignment->trigger();
+		QTest::qWait(20);
+		QCOMPARE(QFileInfo(window.currentDocument()->filePath()).fileName(),
+			QStringLiteral("mid.sv"));
+		QCOMPARE(window.currentEditor()->currentLine(), 10);
+		QCOMPARE(window.currentEditor()->selectedText(), QStringLiteral("y"));
+
+		// 2) 再点一次：进入子模块，落到该输出端口的声明行。
+		assignment->trigger();
+		QTest::qWait(30);
+		QCOMPARE(QFileInfo(window.currentDocument()->filePath()).fileName(),
+			QStringLiteral("child.sv"));
+		QCOMPARE(window.currentEditor()->currentLine(), 5);
+		QCOMPARE(window.currentEditor()->selectedText(), QStringLiteral("y"));
+
+		// 3) 输入端口向上：跳到父模块里信号被连接的位置。
+		QVERIFY(window.openPath(midPath));
+		editor = window.currentEditor();
+		QVERIFY(editor != nullptr);
+		const QPair<int, int> onClock = caretForToken(editor->documentText(),
+			QStringLiteral("clk"), editor->documentText().indexOf(QStringLiteral("input clk")));
+		QVERIFY(onClock.first == 4);
+		editor->setCaretPosition(onClock.first, onClock.second);
+		editor->setFocus();
+		QVERIFY(QMetaObject::invokeMethod(editor, "hierarchyUpRequested",
+			Q_ARG(QString, QStringLiteral("clk")),
+			Q_ARG(int, static_cast<int>(editor->send(SCI_GETCURRENTPOS)))));
+		QTest::qWait(30);
+		QCOMPARE(QFileInfo(window.currentDocument()->filePath()).fileName(),
+			QStringLiteral("top.sv"));
+		QCOMPARE(window.currentEditor()->currentLine(), 6);
+		QCOMPARE(window.currentEditor()->selectedText(), QStringLiteral("clk"));
+
+		// 4) 内部信号向上：跳到父模块例化本模块的那一行。
+		QVERIFY(window.openPath(midPath));
+		editor = window.currentEditor();
+		QVERIFY(editor != nullptr);
+		const QPair<int, int> onWire = caretForToken(editor->documentText(),
+			QStringLiteral("w"), editor->documentText().indexOf(QStringLiteral("wire w")));
+		QVERIFY(onWire.first == 6);
+		editor->setCaretPosition(onWire.first, onWire.second);
+		editor->setFocus();
+		QVERIFY(QMetaObject::invokeMethod(editor, "hierarchyUpRequested",
+			Q_ARG(QString, QStringLiteral("w")),
+			Q_ARG(int, static_cast<int>(editor->send(SCI_GETCURRENTPOS)))));
+		QTest::qWait(30);
+		QCOMPARE(QFileInfo(window.currentDocument()->filePath()).fileName(),
+			QStringLiteral("top.sv"));
+		QCOMPARE(window.currentEditor()->currentLine(), 5);
+		QCOMPARE(window.currentEditor()->selectedText(), QStringLiteral("u_mid"));
+
+		// 5) 进入：光标在连接里 → 进入子模块并落到被连接端口的声明。
+		QVERIFY(window.openPath(midPath));
+		editor = window.currentEditor();
+		QVERIFY(editor != nullptr);
+		const QPair<int, int> onPort = caretForToken(editor->documentText(),
+			QStringLiteral("a"), editor->documentText().indexOf(QStringLiteral(".a(w)")));
+		QVERIFY(onPort.first == 9);
+		editor->setCaretPosition(onPort.first, onPort.second);
+		editor->setFocus();
+		QVERIFY(QMetaObject::invokeMethod(editor, "hierarchyEnterRequested",
+			Q_ARG(QString, QStringLiteral("a")),
+			Q_ARG(int, static_cast<int>(editor->send(SCI_GETCURRENTPOS)))));
+		QTest::qWait(30);
+		QCOMPARE(QFileInfo(window.currentDocument()->filePath()).fileName(),
+			QStringLiteral("child.sv"));
+		QCOMPARE(window.currentEditor()->currentLine(), 4);
+		QCOMPARE(window.currentEditor()->selectedText(), QStringLiteral("a"));
+
+		// 6) 进入：光标不在例化处且只有一个子模块 → 直接进入子模块定义。
+		QVERIFY(window.openPath(midPath));
+		editor = window.currentEditor();
+		QVERIFY(editor != nullptr);
+		editor->setCaretPosition(7, 2);
+		editor->setFocus();
+		QVERIFY(QMetaObject::invokeMethod(editor, "hierarchyEnterRequested",
+			Q_ARG(QString, QString()), Q_ARG(int, -1)));
+		QTest::qWait(30);
+		QCOMPARE(QFileInfo(window.currentDocument()->filePath()).fileName(),
+			QStringLiteral("child.sv"));
+		QCOMPARE(window.currentEditor()->currentLine(), 0);
+	}
 };
 
 QTEST_MAIN(TestMainWindowTabs)

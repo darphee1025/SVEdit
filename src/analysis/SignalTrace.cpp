@@ -44,27 +44,6 @@ int lineOf(const QVector<int> &starts, int offset) {
 	return std::max(0, static_cast<int>(it - starts.begin()) - 1);
 }
 
-bool containsIdentifier(const QString &text, const QString &name, int *position = nullptr) {
-	if (name.isEmpty())
-		return false;
-	int from = 0;
-	while (from + name.size() <= text.size()) {
-		const int index = text.indexOf(name, from);
-		if (index < 0)
-			break;
-		const bool leftOk = index == 0 || !isIdentChar(text.at(index - 1));
-		const int end = index + name.size();
-		const bool rightOk = end >= text.size() || !isIdentChar(text.at(end));
-		if (leftOk && rightOk) {
-			if (position)
-				*position = index;
-			return true;
-		}
-		from = index + name.size();
-	}
-	return false;
-}
-
 const QSet<QString> &hdlWords() {
 	static const QSet<QString> words = [] {
 		QSet<QString> set;
@@ -85,18 +64,6 @@ const QSet<QString> &hdlWords() {
 		return set;
 	}();
 	return words;
-}
-
-bool isDeclaredSignal(const hdl::HdlUnit &unit, const QString &name) {
-	for (const hdl::HdlPort &port : unit.ports) {
-		if (port.name == name)
-			return true;
-	}
-	for (const hdl::HdlNamed &declaration : unit.declarations) {
-		if (declaration.name == name)
-			return true;
-	}
-	return false;
 }
 
 int declaredLine(const hdl::HdlUnit &unit, const QString &name) {
@@ -537,6 +504,77 @@ void addRelatedHits(TraceResult *result, QSet<QString> *keys, const TraceHit &ba
 
 } // namespace
 
+bool containsIdentifier(const QString &text, const QString &name, int *position) {
+	if (name.isEmpty())
+		return false;
+	int from = 0;
+	while (from + name.size() <= text.size()) {
+		const int index = text.indexOf(name, from);
+		if (index < 0)
+			break;
+		const bool leftOk = index == 0 || !isIdentChar(text.at(index - 1));
+		const int end = index + name.size();
+		const bool rightOk = end >= text.size() || !isIdentChar(text.at(end));
+		if (leftOk && rightOk) {
+			if (position)
+				*position = index;
+			return true;
+		}
+		from = index + name.size();
+	}
+	return false;
+}
+
+bool isDeclaredSignal(const hdl::HdlUnit &scope, const QString &name) {
+	for (const hdl::HdlPort &port : scope.ports) {
+		if (port.name == name)
+			return true;
+	}
+	for (const hdl::HdlNamed &declaration : scope.declarations) {
+		if (declaration.name == name)
+			return true;
+	}
+	return false;
+}
+
+const hdl::HdlPort *connectionPort(const hdl::HdlUnit &child, const hdl::HdlConnection &connection) {
+	return resolveConnectionPort(child, connection).port;
+}
+
+int portIndexOf(const hdl::HdlUnit &unit, const QString &portName) {
+	for (int i = 0; i < unit.ports.size(); ++i) {
+		if (unit.ports.at(i).name == portName)
+			return i;
+	}
+	return -1;
+}
+
+QStringList declaredIdentifiers(const hdl::HdlUnit &scope, const QString &expression) {
+	QStringList result;
+	for (const QString &name : identifiers(expression)) {
+		if (isDeclaredSignal(scope, name) && !result.contains(name))
+			result.append(name);
+	}
+	return result;
+}
+
+QVector<hdl::HdlConnection> instanceConnectionsForPort(const hdl::HdlInstance &instance,
+	const hdl::HdlUnit &child, const QString &portName, int portIndex, bool allowStar) {
+	QVector<hdl::HdlConnection> result;
+	const int index = portIndex >= 0 ? portIndex : portIndexOf(child, portName);
+	for (const hdl::HdlConnection &connection : instance.connections) {
+		const bool matches = !connection.port.isEmpty()
+			? connection.port == portName
+			: (index >= 0 && connection.position == index);
+		if (matches)
+			result.append(connection);
+	}
+	hdl::HdlConnection expanded;
+	if (allowStar && starConnectionFor(instance, portName, &expanded))
+		result.append(expanded);
+	return result;
+}
+
 SignalTracer::SignalTracer(QVector<TraceUnit> units, TraceTextProvider provider,
 	ModuleNameResolver resolver)
 	: m_units(std::move(units)), m_text(std::move(provider)), m_resolver(std::move(resolver)) {
@@ -684,15 +722,15 @@ TraceResult SignalTracer::trace(const QString &signal, const QString &module,
 			if (!expressionMatches && !portMatches)
 				continue;
 			instanceConnectionLines.insert(connection.line);
-			const PortRef port = resolveConnectionPort(child, connection);
-			if (!port.port || port.port->direction.isEmpty()) {
+			const hdl::HdlPort *port = connectionPort(child, connection);
+			if (!port || port->direction.isEmpty()) {
 				unknownDirectionModules.insert(instance.moduleName);
 				continue;
 			}
-			const bool input = port.port->direction == QLatin1String("input")
-				|| port.port->direction == QLatin1String("inout");
-			const bool output = port.port->direction == QLatin1String("output")
-				|| port.port->direction == QLatin1String("inout");
+			const bool input = port->direction == QLatin1String("input")
+				|| port->direction == QLatin1String("inout");
+			const bool output = port->direction == QLatin1String("output")
+				|| port->direction == QLatin1String("inout");
 			if (expressionMatches) {
 				const bool wanted = mode == TraceMode::Loads ? input : output;
 				if (!wanted)
@@ -706,10 +744,10 @@ TraceResult SignalTracer::trace(const QString &signal, const QString &module,
 				hit.detail = QStringLiteral("%1 %2 · .%3(%4)").arg(instance.moduleName,
 					instance.instanceName, connection.port.isEmpty() ? QStringLiteral("#%1").arg(connection.position + 1)
 						: connection.port, connection.expression);
-				hit.relatedSignal = port.port->name;
+				hit.relatedSignal = port->name;
 				hit.relatedModule = child.name;
 				hit.relatedFile = childIt.value()->file;
-				hit.relatedLine = port.port->line;
+				hit.relatedLine = port->line;
 				addHit(&result, &keys, hit);
 				continue;
 			}
@@ -723,22 +761,18 @@ TraceResult SignalTracer::trace(const QString &signal, const QString &module,
 				hit.line = connection.line;
 				hit.column = connection.column;
 				hit.detail = QStringLiteral("%1 %2 · 端口 %3 进入模块 %4").arg(
-					instance.moduleName, instance.instanceName, port.port->name, child.name);
-				hit.relatedSignal = port.port->name;
+					instance.moduleName, instance.instanceName, port->name, child.name);
+				hit.relatedSignal = port->name;
 				hit.relatedModule = child.name;
 				hit.relatedFile = childIt.value()->file;
-				hit.relatedLine = port.port->line;
+				hit.relatedLine = port->line;
 				hit.moduleHop = true;
 				addHit(&result, &keys, hit);
 			}
 			// 输入端口在驱动模式、输出端口在负载模式下，另一跳是父层实际信号。
 			if ((mode == TraceMode::Drivers && input)
 				|| (mode == TraceMode::Loads && output)) {
-				QStringList related;
-				for (const QString &name : identifiers(connection.expression)) {
-					if (isDeclaredSignal(scope, name) && !related.contains(name))
-						related.append(name);
-				}
+				const QStringList related = declaredIdentifiers(scope, connection.expression);
 				TraceHit hit;
 				hit.kind = mode == TraceMode::Drivers
 					? QStringLiteral("实例输入连接") : QStringLiteral("实例输出连接");
@@ -746,7 +780,7 @@ TraceResult SignalTracer::trace(const QString &signal, const QString &module,
 				hit.line = connection.line;
 				hit.column = connection.column;
 				hit.detail = QStringLiteral("%1 %2 · .%3(%4)").arg(instance.moduleName,
-					instance.instanceName, port.port->name, connection.expression);
+					instance.instanceName, port->name, connection.expression);
 				addRelatedHits(&result, &keys, hit, related, scope.name, scopeFile, scope);
 			}
 		}
@@ -803,11 +837,7 @@ TraceResult SignalTracer::trace(const QString &signal, const QString &module,
 				if (containsIdentifier(lhs, signal, &occurrence))
 					occurrence = lhsAbsolute + occurrence;
 				const int location = occurrence >= 0 ? occurrence : statement.offset;
-				QStringList sources;
-				for (const QString &name : identifiers(rhs)) {
-					if (isDeclaredSignal(scope, name) && !sources.contains(name))
-						sources.append(name);
-				}
+				const QStringList sources = declaredIdentifiers(scope, rhs);
 				TraceHit hit = makeHit(scan, scopeFile,
 					continuous ? QStringLiteral("连续赋值")
 						: (word == QLatin1String("logic") || word == QLatin1String("wire")
@@ -871,25 +901,12 @@ TraceResult SignalTracer::trace(const QString &signal, const QString &module,
 					// 父层可能用宏名例化本模块：展开后再比对，否则回不到父层实际信号。
 					if (resolveName(instance.moduleName) != scope.name)
 						continue;
-					QVector<hdl::HdlConnection> connections = instance.connections;
-					hdl::HdlConnection expanded;
 					// 父层用 .* 隐式连本端口时，父层要有同名信号才算连上。
-					if (isDeclaredSignal(parent.unit, signal)
-						&& starConnectionFor(instance, signal, &expanded))
-						connections.append(expanded);
+					const QVector<hdl::HdlConnection> connections = instanceConnectionsForPort(
+						instance, scope, signal, portIndex, isDeclaredSignal(parent.unit, signal));
 					for (const hdl::HdlConnection &connection : connections) {
-						bool matches = false;
-						if (!connection.port.isEmpty())
-							matches = connection.port == signal;
-						else
-							matches = connection.position == portIndex;
-						if (!matches)
-							continue;
-						QStringList related;
-						for (const QString &name : identifiers(connection.expression)) {
-							if (isDeclaredSignal(parent.unit, name) && !related.contains(name))
-								related.append(name);
-						}
+						const QStringList related = declaredIdentifiers(parent.unit,
+							connection.expression);
 						TraceHit hit;
 						hit.kind = mode == TraceMode::Drivers
 							? QStringLiteral("父模块输入连接")

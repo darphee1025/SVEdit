@@ -6507,6 +6507,13 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 	}
 	QAction *definition = menu.addAction(QStringLiteral("跳转到定义"));
 	definition->setEnabled(!symbol.isEmpty());
+	QAction *assignment = menu.addAction(QStringLiteral("跳转到赋值"));
+	assignment->setEnabled(!symbol.isEmpty());
+	assignment->setToolTip(QStringLiteral("跳到光标处信号被赋值的位置；跨模块时先停在模块边界，再点一次继续"));
+	QAction *hierarchyUp = menu.addAction(QStringLiteral("向上一级"));
+	hierarchyUp->setToolTip(QStringLiteral("端口：回父模块里信号被连接的位置；内部信号：回父模块例化行"));
+	QAction *hierarchyEnter = menu.addAction(QStringLiteral("进入子模块"));
+	hierarchyEnter->setToolTip(QStringLiteral("例化行：进入子模块定义；连接处：进入并落到被连接端口的声明"));
 	QAction *traceDriver = menu.addAction(QStringLiteral("追踪信号驱动"));
 	traceDriver->setEnabled(!symbol.isEmpty());
 	QAction *traceLoad = menu.addAction(QStringLiteral("追踪信号负载"));
@@ -6596,6 +6603,12 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 	}
 	if (chosen == definition)
 		emit symbolDefinitionRequested(symbol, start, macro);
+	else if (chosen == assignment)
+		emit signalAssignmentRequested(symbol, start);
+	else if (chosen == hierarchyUp)
+		emit hierarchyUpRequested(symbol, start);
+	else if (chosen == hierarchyEnter)
+		emit hierarchyEnterRequested(symbol, start);
 	else if (chosen == traceDriver)
 		emit signalTraceContextMenuRequested(symbol, start, true);
 	else if (chosen == traceLoad)

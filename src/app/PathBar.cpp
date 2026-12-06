@@ -297,8 +297,13 @@ void PathBar::setNavigationEnabled(bool up, bool enter) {
 }
 
 void PathBar::updateNavigationTooltips() {
-	m_up->setToolTip(QStringLiteral("从模块定义回到模块被例化的位置"));
-	m_enter->setToolTip(QStringLiteral("从例化位置进入模块定义"));
+	// 层次模式的落点由光标处信号决定（与右键「向上一级 / 进入子模块」同一套语义）。
+	m_up->setToolTip(QStringLiteral(
+		"向上：光标在端口上回到父模块里信号被连接的位置（没有父模块时回到端口声明行）；"
+		"光标在内部信号上回到父模块例化本模块的那一行"));
+	m_enter->setToolTip(QStringLiteral(
+		"进入：光标在例化行进入子模块定义；光标在例化连接里进入子模块并落到被连接端口的声明；"
+		"都不在时列出子模块供选择（只有一个直接进入）"));
 	if (m_mode == Mode::File) {
 		m_modeButton->setToolTip(QStringLiteral("切换到项目层次路径"));
 		m_copy->setToolTip(QStringLiteral("复制当前文件的完整路径"));

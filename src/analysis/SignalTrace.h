@@ -80,6 +80,28 @@ private:
 
 QString traceModeLabel(TraceMode mode);
 
+/// text 里是否出现标识符 name（按词边界：`sig` 不算命中 `sig_n`）。
+/// 命中时 position 返回字符下标。追踪判定与信号跳转共用这一份实现。
+bool containsIdentifier(const QString &text, const QString &name, int *position = nullptr);
+
+/// scope（模块/接口单元）里是否声明过该信号（端口或体内声明）。
+bool isDeclaredSignal(const hdl::HdlUnit &scope, const QString &name);
+
+/// 连接对应的子模块形式端口（命名连接按端口名、位置连接按端口表序号）；未知返回 nullptr。
+const hdl::HdlPort *connectionPort(const hdl::HdlUnit &child, const hdl::HdlConnection &connection);
+
+/// 端口在单元端口表里的序号；没有这个端口返回 -1。
+int portIndexOf(const hdl::HdlUnit &unit, const QString &portName);
+
+/// 表达式里在 scope 中声明过的标识符（按出现顺序去重；层次名 u.sig / pkg::CONST 不算）。
+QStringList declaredIdentifiers(const hdl::HdlUnit &scope, const QString &expression);
+
+/// 实例上与形式端口 portName 对应的全部连接（顺序同实例写法）：命名连接、位置连接
+/// （按 child 端口表序号），以及 allowStar 时的 `.*` 隐式同名连接（带基址的 `.*base` 不展开）。
+/// trace() 的父层连接判定与信号跳转用的是同一套口径，避免两处对「连没连上」给出不同结论。
+QVector<hdl::HdlConnection> instanceConnectionsForPort(const hdl::HdlInstance &instance,
+	const hdl::HdlUnit &child, const QString &portName, int portIndex, bool allowStar);
+
 } // namespace svedit::analysis
 
 Q_DECLARE_METATYPE(svedit::analysis::TraceMode)

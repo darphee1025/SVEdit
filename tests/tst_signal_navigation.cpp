@@ -6,6 +6,7 @@
 using svedit::analysis::SignalStep;
 using svedit::analysis::SignalStepKind;
 using svedit::analysis::findPortDefinition;
+using svedit::analysis::portDeclarationCandidates;
 using svedit::analysis::signalCycleSteps;
 
 class TestSignalNavigation : public QObject {
@@ -163,6 +164,72 @@ private slots:
 		QCOMPARE(steps.at(0).line, 1);
 		QVERIFY(steps.at(1).kind == SignalStepKind::Use);
 		QCOMPARE(steps.at(1).line, 2);
+	}
+
+	void portCandidatesCoverHeaderAndDirectionLine() {
+		// 非 ANSI：端口表行（line16 类）与体内 `input foo;` 行（line36 类）各算一个候选，
+		// 供「反复按跳转到定义」在两者之间循环。
+		const QString text = QStringLiteral(
+			"module m (\n"
+			"  a,\n"
+			"  b\n"
+			");\n"
+			"  input a;\n"
+			"  output b;\n"
+			"  assign y = a;\n"
+			"endmodule\n");
+		const QVector<SignalStep> a = portDeclarationCandidates(text, QStringLiteral("a"), 0);
+		QCOMPARE(a.size(), 2);
+		QCOMPARE(a.at(0).line, 1);
+		QCOMPARE(a.at(1).line, 4);
+		QVERIFY(a.at(0).kind == SignalStepKind::Definition);
+		QVERIFY(a.at(1).kind == SignalStepKind::Definition);
+		QVERIFY(a.at(0).column >= 0);
+		QCOMPARE(a.at(0).length, 1);
+		const QVector<SignalStep> b = portDeclarationCandidates(text, QStringLiteral("b"), 6);
+		QCOMPARE(b.size(), 2);
+		QCOMPARE(b.at(0).line, 2);
+		QCOMPARE(b.at(1).line, 5);
+	}
+
+	void portCandidatesSingleForAnsiHeader() {
+		const QString text = QStringLiteral(
+			"module m (\n"
+			"  input  logic a,\n"
+			"  output logic b\n"
+			");\n"
+			"  assign y = a;\n"
+			"endmodule\n");
+		const QVector<SignalStep> a = portDeclarationCandidates(text, QStringLiteral("a"), 3);
+		QCOMPARE(a.size(), 1);
+		QCOMPARE(a.at(0).line, 1);
+		const QVector<SignalStep> b = portDeclarationCandidates(text, QStringLiteral("b"), 0);
+		QCOMPARE(b.size(), 1);
+		QCOMPARE(b.at(0).line, 2);
+	}
+
+	void portCandidatesIgnoreInstanceConnectionsAndBodyDeclarations() {
+		// `.input(sig)` 是实例连接、裸 `logic sig;` 是体内声明：都不是端口声明候选。
+		const QString text = QStringLiteral(
+			"module m (\n"
+			"  a\n"
+			");\n"
+			"  input a;\n"
+			"  logic a_n;\n"
+			"  sub u_sub (\n"
+			"    .input(a)\n"
+			"  );\n"
+			"endmodule\n");
+		const QVector<SignalStep> a = portDeclarationCandidates(text, QStringLiteral("a"), 0);
+		QCOMPARE(a.size(), 2);
+		QCOMPARE(a.at(0).line, 1);
+		QCOMPARE(a.at(1).line, 3);
+	}
+
+	void portCandidatesEmptyForUnknownPort() {
+		const QString text = QStringLiteral("module m (\n  a\n);\n  input a;\nendmodule\n");
+		QVERIFY(portDeclarationCandidates(text, QStringLiteral("zz"), 0).isEmpty());
+		QVERIFY(portDeclarationCandidates(text, QString(), 0).isEmpty());
 	}
 
 	void portCycleStartsAtInputOutputDeclaration() {

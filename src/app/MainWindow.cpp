@@ -1242,6 +1242,14 @@ void MainWindow::createActions() {
 		"源码中跳到光标符号的定义（含子模块定义）；文件树中打开当前文件。快捷键 F3"));
 	connect(m_actDefinition, &QAction::triggered, this, &MainWindow::requestDefinition);
 
+	m_actAssignment = new QAction(QStringLiteral("跳转到赋值(&A)"), this);
+	m_actAssignment->setIconText(QStringLiteral("赋值"));
+	m_actAssignment->setObjectName(QStringLiteral("actionAssignment"));
+	m_actAssignment->setToolTip(QStringLiteral(
+		"跳到光标信号被赋值的位置；多处赋值时连续点击在各处之间切换，"
+		"跨模块时先停在模块边界，再点一次继续"));
+	connect(m_actAssignment, &QAction::triggered, this, &MainWindow::requestAssignment);
+
 	m_actComplete = new QAction(QStringLiteral("代码补全(&C)"), this);
 	m_actComplete->setIconText(QStringLiteral("补全"));
 	m_actComplete->setObjectName(QStringLiteral("actionCompletion"));
@@ -1328,7 +1336,7 @@ void MainWindow::createActions() {
 			m_actFontBigger, m_actFontSmaller,
 			m_actSpacingMore, m_actSpacingLess, actFontDiag, actEnvDiag, m_actFind, m_actReplace,
 			m_actFindNext, m_actFindPrev, m_actProjectSearch, m_actSettings,
-			m_actDefinition, m_actComplete, m_actTraceDriver, m_actTraceLoad,
+			m_actDefinition, m_actAssignment, m_actComplete, m_actTraceDriver, m_actTraceLoad,
 			m_actSignalPath, m_actAddToDiagram,
 			m_actHistoryBack, m_actHistoryForward,
 			m_actBuiltinPinyin}) {
@@ -1344,7 +1352,7 @@ void MainWindow::createActions() {
 		m_actOpenFileList, m_actSaveProjectAs, m_actOpenUvm, m_actRefreshProject,
 		m_actCloseProject });
 	m_actionsEdit = { m_actUndo, m_actRedo, m_actAddCaret, m_actSingleCaret, m_actColumnMode, m_actToggleComment,
-		m_actGenerateInstance, m_actFormat, m_actTabsToSpaces, m_actDefinition, m_actComplete, m_actTraceDriver,
+		m_actGenerateInstance, m_actFormat, m_actTabsToSpaces, m_actDefinition, m_actAssignment, m_actComplete, m_actTraceDriver,
 		m_actTraceLoad, m_actSignalPath, m_actAddToDiagram, m_actAddFileHeader };
 	m_actionsSearch = { m_actFind, m_actFindNext, m_actFindPrev, m_actReplace, m_actProjectSearch };
 	m_actOutlineEmbedded = new QAction(QStringLiteral("大纲嵌入项目层次（上下）"), this);
@@ -2023,6 +2031,7 @@ void MainWindow::createToolBar() {
 	updateLintButton();
 	m_toolBar->addSeparator();
 	add(m_actDefinition, "go-jump");
+	add(m_actAssignment, "go-jump");
 	add(m_actComplete, "edit-find");
 	add(m_actColumnMode, "edit-select");
 	add(m_actAnchorOutline, "view-list-details");
@@ -2805,6 +2814,18 @@ void MainWindow::wireEditor(EditorView *editor, DocumentService *document) {
 	connect(editor, &EditorView::symbolDefinitionRequested, this,
 		[this, editor](const QString &symbol, int position, bool macro) {
 			gotoDefinition(editor, symbol, position, macro);
+		});
+	connect(editor, &EditorView::signalAssignmentRequested, this,
+		[this, editor](const QString &symbol, int position) {
+			gotoAssignment(editor, symbol, position);
+		});
+	connect(editor, &EditorView::hierarchyUpRequested, this,
+		[this, editor](const QString &symbol, int position) {
+			gotoHierarchyUp(editor, symbol, position);
+		});
+	connect(editor, &EditorView::hierarchyEnterRequested, this,
+		[this, editor](const QString &symbol, int position) {
+			gotoHierarchyEnter(editor, symbol, position);
 		});
 	connect(editor, &EditorView::symbolHoverRequested, this,
 		[this, editor](const QString &symbol, int position, const QPoint &globalPos, bool macro) {
@@ -8442,6 +8463,44 @@ void MainWindow::gotoDefinition(EditorView *editor, const QString &symbol, int p
 		return;
 	}
 
+	// 非 ANSI 端口有两个声明位置（端口表行 + 体内 input/output 行）：反复按 F3 在两者之间循环。
+	// 光标不在任何候选上时保持原有落点（解析器给的那一行），只有站在候选上才往后翻。
+	QString definitionCycleNote;
+	if (location.kind == hdl::SymbolKind::Port && !macro) {
+		const QString cursorFile = editor->filePath();
+		const bool sameFile = location.file.isEmpty()
+			|| canonicalPath(location.file) == canonicalPath(cursorFile);
+		const QString targetText = location.file.isEmpty()
+			? analysisTextForFile(editor->documentText(), cursorFile)
+			: traceFileText(location.file);
+		const int cursorLine = editor->lineAtPosition(position);
+		const QVector<analysis::SignalStep> candidates = analysis::portDeclarationCandidates(
+			targetText, symbol, sameFile ? cursorLine : location.line);
+		if (candidates.size() > 1) {
+			int index = -1;
+			for (int i = 0; i < candidates.size(); ++i) {
+				if (candidates.at(i).line == location.line) {
+					index = i;
+					break;
+				}
+			}
+			if (sameFile && cursorLine >= 0) {
+				for (int i = 0; i < candidates.size(); ++i) {
+					if (candidates.at(i).line != cursorLine)
+						continue;
+					index = (i + 1) % candidates.size();
+					break;
+				}
+			}
+			if (index < 0)
+				index = 0;
+			location.line = candidates.at(index).line;
+			location.column = candidates.at(index).column;
+			definitionCycleNote = QStringLiteral(" · 定义 %1/%2，再按 F3 切换")
+				.arg(index + 1).arg(candidates.size());
+		}
+	}
+
 	EditorView *target = editor;
 	if (!location.file.isEmpty()) {
 		jumpToLocation(location.file, location.line);
@@ -8462,7 +8521,365 @@ void MainWindow::gotoDefinition(EditorView *editor, const QString &symbol, int p
 	const QString duplicateNote = duplicateModuleNoteFor(location);
 	if (!duplicateNote.isEmpty())
 		message += QStringLiteral(" · %1").arg(duplicateNote);
+	message += definitionCycleNote;
 	onNotice(message);
+}
+
+bool MainWindow::jumpScopeAt(EditorView *editor, int position, analysis::JumpScope *scope) const {
+	if (!editor || !scope || position < 0)
+		return false;
+	const QString file = editor->filePath();
+	const QString analyzed = analysisTextForFile(editor->documentText(), file);
+	const hdl::HdlDocument document = hdl::parseHdl(analyzed);
+	const hdl::HdlUnit *unit = hdl::unitAtLine(document, editor->lineAtPosition(position));
+	if (!unit)
+		return false;
+	scope->file = file;
+	scope->text = analyzed;
+	scope->unit = *unit;
+	return true;
+}
+
+analysis::JumpWorld MainWindow::jumpWorld(const QString &file) {
+	analysis::JumpWorld world;
+	world.units = traceUnits(file);
+	world.textProvider = [this](const QString &path) { return traceFileText(path); };
+	world.moduleResolver = [this](const QString &name) {
+		// 宏名例化要展开成真实模块名，否则跨模块那一跳会被当成「子模块不在索引里」。
+		return m_projectIndex.resolvedModuleName(name);
+	};
+	return world;
+}
+
+bool MainWindow::chooseJumpSite(const QVector<analysis::JumpSite> &sites, const QString &file,
+	analysis::JumpSite *out) {
+	if (!out || sites.isEmpty())
+		return false;
+	if (sites.size() == 1) {
+		*out = sites.first();
+		return true;
+	}
+
+	// 锚定路径优先：路径栏锁定或记住过层次选择时，只在当前父实例里挑。
+	QString anchorFile;
+	int anchorLine = -1;
+	const auto anchorFrom = [&](const QVector<PathHierarchyNode> &chain) {
+		if (chain.isEmpty())
+			return;
+		const PathHierarchyNode &last = chain.last();
+		if (last.instanceFile.isEmpty())
+			return;
+		anchorFile = last.instanceFile;
+		anchorLine = last.instanceLine;
+	};
+	if (m_pathLocked && m_pathActiveIndex >= 0 && m_pathActiveIndex < m_pathNodes.size()
+		&& canonicalPath(m_pathNodes.at(m_pathActiveIndex).definitionFile) == canonicalPath(file)) {
+		anchorFrom(m_pathNodes.mid(0, m_pathActiveIndex + 1));
+	}
+	if (anchorFile.isEmpty()) {
+		const QString savedKey = m_hierarchyChoiceKeys.value(canonicalPath(file));
+		if (!savedKey.isEmpty()) {
+			for (const QVector<PathHierarchyNode> &candidate : hierarchyPathsForFile(file)) {
+				if (hierarchyPathKey(candidate) != savedKey)
+					continue;
+				anchorFrom(candidate);
+				break;
+			}
+		}
+	}
+	if (!anchorFile.isEmpty()) {
+		QVector<analysis::JumpSite> matching;
+		for (const analysis::JumpSite &site : sites) {
+			if (canonicalPath(site.file) != canonicalPath(anchorFile))
+				continue;
+			if (site.instanceLine != anchorLine)
+				continue;
+			matching.append(site);
+		}
+		if (!matching.isEmpty()) {
+			*out = matching.first();
+			return true;
+		}
+	}
+
+	// 未锚定且多于一处：让用户挑是哪一处例化。
+	QMenu menu(this);
+	QVector<QAction *> actions;
+	for (const analysis::JumpSite &site : sites) {
+		const QString label = QStringLiteral("%1 · %2:%3")
+			.arg(site.detail.isEmpty() ? analysis::jumpKindLabel(site.kind) : site.detail,
+				site.file.isEmpty() ? QStringLiteral("当前文件")
+					: QFileInfo(site.file).fileName())
+			.arg(site.line + 1);
+		actions.append(menu.addAction(label));
+	}
+	QAction *chosen = menu.exec(QCursor::pos());
+	for (int i = 0; i < actions.size(); ++i) {
+		if (chosen != actions.at(i))
+			continue;
+		*out = sites.at(i);
+		return true;
+	}
+	return false;
+}
+
+void MainWindow::jumpToSite(const analysis::JumpSite &site, EditorView *editor) {
+	if (!site.valid)
+		return;
+	const QString currentFile = editor ? editor->filePath() : QString();
+	const bool sameFile = site.file.isEmpty()
+		|| canonicalPath(site.file) == canonicalPath(currentFile);
+	const bool toParent = site.kind == analysis::JumpKind::ParentConnection
+		|| site.kind == analysis::JumpKind::ParentInstance;
+	const bool toChild = site.kind == analysis::JumpKind::ChildPortDeclaration
+		|| site.kind == analysis::JumpKind::ChildModule;
+
+	// 层次面包屑跟着走：回父层截掉最后一节，进子模块记住新链。
+	if (toParent && m_pathActiveIndex >= 0 && m_pathActiveIndex < m_pathNodes.size()) {
+		const QVector<PathHierarchyNode> prefix = m_pathNodes.mid(0, m_pathActiveIndex);
+		rememberHierarchyChoice(site.file, prefix);
+		m_pathNodes = prefix;
+		m_pathActiveIndex = prefix.isEmpty() ? -1 : prefix.size() - 1;
+		m_pathLocked = !prefix.isEmpty();
+	} else if (toChild && site.instanceLine >= 0) {
+		QVector<PathHierarchyNode> anchored;
+		if (findInstanceHierarchyPath(site.file, currentFile, site.instanceLine, site.module,
+				anchored)) {
+			rememberHierarchyChoice(site.file, anchored);
+		}
+		m_pathLocked = false;
+	}
+
+	EditorView *target = editor;
+	m_pathNavigating = true;
+	if (!sameFile) {
+		jumpToLocation(site.file, std::max(0, site.line));
+		target = currentEditor();
+	} else if (target) {
+		target->gotoLine(std::max(0, site.line));
+	}
+	m_pathNavigating = false;
+	if (!target)
+		return;
+	if (site.column >= 0 && !site.symbol.isEmpty())
+		target->selectRange(site.line, site.column, std::max(1, site.length));
+	target->centerLine(std::max(0, site.line));
+	target->setFocus();
+	if (toParent || toChild)
+		updatePathBar();
+}
+
+void MainWindow::requestAssignment() {
+	EditorView *editor = currentEditor();
+	if (!editor) {
+		onNotice(QStringLiteral("没有打开的文档"));
+		return;
+	}
+	int position = -1;
+	bool macro = false;
+	const QString symbol = editor->symbolAtCaretOrSelection(&position, &macro);
+	if (symbol.isEmpty() || position < 0) {
+		onNotice(QStringLiteral("光标处没有可跳转的信号"));
+		return;
+	}
+	editor->setFocus();
+	gotoAssignment(editor, symbol, position);
+}
+
+void MainWindow::gotoAssignment(EditorView *editor, const QString &symbol, int position) {
+	if (!editor || symbol.isEmpty() || position < 0) {
+		onNotice(QStringLiteral("光标处没有可跳转的信号"));
+		return;
+	}
+	analysis::JumpScope scope;
+	if (!jumpScopeAt(editor, position, &scope)) {
+		onNotice(QStringLiteral("光标不在模块/接口内，无法定位赋值"));
+		return;
+	}
+	const int line = editor->lineAtPosition(position);
+	const int lineStart = static_cast<int>(editor->send(SCI_POSITIONFROMLINE,
+		static_cast<uptr_t>(line)));
+	const int column = std::max(0, position - lineStart);
+	const analysis::JumpWorld world = jumpWorld(scope.file);
+
+	// 模块边界：光标正落在实例连接上时，这一次点击负责跨过去（进子模块 / 换成父层实际信号）。
+	QString target = symbol;
+	const analysis::ConnectionContext context = analysis::connectionContextAt(scope.unit,
+		scope.text, line, column);
+	if (context.inConnection) {
+		const analysis::BoundaryContinuation continuation = analysis::boundaryContinuation(
+			world, scope, context, symbol);
+		if (continuation.found && continuation.enterChild) {
+			jumpToSite(continuation.site, editor);
+			onNotice(QStringLiteral("已进入子模块 %1 · 端口 %2 的声明（再点一次可继续）")
+				.arg(continuation.site.module, continuation.site.symbol));
+			return;
+		}
+		if (continuation.found && !continuation.signal.isEmpty())
+			target = continuation.signal;
+	}
+
+	const hdl::HdlPort *port = nullptr;
+	for (const hdl::HdlPort &candidate : scope.unit.ports) {
+		if (candidate.name != target)
+			continue;
+		port = &candidate;
+		break;
+	}
+	const bool inputPort = port && (port->direction == QLatin1String("input")
+		|| port->direction == QLatin1String("inout"));
+	const QVector<analysis::JumpSite> sites = inputPort
+		? analysis::inputPortAssignmentSites(world, scope, target)
+		: analysis::assignmentSites(world, scope, target, line);
+	if (sites.isEmpty()) {
+		onNotice(QStringLiteral("未找到 %1 被赋值的位置").arg(target));
+		return;
+	}
+
+	analysis::JumpSite chosen;
+	const bool parentBoundary = sites.first().kind == analysis::JumpKind::ParentConnection;
+	if (parentBoundary && sites.size() > 1) {
+		if (!chooseJumpSite(sites, scope.file, &chosen))
+			return;
+	} else {
+		const int index = analysis::nextSiteIndex(sites, scope.file, line, column);
+		if (index < 0) {
+			onNotice(QStringLiteral("未找到 %1 被赋值的位置").arg(target));
+			return;
+		}
+		chosen = sites.at(index);
+	}
+	jumpToSite(chosen, editor);
+
+	QString message;
+	switch (chosen.kind) {
+	case analysis::JumpKind::ParentConnection:
+		message = QStringLiteral("%1 是输入端口：已跳到父模块 %2 里信号被连接的位置，再点一次继续追踪父层信号")
+			.arg(target, chosen.module);
+		break;
+	case analysis::JumpKind::LocalPortDeclaration:
+		message = QStringLiteral("没有可用的层次结构：已定位到 %1 的端口声明").arg(target);
+		break;
+	case analysis::JumpKind::ChildConnection:
+		message = QStringLiteral("已定位到 %1 被子模块 %2 接出的位置，再点一次进入子模块")
+			.arg(target, chosen.instanceName);
+		break;
+	default:
+		message = QStringLiteral("已定位到 %1 被赋值的位置（%2）")
+			.arg(target, analysis::jumpKindLabel(chosen.kind));
+		break;
+	}
+	if (sites.size() > 1 && !parentBoundary) {
+		int index = -1;
+		for (int i = 0; i < sites.size(); ++i) {
+			if (sites.at(i).kind != chosen.kind || sites.at(i).line != chosen.line
+				|| sites.at(i).column != chosen.column)
+				continue;
+			index = i;
+			break;
+		}
+		if (index >= 0)
+			message += QStringLiteral(" · 第 %1/%2 处，再点一次切换").arg(index + 1).arg(sites.size());
+	}
+	onNotice(message);
+}
+
+void MainWindow::gotoHierarchyUp(EditorView *editor, const QString &symbol, int position) {
+	if (!editor)
+		return;
+	analysis::JumpScope scope;
+	if (symbol.isEmpty() || position < 0 || !jumpScopeAt(editor, position, &scope)) {
+		// 光标处没有信号：退回面包屑语义（父模块例化行）。
+		pathBarUpByNode();
+		return;
+	}
+	const analysis::JumpWorld world = jumpWorld(scope.file);
+	const QVector<analysis::JumpSite> sites = analysis::upSites(world, scope, symbol);
+	if (sites.isEmpty()) {
+		onNotice(QStringLiteral("未找到 %1 所在的父模块").arg(symbol));
+		return;
+	}
+	analysis::JumpSite chosen;
+	if (sites.size() > 1) {
+		if (!chooseJumpSite(sites, scope.file, &chosen))
+			return;
+	} else {
+		chosen = sites.first();
+	}
+	jumpToSite(chosen, editor);
+	QString message;
+	if (chosen.kind == analysis::JumpKind::ParentConnection) {
+		message = QStringLiteral("%1 是端口：已跳到父模块 %2 里信号被连接的位置")
+			.arg(symbol, chosen.module);
+	} else if (chosen.kind == analysis::JumpKind::LocalPortDeclaration) {
+		message = QStringLiteral("没有可用的层次结构：已定位到 %1 的端口声明").arg(symbol);
+	} else {
+		message = QStringLiteral("%1 是内部信号：已跳到父模块 %2 例化本模块的位置")
+			.arg(symbol, chosen.module);
+	}
+	onNotice(message);
+}
+
+void MainWindow::gotoHierarchyEnter(EditorView *editor, const QString &symbol, int position) {
+	if (!editor)
+		return;
+	// 光标处没有标识符时也要按光标位置判断是否落在例化处。
+	if (position < 0)
+		position = static_cast<int>(editor->send(SCI_GETCURRENTPOS));
+	analysis::JumpScope scope;
+	if (position < 0 || !jumpScopeAt(editor, position, &scope)) {
+		onNotice(QStringLiteral("光标不在模块/接口内，无法进入子模块"));
+		return;
+	}
+	const int line = editor->lineAtPosition(position);
+	const int lineStart = static_cast<int>(editor->send(SCI_POSITIONFROMLINE,
+		static_cast<uptr_t>(line)));
+	const int column = std::max(0, position - lineStart);
+	const analysis::JumpWorld world = jumpWorld(scope.file);
+	const analysis::ConnectionContext context = analysis::connectionContextAt(scope.unit,
+		scope.text, line, column);
+	const analysis::JumpSite site = analysis::enterSite(world, scope, context);
+	if (site.valid) {
+		jumpToSite(site, editor);
+		onNotice(site.kind == analysis::JumpKind::ChildPortDeclaration
+			? QStringLiteral("已进入子模块 %1 · 端口 %2 的声明").arg(site.module, site.symbol)
+			: QStringLiteral("已进入子模块 %1（%2）").arg(site.module, site.instanceName));
+		return;
+	}
+
+	// 光标不在例化处：列出本模块的子模块让用户选；只有一个就直接进。
+	const QVector<hdl::HdlInstance> &instances = scope.unit.instances;
+	if (instances.isEmpty()) {
+		onNotice(QStringLiteral("当前模块没有例化的子模块"));
+		return;
+	}
+	int index = 0;
+	if (instances.size() > 1) {
+		QMenu menu(this);
+		QVector<QAction *> actions;
+		for (const hdl::HdlInstance &instance : instances) {
+			actions.append(menu.addAction(QStringLiteral("%1 : %2")
+				.arg(instance.instanceName, instance.moduleName)));
+		}
+		QAction *chosen = menu.exec(QCursor::pos());
+		index = -1;
+		for (int i = 0; i < actions.size(); ++i) {
+			if (chosen == actions.at(i)) {
+				index = i;
+				break;
+			}
+		}
+		if (index < 0)
+			return;
+	}
+	const analysis::JumpSite child = analysis::childModuleSite(world, instances.at(index));
+	if (!child.valid) {
+		onNotice(QStringLiteral("未找到模块 %1 的定义").arg(instances.at(index).moduleName));
+		return;
+	}
+	jumpToSite(child, editor);
+	onNotice(QStringLiteral("已进入子模块 %1（%2）").arg(instances.at(index).moduleName,
+		instances.at(index).instanceName));
 }
 
 void MainWindow::showSymbolTooltip(EditorView *editor, const QString &symbol, int position,
@@ -10712,6 +11129,15 @@ void MainWindow::updatePathBar() {
 		up = !node.instanceFile.isEmpty();
 		enter = !node.definitionFile.isEmpty();
 	}
+	// 层次模式的向上/进入按光标处信号决定落点（与右键「向上一级 / 进入子模块」同一套语义）：
+	// 端口没有父模块时也要能回到声明行，光标不在例化处时也要能列出子模块，
+	// 所以 HDL 文件里这两个按钮始终可用，不再只看当前路径节点有没有例化/定义。
+	if (EditorView *editor = currentEditor()) {
+		if (lang::isHdl(editor->languageKey())) {
+			up = true;
+			enter = true;
+		}
+	}
 	m_pathBar->setNavigationEnabled(up, enter);
 }
 
@@ -10942,6 +11368,22 @@ void MainWindow::pathBarUp() {
 	}
 	if (m_pathIsUvm)
 		return;
+	// 层次模式按光标处信号决定落点：端口回父模块连接，内部信号回父模块例化行。
+	if (EditorView *editor = currentEditor()) {
+		if (lang::isHdl(editor->languageKey())) {
+			int position = -1;
+			bool macro = false;
+			const QString symbol = editor->symbolAtCaretOrSelection(&position, &macro);
+			if (!symbol.isEmpty() && position >= 0) {
+				gotoHierarchyUp(editor, symbol, position);
+				return;
+			}
+		}
+	}
+	pathBarUpByNode();
+}
+
+void MainWindow::pathBarUpByNode() {
 	if (m_pathActiveIndex < 0 || m_pathActiveIndex >= m_pathNodes.size())
 		return;
 	const PathHierarchyNode &node = m_pathNodes.at(m_pathActiveIndex);
@@ -10965,7 +11407,21 @@ void MainWindow::pathBarEnter() {
 	}
 	if (m_pathIsUvm)
 		return;
+	// 层次模式按光标位置决定：例化行进入定义，连接处进入并落到被连接端口的声明，
+	// 都不是则列出子模块让用户选（只有一个直接进）。
+	if (EditorView *editor = currentEditor()) {
+		if (lang::isHdl(editor->languageKey())) {
+			int position = -1;
+			bool macro = false;
+			const QString symbol = editor->symbolAtCaretOrSelection(&position, &macro);
+			gotoHierarchyEnter(editor, symbol, position);
+			return;
+		}
+	}
+	pathBarEnterByNode();
+}
 
+void MainWindow::pathBarEnterByNode() {
 	// 光标停在例化行时，“进入”优先落到被例化模块的定义。
 	if (EditorView *editor = currentEditor()) {
 		int start = 0;

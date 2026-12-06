@@ -281,6 +281,18 @@ QVector<int> assignmentTargetOffsets(const QString &clean, int start, int end,
 	return result;
 }
 
+bool startsWithDirectionWord(const QString &line) {
+	static const QSet<QString> words = {QStringLiteral("input"), QStringLiteral("output"),
+		QStringLiteral("inout")};
+	int i = 0;
+	while (i < line.size() && line.at(i).isSpace())
+		++i;
+	const int start = i;
+	while (i < line.size() && isIdentChar(line.at(i)))
+		++i;
+	return i > start && words.contains(line.mid(start, i - start));
+}
+
 } // namespace
 
 PortDefinition findPortDefinition(const QString &text, const QString &port, int hintLine) {
@@ -389,6 +401,64 @@ PortDefinition findPortDefinition(const QString &text, const QString &port, int 
 		result.length = 0;
 	}
 	return result;
+}
+
+QVector<SignalStep> portDeclarationCandidates(const QString &text, const QString &port,
+	int hintLine) {
+	QVector<SignalStep> steps;
+	if (port.isEmpty())
+		return steps;
+
+	const QString clean = hdl::sanitizeHdl(text);
+	const QStringList lines = linesOf(text);
+	const QStringList cleanLines = linesOf(clean);
+	if (lines.isEmpty())
+		return steps;
+
+	const hdl::HdlDocument document = hdl::parseHdl(text);
+	const hdl::HdlUnit *unit = unitFor(document, hintLine, port);
+	int from = 0;
+	int to = lines.size() - 1;
+	if (unit) {
+		from = std::max(0, unit->line);
+		to = unit->endLine >= 0 ? std::min(unit->endLine, static_cast<int>(lines.size()) - 1)
+			: lines.size() - 1;
+	}
+
+	// 模块头（参数表 + 端口表）到第一个分号为止；端口名在这里出现属于声明。
+	int headerEnd = from;
+	for (int line = from; line <= to; ++line) {
+		headerEnd = line;
+		if (cleanLines.value(line).contains(QLatin1Char(';')))
+			break;
+	}
+
+	QSet<int> seen;
+	const auto addLine = [&](int line) {
+		if (seen.contains(line))
+			return;
+		const int index = findIdentifier(cleanLines.value(line), port);
+		if (index < 0)
+			return;
+		seen.insert(line);
+		steps.append(makeStep(SignalStepKind::Definition, line,
+			byteColumn(lines.value(line), index), port));
+	};
+
+	for (int line = from; line <= headerEnd; ++line)
+		addLine(line);
+	// 体内方向声明：要求方向关键字是行首第一个词，`.input(sig)` 这类实例连接不算。
+	for (int line = from; line <= to; ++line) {
+		if (startsWithDirectionWord(cleanLines.value(line)))
+			addLine(line);
+	}
+
+	std::sort(steps.begin(), steps.end(), [](const SignalStep &a, const SignalStep &b) {
+		if (a.line != b.line)
+			return a.line < b.line;
+		return a.column < b.column;
+	});
+	return steps;
 }
 
 QVector<SignalStep> signalCycleSteps(const QString &text, const QString &symbol, int hintLine) {

@@ -5,6 +5,7 @@
 
 #include <QElapsedTimer>
 #include "app/CompareRules.h"
+#include "analysis/SignalJump.h"
 #include "analysis/SignalNavigation.h"
 #include "analysis/SignalTrace.h"
 #include "analysis/TraceGraph.h"
@@ -562,7 +563,26 @@ private:
 	void enterPathSubmodule(int index);
 	void pathBarUp();
 	void pathBarEnter();
+	/// 路径栏「向上/进入」的旧语义（按面包屑节点跳例化行/定义行），供无信号时回退。
+	void pathBarUpByNode();
+	void pathBarEnterByNode();
 	void gotoDefinition(EditorView *editor, const QString &symbol, int position, bool macro);
+	/// 工具栏/右键「跳转到赋值」：光标信号被赋值的位置；跨模块时先停在模块边界。
+	void requestAssignment();
+	void gotoAssignment(EditorView *editor, const QString &symbol, int position);
+	/// 右键/路径栏「向上一级」：端口回父模块连接，内部信号回父模块例化行。
+	void gotoHierarchyUp(EditorView *editor, const QString &symbol, int position);
+	/// 右键/路径栏「进入子模块」：例化行进入定义，连接处进入并落到被连接端口的声明。
+	void gotoHierarchyEnter(EditorView *editor, const QString &symbol, int position);
+	/// 当前光标所在的跳转作用域（单元 + 原文）；没有单元时 unit 为空。
+	bool jumpScopeAt(EditorView *editor, int position, analysis::JumpScope *scope) const;
+	/// 跳转可见的全部单元：与追踪面板同一份 traceUnits/traceFileText/宏名展开。
+	analysis::JumpWorld jumpWorld(const QString &file);
+	/// 多条例化路径时按锚定路径挑选落点；未锚定且多于一处时弹选择器。
+	bool chooseJumpSite(const QVector<analysis::JumpSite> &sites, const QString &file,
+		analysis::JumpSite *out);
+	/// 跳到落点并选中标识符；跨文件时先打开目标文件。
+	void jumpToSite(const analysis::JumpSite &site, EditorView *editor);
 	void showSymbolTooltip(EditorView *editor, const QString &symbol, int position,
 		const QPoint &globalPos, bool macro);
 	/// 隐式线网的悬停详情（提示档）：说明 + 出现位置 + 修复入口（修一个 / 本文件全修 / 本文件不标记）。
@@ -823,6 +843,7 @@ private:
 	QAction *m_actFindPrev = nullptr;
 	QAction *m_actProjectSearch = nullptr;
 	QAction *m_actDefinition = nullptr;
+	QAction *m_actAssignment = nullptr;
 	QAction *m_actComplete = nullptr;
 	QAction *m_actTraceDriver = nullptr;
 	QAction *m_actAddToDiagram = nullptr;
