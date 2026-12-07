@@ -27,6 +27,9 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScrollBar>
+#include <QSplitter>
+#include <QStackedWidget>
 #include <QSet>
 #include <QStandardItemModel>
 #include <QStyledItemDelegate>
@@ -378,6 +381,17 @@ FolderCompare::FolderCompare(QWidget *parent)
 	titleFont.setBold(true);
 	title->setFont(titleFont);
 	header->addWidget(title);
+	// 视图：单栏 / 双栏。放在标题行右侧（紧邻最大化），选项行保持原有宽度：
+	// 选项行在 Qt5 大字下已接近窗口最小宽度，视图再挤进去会让过滤框被压窄。
+	header->addWidget(new QLabel(QStringLiteral("视图："), this));
+	m_viewCombo = new QComboBox(this);
+	m_viewCombo->setObjectName(QStringLiteral("folderCompareView"));
+	m_viewCombo->addItems({QStringLiteral("单栏"), QStringLiteral("双栏")});
+	m_viewCombo->setToolTip(QStringLiteral(
+		"单栏：一棵结果树，状态与左右大小在同一行。\n"
+		"双栏：左右各一棵树、中间一列差异，按相对路径逐行对齐、滚动同步。\n"
+		"切换只改呈现，不重新比较。"));
+	header->addWidget(m_viewCombo);
 	header->addStretch();
 	m_maximize = new QPushButton(QStringLiteral("最大化"), this);
 	m_maximize->setObjectName(QStringLiteral("folderCompareMaximize"));
@@ -481,7 +495,83 @@ FolderCompare::FolderCompare(QWidget *parent)
 	m_tree->setToolTip(QStringLiteral(
 		"双击两侧都有的文件打开文件对比（带上这里的比较规则）；只在一侧存在的文件双击直接打开。\n"
 		"只读：不修改、不复制任何文件。"));
-	layout->addWidget(m_tree, 1);
+
+	// 双栏页：左树 | 中缝 | 右树。左右各两列（名称 / 大小 · 时间），中缝一列（差异）。
+	// 三棵树按同一顺序 append 同一批条目，所以行号天然一致，滚动只需互相跟随。
+	m_stack = new QStackedWidget(this);
+	m_stack->setObjectName(QStringLiteral("folderCompareStack"));
+	m_leftModel = new QStandardItemModel(0, 2, this);
+	m_leftModel->setHorizontalHeaderLabels({QStringLiteral("名称"), QStringLiteral("大小 · 时间")});
+	m_rightModel = new QStandardItemModel(0, 2, this);
+	m_rightModel->setHorizontalHeaderLabels({QStringLiteral("名称"), QStringLiteral("大小 · 时间")});
+	m_gutterModel = new QStandardItemModel(0, 1, this);
+	m_gutterModel->setHorizontalHeaderLabels({QStringLiteral("差异")});
+	m_leftTree = new QTreeView(this);
+	m_leftTree->setObjectName(QStringLiteral("folderCompareLeftTree"));
+	m_rightTree = new QTreeView(this);
+	m_rightTree->setObjectName(QStringLiteral("folderCompareRightTree"));
+	for (QTreeView *pane : {m_leftTree, m_rightTree}) {
+		pane->setModel(pane == m_leftTree ? m_leftModel : m_rightModel);
+		pane->setUniformRowHeights(true);
+		pane->setRootIsDecorated(true);
+		pane->setIndentation(18);
+		pane->setEditTriggers(QAbstractItemView::NoEditTriggers);
+		pane->setSelectionBehavior(QAbstractItemView::SelectRows);
+		pane->setSelectionMode(QAbstractItemView::SingleSelection);
+		pane->setAllColumnsShowFocus(true);
+		pane->setIconSize(QSize(22, 22));
+		pane->header()->setStretchLastSection(false);
+		pane->header()->setSectionResizeMode(QHeaderView::Interactive);
+		pane->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+		pane->header()->resizeSection(1, 168);
+		pane->setContextMenuPolicy(Qt::CustomContextMenu);
+		pane->setItemDelegateForColumn(0, new NameDelegate(pane));
+		connect(pane, &QTreeView::doubleClicked, this, [this](const QModelIndex &index) {
+			const Entry *entry = paneEntryAt(index);
+			if (entry)
+				activate(entry->path);
+		});
+		connect(pane, &QTreeView::customContextMenuRequested, this, [this](const QPoint &pos) {
+			// 菜单归属发起的那棵树：记下来，菜单项按该树的行取条目。
+			m_menuSource = qobject_cast<QTreeView *>(sender());
+			showPaneContextMenu(pos);
+		});
+	}
+	m_gutterTree = new QTreeView(this);
+	m_gutterTree->setObjectName(QStringLiteral("folderCompareGutter"));
+	m_gutterTree->setModel(m_gutterModel);
+	m_gutterTree->setUniformRowHeights(true);
+	m_gutterTree->setRootIsDecorated(false);
+	m_gutterTree->setIndentation(0);
+	m_gutterTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+	m_gutterTree->setSelectionMode(QAbstractItemView::NoSelection);
+	m_gutterTree->setFocusPolicy(Qt::NoFocus);
+	m_gutterTree->setAllColumnsShowFocus(false);
+	m_gutterTree->setFrameShape(QFrame::NoFrame);
+	m_gutterTree->header()->setStretchLastSection(true);
+	m_gutterTree->header()->setSectionResizeMode(QHeaderView::Stretch);
+	m_gutterTree->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	m_gutterTree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	m_gutterTree->setItemDelegate(new StatusDelegate(m_gutterTree));
+	// 左树不显示滚动条：三棵树共用右树那一条，避免两列滚动条挤在窗口中间。
+	m_leftTree->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+	m_splitter = new QSplitter(Qt::Horizontal, this);
+	m_splitter->setChildrenCollapsible(false);
+	m_splitter->addWidget(m_leftTree);
+	m_splitter->addWidget(m_gutterTree);
+	m_splitter->addWidget(m_rightTree);
+	m_splitter->setStretchFactor(0, 1);
+	m_splitter->setStretchFactor(1, 0);
+	m_splitter->setStretchFactor(2, 1);
+	m_splitter->setSizes({468, 140, 468});
+	for (QTreeView *pane : {m_leftTree, m_rightTree})
+		connect(pane->verticalScrollBar(), &QScrollBar::valueChanged, this,
+			[this](int value) { syncPaneScroll(); Q_UNUSED(value) });
+
+	m_stack->addWidget(m_tree);
+	m_stack->addWidget(m_splitter);
+	layout->addWidget(m_stack, 1);
 
 	// 汇总行：每类状态一个开关片，点一下隐藏或显示这一类。
 	auto *status = new QHBoxLayout;
@@ -557,6 +647,13 @@ FolderCompare::FolderCompare(QWidget *parent)
 			activate(entry->path);
 	});
 	connect(m_tree, &QTreeView::customContextMenuRequested, this, &FolderCompare::showContextMenu);
+	connect(m_viewCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) {
+		if (m_updatingUi)
+			return;
+		// 切换视图只换呈现：不重新扫描、不重新比较，结果与滚动位置都保留。
+		m_view = index == 1 ? FolderCompareView::Dual : FolderCompareView::Single;
+		applyView();
+	});
 
 	applyTheme();
 	updateSummary();
@@ -630,6 +727,7 @@ void FolderCompare::runCompareImpl(bool force) {
 		for (int &count : m_counts)
 			count = 0;
 		rebuildTree();
+		rebuildPanes();
 		updateSummary();
 	};
 	if (leftRoot.isEmpty() || rightRoot.isEmpty()) {
@@ -877,8 +975,10 @@ void FolderCompare::runCompareImpl(bool force) {
 	m_running = false;
 	QApplication::restoreOverrideCursor();
 	rebuildTree();
+	rebuildPanes();
 	updateSummary();
 	applyVisibility();
+	applyView();
 	// 默认选中第一处差异，省得在很大的结果里找。状态存在第 1 列（kKindRole），
 	// 第 0 列的 item 上没有这个角色。
 	for (int row = 0; row < m_model->rowCount(); ++row) {
@@ -1001,6 +1101,204 @@ void FolderCompare::fitColumns() {
 	}
 }
 
+/// 双栏的左树 / 右树：各两列（名称、大小 · 时间），单侧存在的那一侧写「—」占位。
+/// 三棵树按同一顺序 append 同一批条目，行号一致，滚动位置才能直接对抄。
+void FolderCompare::rebuildPanes() {
+	m_leftModel->removeRows(0, m_leftModel->rowCount());
+	m_rightModel->removeRows(0, m_rightModel->rowCount());
+	m_gutterModel->removeRows(0, m_gutterModel->rowCount());
+	m_leftRowOf.clear();
+	m_rightRowOf.clear();
+	m_gutterRowOf.clear();
+	QHash<QString, QStandardItem *> leftParents;
+	QHash<QString, QStandardItem *> rightParents;
+	QFileIconProvider provider;
+	const QColor muted = mutedTextColor(m_tree->palette());
+	for (int i = 0; i < m_entries.size(); ++i) {
+		const Entry &entry = m_entries.at(i);
+		const QIcon icon = entry.folder
+			? provider.icon(QFileIconProvider::Folder)
+			: provider.icon(QFileInfo(!entry.rightPath.isEmpty() ? entry.rightPath : entry.leftPath));
+		const auto makePane = [&](bool left, QStandardItemModel *model,
+					  QHash<QString, QStandardItem *> &parents) {
+			auto *name = new QStandardItem(entry.name);
+			name->setEditable(false);
+			name->setData(i, kIndexRole);
+			name->setData(entry.folder, kFolderRole);
+			name->setToolTip(entry.path);
+			if (!icon.isNull())
+				name->setIcon(icon);
+			const bool present = left ? !entry.leftPath.isEmpty() : !entry.rightPath.isEmpty();
+			// 文件夹在大小列留空（与单栏一致）；只有文件才有大小与时间。
+			auto *size = new QStandardItem(entry.folder ? QString() : sideCellText(entry, left));
+			size->setEditable(false);
+			if (!entry.folder && !present)
+				size->setForeground(muted);
+			const int slash = entry.path.lastIndexOf(QLatin1Char('/'));
+			QStandardItem *parent = slash > 0 ? parents.value(entry.path.left(slash)) : nullptr;
+			(parent ? parent : model->invisibleRootItem())->appendRow({name, size});
+			if (entry.folder)
+				parents.insert(entry.path, name);
+			return name;
+		};
+		QStandardItem *leftName = makePane(true, m_leftModel, leftParents);
+		QStandardItem *rightName = makePane(false, m_rightModel, rightParents);
+		// 中缝：状态图形 + 差异文字，行号必须与左右两侧一致，因此跟着同一个循环 append。
+		auto *cell = new QStandardItem(diffText(entry));
+		cell->setEditable(false);
+		cell->setData(static_cast<int>(entry.kind), kKindRole);
+		m_gutterModel->invisibleRootItem()->appendRow(cell);
+		m_leftRowOf.insert(entry.path, QPersistentModelIndex(leftName->index()));
+		m_rightRowOf.insert(entry.path, QPersistentModelIndex(rightName->index()));
+		m_gutterRowOf.insert(entry.path, QPersistentModelIndex(cell->index()));
+	}
+	for (QTreeView *pane : {m_leftTree, m_rightTree, m_gutterTree})
+		pane->expandAll();
+	fitColumns();
+	fitPaneColumns();
+}
+
+/// 双栏滚动同步：三棵树的垂直位置永远一致（行高都是 32，行号一致）。
+/// 用 m_applyingScroll 挡住回环——setValue 会再发一次 valueChanged。
+void FolderCompare::syncPaneScroll() {
+	if (m_applyingScroll)
+		return;
+	QTreeView *source = nullptr;
+	for (QTreeView *pane : {m_leftTree, m_rightTree}) {
+		if (pane->verticalScrollBar()->underMouse() || pane->verticalScrollBar()->isSliderDown()) {
+			source = pane;
+			break;
+		}
+	}
+	const int value = source ? source->verticalScrollBar()->value()
+		: m_leftTree->verticalScrollBar()->value();
+	m_applyingScroll = true;
+	for (QTreeView *pane : {m_leftTree, m_rightTree, m_gutterTree}) {
+		if (pane != source && pane->verticalScrollBar()->value() != value) {
+			pane->verticalScrollBar()->setValue(value);
+			pane->viewport()->update();
+		}
+	}
+	m_applyingScroll = false;
+}
+
+/// 切换结果区页面。切换后把单栏 / 双栏的当前行带过去，并且两边的第一个可见行对齐。
+void FolderCompare::applyView() {
+	if (!m_stack)
+		return;
+	m_stack->setCurrentIndex(m_view == FolderCompareView::Dual ? 1 : 0);
+	if (m_viewCombo && m_viewCombo->currentIndex() != int(m_view))
+		m_viewCombo->setCurrentIndex(int(m_view));
+	if (m_view == FolderCompareView::Dual) {
+		syncPaneScroll();
+		m_rightTree->verticalScrollBar()->setValue(m_leftTree->verticalScrollBar()->value());
+	} else {
+		m_tree->viewport()->update();
+	}
+}
+
+void FolderCompare::setView(FolderCompareView view) {
+	if (m_view == view)
+		return;
+	m_view = view;
+	m_updatingUi = true;
+	if (m_viewCombo)
+		m_viewCombo->setCurrentIndex(int(view));
+	m_updatingUi = false;
+	applyView();
+}
+
+/// 双栏：从左 / 右两棵树的模型下标取条目。两棵树第 0 列都带 kIndexRole。
+const FolderCompare::Entry *FolderCompare::paneEntryAt(const QModelIndex &index) const {
+	const QModelIndex source = index.siblingAtColumn(0);
+	if (!source.isValid())
+		return nullptr;
+	const int i = source.data(kIndexRole).toInt();
+	return i >= 0 && i < m_entries.size() ? &m_entries.at(i) : nullptr;
+}
+
+/// 双栏右键菜单：与单栏同一批动作、同一套「不适用的不出现」规则，
+/// 只是从发起的那棵树取行（两棵树的第 0 列同构）。
+void FolderCompare::showPaneContextMenu(const QPoint &pos) {
+	QTreeView *source = m_menuSource ? m_menuSource : m_leftTree;
+	const Entry *entry = paneEntryAt(source->indexAt(pos));
+	if (!entry)
+		return;
+	const QPoint global = source->viewport()->mapToGlobal(pos);
+	const QString path = entry->path;
+	const QString leftPath = entry->leftPath;
+	const QString rightPath = entry->rightPath;
+	const bool file = !entry->folder;
+	QMenu menu(this);
+	QAction *compare = nullptr;
+	QAction *openLeft = nullptr;
+	QAction *openRight = nullptr;
+	if (file && !entry->leftPath.isEmpty() && !entry->rightPath.isEmpty())
+		compare = menu.addAction(QStringLiteral("对比左右文件…"));
+	if (file && !leftPath.isEmpty())
+		openLeft = menu.addAction(QStringLiteral("打开左侧文件"));
+	if (file && !rightPath.isEmpty())
+		openRight = menu.addAction(QStringLiteral("打开右侧文件"));
+	if (compare || openLeft || openRight)
+		menu.addSeparator();
+	QAction *copyPath = menu.addAction(QStringLiteral("复制相对路径"));
+	QAction *locate = nullptr;
+	if (!leftPath.isEmpty() || !rightPath.isEmpty())
+		locate = menu.addAction(QStringLiteral("在文件树中定位"));
+	const QAction *chosen = menu.exec(global);
+	if (!chosen)
+		return;
+	if (chosen == compare)
+		emit compareFilesRequested(leftPath, rightPath, m_rules);
+	else if (chosen == openLeft)
+		emit openFileRequested(leftPath);
+	else if (chosen == openRight)
+		emit openFileRequested(rightPath);
+	else if (chosen == copyPath)
+		QApplication::clipboard()->setText(path);
+	else if (chosen == locate)
+		emit locateRequested(!rightPath.isEmpty() ? rightPath : leftPath);
+}
+
+/// 双栏的列宽：与单栏同一个口径（实测文字 + 留白，只放宽）。
+/// Qt5 在 Xft.dpi 高的 X 上字更宽，「大小 · 时间」和「2 个文件」会被截成省略号。
+void FolderCompare::fitPaneColumns() {
+	if (!m_leftTree || !m_rightTree || m_entries.isEmpty())
+		return;
+	const QFontMetrics metrics = m_leftTree->fontMetrics();
+	// 左右两棵树的「大小 · 时间」列：表头是「大小 · 时间」，内容是同一批字符串。
+	int sizeWidth = metrics.horizontalAdvance(QStringLiteral("大小 · 时间")) + kHeaderPadding;
+	for (const Entry &entry : m_entries) {
+		if (entry.folder)
+			continue;
+		sizeWidth = qMax(sizeWidth, metrics.horizontalAdvance(sideCellText(entry, true))
+			+ kCellPadding);
+		sizeWidth = qMax(sizeWidth, metrics.horizontalAdvance(sideCellText(entry, false))
+			+ kCellPadding);
+	}
+	const int sizeBase = 168;
+	const int width = qMax(sizeBase, sizeWidth);
+	for (QTreeView *pane : {m_leftTree, m_rightTree}) {
+		if (pane->header()->sectionSize(1) < width)
+			pane->header()->resizeSection(1, width);
+	}
+	// 中缝：「差异」列头 + 状态图标 + 最长差异文字（「2 个文件」「含符号链接」…）。
+	int gutterWidth = metrics.horizontalAdvance(QStringLiteral("差异")) + kHeaderPadding;
+	for (const Entry &entry : m_entries) {
+		gutterWidth = qMax(gutterWidth, metrics.horizontalAdvance(diffText(entry))
+			+ kCellPadding + kStatusIconWidth);
+	}
+	if (m_splitter) {
+		const QList<int> sizes = m_splitter->sizes();
+		if (sizes.size() == 3 && sizes.at(1) < gutterWidth) {
+			// 只放宽中缝：把多出来的宽度从两棵树的等分里各扣一半，窗口总宽不变。
+			const int extra = gutterWidth - sizes.at(1);
+			const int half = extra / 2;
+			m_splitter->setSizes({sizes.at(0) - half, gutterWidth, sizes.at(2) - (extra - half)});
+		}
+	}
+}
+
 void FolderCompare::applyVisibility() {
 	// 某一类被关掉时，这一类的文件不显示；文件夹里没有任何可见文件时整个文件夹也不显示——
 	// 只在一侧存在的文件夹例外：它自己那一类的开关片开着就显示，否则用户看不到这边多了个目录。
@@ -1028,6 +1326,18 @@ void FolderCompare::applyVisibility() {
 			} else
 				visible = m_chips.value(int(entry->kind)) && m_chips.at(int(entry->kind))->isChecked();
 			m_tree->setRowHidden(row, parent, !visible);
+			// 双栏三棵树行号一致：同一个相对路径在左 / 右 / 中缝里同步隐藏。
+			if (entry) {
+				// 左右是分层树、中缝是平铺列：各自拿自己的持久下标隐藏，行号不能互相假设。
+				for (QTreeView *pane : {m_leftTree, m_rightTree, m_gutterTree}) {
+					const QHash<QString, QPersistentModelIndex> &rows =
+						pane == m_leftTree ? m_leftRowOf
+						: pane == m_rightTree ? m_rightRowOf : m_gutterRowOf;
+					const QPersistentModelIndex index = rows.value(entry->path);
+					if (index.isValid())
+						pane->setRowHidden(index.row(), index.parent(), !visible);
+				}
+			}
 			any = any || visible;
 		}
 		return any;
@@ -1089,6 +1399,11 @@ void FolderCompare::applyTheme() {
 	const StatusColors colors = statusColors(m_settings.theme, palette.color(QPalette::Base));
 	if (auto *delegate = static_cast<StatusDelegate *>(m_tree->itemDelegateForColumn(1)))
 		delegate->setColors(colors);
+	// 双栏：中缝也用同一套状态色（它是整列的 StatusDelegate）。
+	if (m_gutterTree) {
+		if (auto *delegate = static_cast<StatusDelegate *>(m_gutterTree->itemDelegate()))
+			delegate->setColors(colors);
+	}
 	for (int kind = 0; kind < m_chips.size(); ++kind) {
 		if (m_chips[kind])
 			m_chips[kind]->setColors(colors.mark[kind], colors.text[kind]);
@@ -1108,7 +1423,24 @@ void FolderCompare::applyTheme() {
 	tint(QModelIndex());
 	updateSummary();
 	fitColumns();
+	fitPaneColumns();
 	m_tree->viewport()->update();
+	if (m_leftTree && m_rightTree) {
+		for (QStandardItemModel *model : {m_leftModel, m_rightModel}) {
+			const std::function<void(const QModelIndex &)> tintPane = [&](const QModelIndex &parent) {
+				for (int row = 0; row < model->rowCount(parent); ++row) {
+					QStandardItem *item = model->itemFromIndex(model->index(row, 1, parent));
+					if (item && item->text() == QStringLiteral("—"))
+						item->setForeground(muted);
+					tintPane(model->index(row, 0, parent));
+				}
+			};
+			tintPane(QModelIndex());
+		}
+		m_leftTree->viewport()->update();
+		m_rightTree->viewport()->update();
+		m_gutterTree->viewport()->update();
+	}
 }
 
 int FolderCompare::entryIndex(const QString &relativePath) const {

@@ -17,6 +17,8 @@ class QEvent;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QSplitter;
+class QStackedWidget;
 class QStandardItemModel;
 class QToolButton;
 class QTreeView;
@@ -32,6 +34,13 @@ enum class FolderEntryKind {
 
 class StatusChip;
 
+/// 结果区的两种视图：单栏 = 一棵五列结果树（状态与左右大小在同一行）；
+/// 双栏 = 左右各一棵树 + 中间一列差异（按相对路径逐行对齐，三棵树共用滚动位置）。
+enum class FolderCompareView {
+	Single, ///< 单栏（默认）
+	Dual,   ///< 双栏
+};
+
 class FolderCompare : public QDialog {
 	Q_OBJECT
 
@@ -46,6 +55,9 @@ public:
 	void setRecursive(bool recursive);
 	/// 汇总行的开关片：某一类显示 / 隐藏在结果树里。
 	void setChipChecked(FolderEntryKind kind, bool checked);
+	/// 结果区视图：单栏（默认）/ 双栏。切换不重新比较，只是换结果区的呈现。
+	void setView(FolderCompareView view);
+	FolderCompareView view() const { return m_view; }
 
 	// 供测试与外部查询（路径都是相对路径，'/' 分隔）。
 	void runCompare();
@@ -102,15 +114,27 @@ private:
 	static QString sideCellText(const Entry &entry, bool left);
 	/// 按当前字体的实测文字宽度放宽数据列（只放宽、不收窄），避免 Qt5 下中文标签被截断。
 	void fitColumns();
+	/// 双栏：左右两棵树的「大小 · 时间」列与中缝的宽度同样按实测文字放宽（只放宽、不收窄）。
+	void fitPaneColumns();
+	/// 结果行的三种建树：单栏五列；双栏的左树 / 右树 / 中缝（后三个各 2/2/1 列）。
 	void rebuildTree();
+	void rebuildPanes();
+	/// 双栏：把三棵树的滚动条绑定到同一个位置。
+	void syncPaneScroll();
 	void applyVisibility();
 	void updateSummary();
 	void applyTheme();
+	/// 切换结果区页面并把当前行带过去（两种视图共用同一份 m_entries）。
+	void applyView();
+	void showContextMenu(const QPoint &pos);
+	/// 双栏的右键菜单：用视图与模型定位条目，不依赖单栏的那棵树。
+	void showPaneContextMenu(const QPoint &pos);
 	/// 「最大化 / 还原」切换：窗口内按钮与标题栏最大化按钮走同一条路。
 	void toggleMaximized();
 	void updateMaximizeButton();
-	void showContextMenu(const QPoint &pos);
 	const Entry *entryAt(const QModelIndex &index) const;
+	/// 双栏：从左右任何一棵树的模型下标取条目（两棵树的第 0 列同构）。
+	const Entry *paneEntryAt(const QModelIndex &index) const;
 	/// force 为假且输入与上一次完整比较完全相同时直接跳过（过滤框回车会重复触发两次）。
 	void runCompareImpl(bool force);
 	void runCompareIfChanged() { runCompareImpl(false); }
@@ -151,6 +175,25 @@ private:
 	QLabel *m_summaryLead = nullptr;
 	QPushButton *m_maximize = nullptr;
 	QVector<StatusChip *> m_chips; ///< 下标即 FolderEntryKind
+	FolderCompareView m_view = FolderCompareView::Single;
+	QComboBox *m_viewCombo = nullptr;
+	QStackedWidget *m_stack = nullptr;
+	QSplitter *m_splitter = nullptr;
+	QTreeView *m_leftTree = nullptr;
+	QTreeView *m_rightTree = nullptr;
+	QTreeView *m_gutterTree = nullptr;
+	QStandardItemModel *m_leftModel = nullptr;
+	QStandardItemModel *m_rightModel = nullptr;
+	QStandardItemModel *m_gutterModel = nullptr;
+	/// 双栏：相对路径 → 左 / 右树的第 0 列下标、中缝的平铺行号。
+	/// 左 / 右是分层树（同一个父下的兄弟行号相同），中缝是平铺一列，所以分开记。
+	QHash<QString, QPersistentModelIndex> m_leftRowOf;
+	QHash<QString, QPersistentModelIndex> m_rightRowOf;
+	QHash<QString, QPersistentModelIndex> m_gutterRowOf;
+	/// 双栏的右树要单独保存自己的列宽（左树与中缝的宽度随联通条与内容定）。
+	bool m_applyingScroll = false;
+	/// 双栏右键菜单的发起树（左 / 右 / 中缝），showPaneContextMenu 用。
+	QTreeView *m_menuSource = nullptr;
 };
 
 } // namespace svedit

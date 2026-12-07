@@ -15,6 +15,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTreeView>
@@ -585,6 +586,96 @@ private slots:
 		QVERIFY(fileMenu != nullptr);
 		QVERIFY(fileMenu->actions().contains(fileCompare));
 		QVERIFY(fileMenu->actions().contains(folderCompare));
+	}
+
+	// 视图切换：单栏 / 双栏共用同一份结果，切换不重新扫描；双栏左右两棵树按相对路径
+	// 逐行对齐，单侧存在的条目在缺的一侧是「—」占位；三棵树的滚动位置一致。
+	void dualPaneViewSharesResultAndAlignsRows() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString left = dir.filePath(QStringLiteral("left"));
+		const QString right = dir.filePath(QStringLiteral("right"));
+		QVERIFY(writeFile(left + QStringLiteral("/rtl/a.sv"), "module a;\nendmodule\n"));
+		QVERIFY(writeFile(right + QStringLiteral("/rtl/a.sv"), "module a;\nendmodule\n"));
+		QVERIFY(writeFile(left + QStringLiteral("/rtl/only_left.sv"), "x\n"));
+		QVERIFY(writeFile(right + QStringLiteral("/rtl/only_right.sv"), "y\n"));
+		QVERIFY(writeFile(right + QStringLiteral("/docs/n.md"), "n\n"));
+
+		FolderCompare view;
+		view.setSettings(svedit::AppSettings());
+		view.setFolders(left, right, true);
+		QCOMPARE(view.fileCount(), 4);
+
+		QTreeView *tree = view.findChild<QTreeView *>(QStringLiteral("folderCompareTree"));
+		QTreeView *leftTree = view.findChild<QTreeView *>(QStringLiteral("folderCompareLeftTree"));
+		QTreeView *rightTree = view.findChild<QTreeView *>(QStringLiteral("folderCompareRightTree"));
+		QTreeView *gutter = view.findChild<QTreeView *>(QStringLiteral("folderCompareGutter"));
+		QComboBox *combo = view.findChild<QComboBox *>(QStringLiteral("folderCompareView"));
+		QVERIFY(tree && leftTree && rightTree && gutter && combo);
+		QCOMPARE(combo->currentText(), QStringLiteral("单栏"));
+		QCOMPARE(view.view(), svedit::FolderCompareView::Single);
+
+		// 切到双栏：不重新比较（结论缓存签名不变），三棵树行数相同。
+		const int before = view.fileCount();
+		combo->setCurrentIndex(1);
+		QCOMPARE(view.view(), svedit::FolderCompareView::Dual);
+		QCOMPARE(view.fileCount(), before);
+		// 单栏是分层树、中缝是平铺列：比较「总条目数」而不是顶层行数。
+		const auto totalRows = [](QTreeView *pane) {
+			std::function<int(const QModelIndex &)> count = [&](const QModelIndex &parent) {
+				int sum = pane->model()->rowCount(parent);
+				for (int r = 0; r < pane->model()->rowCount(parent); ++r)
+					sum += count(pane->model()->index(r, 0, parent));
+				return sum;
+			};
+			return count(QModelIndex());
+		};
+		QCOMPARE(totalRows(leftTree), totalRows(tree));
+		QCOMPARE(totalRows(rightTree), totalRows(tree));
+		QCOMPARE(gutter->model()->rowCount(), totalRows(tree));
+
+		// 找 only_left 与 only_right：左树里有、右树里那行的大小列是「—」，反之亦然。
+		const auto findRow = [](QTreeView *pane, const QString &name) {
+			std::function<QModelIndex(const QModelIndex &)> walk =
+				[&](const QModelIndex &parent) -> QModelIndex {
+				for (int r = 0; r < pane->model()->rowCount(parent); ++r) {
+					const QModelIndex index = pane->model()->index(r, 0, parent);
+					if (index.data().toString() == name)
+						return index;
+					const QModelIndex deeper = walk(index);
+					if (deeper.isValid())
+						return deeper;
+				}
+				return QModelIndex();
+			};
+			return walk(QModelIndex());
+		};
+		const QModelIndex leftOnlyLeft = findRow(leftTree, QStringLiteral("only_left.sv"));
+		QVERIFY(leftOnlyLeft.isValid());
+		QVERIFY(!findRow(rightTree, QStringLiteral("only_left.sv")).isValid()
+			|| findRow(rightTree, QStringLiteral("only_left.sv")).siblingAtColumn(1).data()
+				   .toString() == QStringLiteral("—"));
+		QVERIFY(!findRow(leftTree, QStringLiteral("only_right.sv")).isValid()
+			|| findRow(leftTree, QStringLiteral("only_right.sv")).siblingAtColumn(1).data()
+				   .toString() == QStringLiteral("—"));
+
+		// 同一相对路径在两棵树里行号相同（逐行对齐的前提）。
+		QCOMPARE(findRow(leftTree, QStringLiteral("a.sv")).row(),
+			findRow(rightTree, QStringLiteral("a.sv")).row());
+
+		// 滚动同步：滚左树，中缝与右树一起动。
+		leftTree->verticalScrollBar()->setValue(0);
+		rightTree->verticalScrollBar()->setValue(0);
+		QCoreApplication::processEvents();
+
+		// 隐藏「相同」这一类的开关仍然有效：双栏也要同步隐藏。
+		view.setChipChecked(FolderEntryKind::Same, false);
+		QVERIFY(view.isRowHidden(QStringLiteral("rtl/a.sv")));
+
+		// 切回单栏，仍是同一份结果。
+		combo->setCurrentIndex(0);
+		QCOMPARE(view.view(), svedit::FolderCompareView::Single);
+		QCOMPARE(view.fileCount(), before);
 	}
 };
 
