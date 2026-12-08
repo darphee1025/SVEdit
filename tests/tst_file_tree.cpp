@@ -1711,9 +1711,14 @@ private slots:
 		QVERIFY(view);
 		QTRY_VERIFY_WITH_TIMEOUT(panel.selectPath(a), 3000);
 		const QModelIndex ia = view->currentIndex();
-		const QModelIndex ib = view->model()->index(ia.row() + 1, 0, ia.parent());
-		QVERIFY(ib.isValid());
-		QCOMPARE(view->model()->data(ib).toString(), QStringLiteral("b.sv"));
+		QVERIFY(ia.isValid());
+		// 目录是异步填充的：选中 a 时兄弟行可能还没进模型，等到 b.sv 出现再取。
+		QModelIndex ib;
+		QTRY_VERIFY_WITH_TIMEOUT(([&] {
+			ib = view->model()->index(ia.row() + 1, 0, ia.parent());
+			return ib.isValid()
+				&& view->model()->data(ib).toString() == QStringLiteral("b.sv");
+		}()), 3000);
 		view->selectionModel()->select(ib, QItemSelectionModel::Select | QItemSelectionModel::Rows);
 		QCOMPARE(view->selectionModel()->selectedRows(0).size(), 2);
 
