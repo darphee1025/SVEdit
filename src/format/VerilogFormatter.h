@@ -1,4 +1,5 @@
-// Verilog/SystemVerilog 缩进格式化：只调整行首缩进与行尾空白，不重排行内内容。
+// Verilog/SystemVerilog 缩进格式化：调整行首缩进、行尾空白与列对齐；行内只做
+// 单行 `#( … )` 参数块空白归一与多行赋值续行缩进，其余行内内容不重排。
 #pragma once
 
 #include <QString>

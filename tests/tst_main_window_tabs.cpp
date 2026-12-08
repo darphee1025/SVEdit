@@ -2965,6 +2965,69 @@ private slots:
 		QVERIFY2(choice->toolTip().contains(QStringLiteral("2/2")), qPrintable(choice->toolTip()));
 	}
 
+	void hierarchyUpFallsBackToParentInstanceInFileMode() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", QDir(dir.path()).filePath(QStringLiteral("state")).toLocal8Bit());
+		const QString root = QDir(dir.path()).filePath(QStringLiteral("project"));
+		QVERIFY(QDir().mkpath(root));
+		QFile top(QDir(root).filePath(QStringLiteral("top.sv")));
+		QVERIFY(top.open(QIODevice::WriteOnly));
+		top.write("module top;\n  leaf u_leaf ();\nendmodule\n");
+		top.close();
+		QFile leaf(QDir(root).filePath(QStringLiteral("leaf.sv")));
+		QVERIFY(leaf.open(QIODevice::WriteOnly));
+		leaf.write("module leaf;\nendmodule\n");
+		leaf.close();
+		QFile projectFile(QDir(root).filePath(QStringLiteral(".svedit-project")));
+		QVERIFY(projectFile.open(QIODevice::WriteOnly));
+		projectFile.write("-name demo\n-base .\n-workspace .\n-file top.sv\n-file leaf.sv\n-top top\n");
+		projectFile.close();
+
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		QString error;
+		QVERIFY2(window.openProject(QDir(root).filePath(QStringLiteral(".svedit-project")), &error),
+			qPrintable(error));
+		QVERIFY(window.openPath(QDir(root).filePath(QStringLiteral("leaf.sv"))));
+
+		svedit::PathBar *pathBar = window.findChild<svedit::PathBar *>();
+		QVERIFY(pathBar);
+		// 路径栏停在「路径」模式：层次链不再由 updatePathBar 维护，
+		// 右键「向上一级」在光标处没有信号时仍要按层次回退到父模块例化行。
+		QCOMPARE(pathBar->mode(), svedit::PathBar::Mode::File);
+
+		EditorView *editor = window.currentEditor();
+		QVERIFY(editor);
+		QVERIFY(QMetaObject::invokeMethod(editor, "hierarchyUpRequested",
+			Q_ARG(QString, QString()), Q_ARG(int, -1)));
+		QTest::qWait(50);
+		QCOMPARE(QFileInfo(window.currentDocument()->filePath()).fileName(),
+			QStringLiteral("top.sv"));
+		QCOMPARE(window.currentEditor()->currentLine(), 1);
+		QCOMPARE(pathBar->mode(), svedit::PathBar::Mode::File);
+
+		// 层次结构模式下同一动作落点一致（回退实现共用，顺带守住面包屑截断的悬垂引用）。
+		QVERIFY(window.openPath(QDir(root).filePath(QStringLiteral("leaf.sv"))));
+		QToolButton *modeButton = nullptr;
+		for (QToolButton *button : pathBar->findChildren<QToolButton *>()) {
+			if (button->text() == QStringLiteral("路径"))
+				modeButton = button;
+		}
+		QVERIFY(modeButton);
+		modeButton->click();
+		QCoreApplication::processEvents();
+		QCOMPARE(pathBar->mode(), svedit::PathBar::Mode::Hierarchy);
+		editor = window.currentEditor();
+		QVERIFY(editor);
+		QVERIFY(QMetaObject::invokeMethod(editor, "hierarchyUpRequested",
+			Q_ARG(QString, QString()), Q_ARG(int, -1)));
+		QTest::qWait(50);
+		QCOMPARE(QFileInfo(window.currentDocument()->filePath()).fileName(),
+			QStringLiteral("top.sv"));
+		QCOMPARE(window.currentEditor()->currentLine(), 1);
+	}
+
 	void sharedAnalysisTasksScanOnlyWhenPanelIsVisible() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());
@@ -10565,17 +10628,26 @@ private slots:
 		QCOMPARE(stack->currentWidget(), static_cast<QWidget *>(terminal));
 		stack->setCurrentWidget(issues);
 
-		// 外部工具启动只显示底栏，不抢走用户当前页。
+		// 外部工具启动：底栏原本收起时连日志页一起弹出（只 show() 会停在问题页/终端页，
+		// 用户看不到刚跑的那条命令）；底栏已经可见时不抢当前页。
 		dock->hide();
 		svedit::RunLog &log = svedit::RunLog::instance();
 		log.clear();
 		for (const QString &category : {QStringLiteral("lint"), QStringLiteral("cleanup"),
 			QStringLiteral("p4")}) {
 			const QString source = QStringLiteral("Test:") + category;
+			stack->setCurrentWidget(issues);
 			log.beginRun(source, category, QString(), true);
 			QTRY_VERIFY(dock->isVisible());
-			QCOMPARE(stack->currentWidget(), static_cast<QWidget *>(issues));
+			QCOMPARE(stack->currentWidget(), static_cast<QWidget *>(logPanel));
+			// 已经可见：只保证可见，不抢走终端/问题页。
+			stack->setCurrentWidget(terminal);
+			const QString again = source + QStringLiteral(":again");
+			log.beginRun(again, category, QString(), true);
+			QTRY_VERIFY(dock->isVisible());
+			QCOMPARE(stack->currentWidget(), static_cast<QWidget *>(terminal));
 			log.endRun(source, category, QStringLiteral("exit 0"), false);
+			log.endRun(again, category, QStringLiteral("exit 0"), false);
 			dock->hide();
 			QVERIFY(!dock->isVisible());
 		}
@@ -10584,7 +10656,7 @@ private slots:
 		log.endRun(QStringLiteral("P4:info"), QStringLiteral("p4"), QStringLiteral("exit 0"), false);
 		log.clear();
 
-		// 内置 Lint 完成也只显示底栏；来源仍筛成刚跑完的工具。
+		// 内置 Lint 不写运行日志：完成时只显示底栏，来源仍筛成刚跑完的工具。
 		toLog->click();
 		dock->hide();
 		const QString sourceFile = makeSample(dir.path(), QStringLiteral("toggle-lint.sv"));

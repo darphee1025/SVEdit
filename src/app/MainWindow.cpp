@@ -11038,39 +11038,14 @@ void MainWindow::updatePathBar() {
 	m_uvmPathNodes.clear();
 	const QVector<QVector<PathHierarchyNode>> candidates = hierarchyPathsForFile(path);
 	m_pathCandidates = candidates;
-	int choiceIndex = -1;
+	bool keepCurrent = false;
+	const int choiceIndex = chooseHierarchyChainIndex(path, candidates, &keepCurrent);
 	if (candidates.isEmpty()) {
 		m_pathNodes.clear();
 		m_pathActiveIndex = -1;
-	} else {
-		bool keepCurrent = false;
-		if (m_pathLocked && !m_pathNodes.isEmpty()
-			&& !m_pathNodes.last().definitionFile.isEmpty()
-			&& canonicalPath(m_pathNodes.last().definitionFile) == canonicalPath(path)) {
-			const QString currentKey = hierarchyPathKey(m_pathNodes);
-			for (int i = 0; i < candidates.size(); ++i) {
-				if (hierarchyPathKey(candidates.at(i)) == currentKey) {
-					choiceIndex = i;
-					keepCurrent = true;
-					break;
-				}
-			}
-		}
-		if (!keepCurrent) {
-			const QString savedKey = m_hierarchyChoiceKeys.value(canonicalPath(path));
-			if (!savedKey.isEmpty()) {
-				for (int i = 0; i < candidates.size(); ++i) {
-					if (hierarchyPathKey(candidates.at(i)) == savedKey) {
-						choiceIndex = i;
-						break;
-					}
-				}
-			}
-			if (choiceIndex < 0)
-				choiceIndex = 0;
-			m_pathNodes = candidates.at(choiceIndex);
-			m_pathActiveIndex = m_pathNodes.size() - 1;
-		}
+	} else if (!keepCurrent) {
+		m_pathNodes = candidates.at(choiceIndex);
+		m_pathActiveIndex = m_pathNodes.size() - 1;
 	}
 
 	QStringList labels;
@@ -11383,12 +11358,82 @@ void MainWindow::pathBarUp() {
 	pathBarUpByNode();
 }
 
+/// 当前文件该用哪条 HDL 层次链：先沿用已锁定且与当前文件一致的链（keepCurrent=true，
+/// 调用方保留现有 m_pathActiveIndex），其次记住的选择，最后第 0 条；
+/// candidates 为空时返回 -1。路径栏层次模式与右键「向上一级」回退共用这套选法。
+int MainWindow::chooseHierarchyChainIndex(const QString &path,
+	const QVector<QVector<PathHierarchyNode>> &candidates, bool *keepCurrent) const {
+	if (keepCurrent)
+		*keepCurrent = false;
+	if (candidates.isEmpty())
+		return -1;
+	if (m_pathLocked && !m_pathNodes.isEmpty()
+		&& !m_pathNodes.last().definitionFile.isEmpty()
+		&& canonicalPath(m_pathNodes.last().definitionFile) == canonicalPath(path)) {
+		const QString currentKey = hierarchyPathKey(m_pathNodes);
+		for (int i = 0; i < candidates.size(); ++i) {
+			if (hierarchyPathKey(candidates.at(i)) == currentKey) {
+				if (keepCurrent)
+					*keepCurrent = true;
+				return i;
+			}
+		}
+	}
+	const QString savedKey = m_hierarchyChoiceKeys.value(canonicalPath(path));
+	if (!savedKey.isEmpty()) {
+		for (int i = 0; i < candidates.size(); ++i) {
+			if (hierarchyPathKey(candidates.at(i)) == savedKey)
+				return i;
+		}
+	}
+	return 0;
+}
+
+bool MainWindow::ensurePathNodesForCurrentFile() {
+	DocumentService *document = currentDocument();
+	const QString path = document ? document->filePath() : QString();
+	if (path.isEmpty())
+		return false;
+	// 层次模式下 updatePathBar 已经算好当前文件的链；路径模式直接 return，
+	// m_pathNodes 要么是空的、要么还是上一个文件的旧链，两种都不能用来跳。
+	const bool usable = m_pathActiveIndex >= 0 && m_pathActiveIndex < m_pathNodes.size()
+		&& !m_pathNodes.at(m_pathActiveIndex).definitionFile.isEmpty()
+		&& canonicalPath(m_pathNodes.at(m_pathActiveIndex).definitionFile)
+			== canonicalPath(path);
+	if (usable)
+		return true;
+	const QVector<QVector<PathHierarchyNode>> candidates = hierarchyPathsForFile(path);
+	if (candidates.isEmpty()) {
+		m_pathCandidates.clear();
+		m_pathNodes.clear();
+		m_pathActiveIndex = -1;
+		return false;
+	}
+	// 与路径栏层次模式共用同一套选法：锁定中的链 > 记住的选择 > 第 0 条。
+	bool keepCurrent = false;
+	const int choiceIndex = chooseHierarchyChainIndex(path, candidates, &keepCurrent);
+	m_pathCandidates = candidates;
+	if (!keepCurrent) {
+		m_pathNodes = candidates.at(choiceIndex);
+		m_pathActiveIndex = m_pathNodes.size() - 1;
+	}
+	return true;
+}
+
 void MainWindow::pathBarUpByNode() {
+	if (!ensurePathNodesForCurrentFile()) {
+		onNotice(QStringLiteral("当前文件不在项目层次里，没有可退回的父模块"));
+		return;
+	}
 	if (m_pathActiveIndex < 0 || m_pathActiveIndex >= m_pathNodes.size())
 		return;
-	const PathHierarchyNode &node = m_pathNodes.at(m_pathActiveIndex);
-	if (node.instanceFile.isEmpty())
+	// 按值拷贝：下面 m_pathNodes = prefix 会释放 node 引用的那份缓冲，
+	// 之后再读 node.instanceFile / instanceLine 就是悬垂引用（Qt5 上实测段错误）。
+	const PathHierarchyNode node = m_pathNodes.at(m_pathActiveIndex);
+	if (node.instanceFile.isEmpty()) {
+		onNotice(QStringLiteral("%1 没有父模块例化位置").arg(node.moduleName));
 		return;
+	}
 	const QVector<PathHierarchyNode> prefix = m_pathNodes.mid(0, m_pathActiveIndex);
 	rememberHierarchyChoice(node.instanceFile, prefix);
 	m_pathNodes = prefix;
@@ -11876,9 +11921,15 @@ void MainWindow::createIssuesPanel() {
 	RunLog &runLog = RunLog::instance();
 	connect(&runLog, &RunLog::runStarted, this,
 		[this](const QString &, const QString &category, const QString &, bool autoShow) {
-			if (autoShow && (category == QLatin1String("lint")
+			if (!autoShow || !(category == QLatin1String("lint")
 				|| category == QLatin1String("cleanup") || category == QLatin1String("p4")))
-				showOutputDock();
+				return;
+			// 底栏原本收起时连日志页一起弹出：只 show() 会停在问题页/终端页，
+			// 用户看不到刚跑的那条命令。已经可见时不抢当前页（终端会话与问题筛选保持原样）。
+			const bool wasVisible = m_issuesDock && m_issuesDock->isVisible();
+			if (!wasVisible && m_outputStack && m_logPanel)
+				m_outputStack->setCurrentWidget(m_logPanel);
+			showOutputDock();
 		});
 
 	resizeDocks({m_issuesDock}, {300}, Qt::Vertical);

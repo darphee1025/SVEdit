@@ -1823,6 +1823,92 @@ private slots:
 		QCOMPARE(diffSpy.at(0).at(0).toString(), file);
 	}
 
+	void p4GroupModeSubmitUsesEverySelectedFile() {
+		QTemporaryDir root;
+		QVERIFY(root.isValid());
+		const QString r = QFileInfo(root.path()).canonicalFilePath();
+		const QString a = r + QStringLiteral("/a.sv");
+		const QString b = r + QStringLiteral("/b.sv");
+		const QString c = r + QStringLiteral("/c.sv");
+		writeText(a);
+		writeText(b);
+		writeText(c);
+		svedit::P4Client client;
+		client.pathPrefix = r;
+		client.client = QStringLiteral("demo");
+		FileTreePanel panel;
+		QVERIFY(panel.setRootDirectory(r));
+		panel.setP4Settings({client}, false);
+		svedit::p4::OpenedSnapshot snapshot;
+		snapshot.ok = true;
+		svedit::p4::OpenedFile first;
+		first.depotPath = QStringLiteral("//depot/a.sv");
+		first.action = QStringLiteral("edit");
+		first.change = QStringLiteral("default");
+		first.defaultChange = true;
+		svedit::p4::OpenedFile second = first;
+		second.depotPath = QStringLiteral("//depot/b.sv");
+		svedit::p4::OpenedFile third = first;
+		third.depotPath = QStringLiteral("//depot/c.sv");
+		snapshot.files = {first, second, third};
+		snapshot.localByDepot.insert(first.depotPath, a);
+		snapshot.localByDepot.insert(second.depotPath, b);
+		snapshot.localByDepot.insert(third.depotPath, c);
+		panel.setP4FilterActive(true);
+		panel.setP4OpenedSnapshot(snapshot);
+		panel.resize(600, 400);
+		panel.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&panel));
+		QTreeView *view = panel.findChild<QTreeView *>(QStringLiteral("fileTreeView"));
+		QVERIFY(view);
+		QTRY_COMPARE_WITH_TIMEOUT(view->model()->rowCount(), 1, 3000);
+		const QModelIndex group = view->model()->index(0, 0);
+		view->expand(group);
+		QTest::qWait(20);
+		const QModelIndex firstRow = view->model()->index(0, 0, group);
+		const QModelIndex lastRow = view->model()->index(2, 0, group);
+		QVERIFY(firstRow.isValid());
+		QVERIFY(lastRow.isValid());
+		// 多选两项后在「最后选中的那一项」上右键：提交范围必须是整份选区，
+		// 只带右键那一项会让提交窗口退化成勾选一个文件。
+		view->selectionModel()->select(firstRow,
+			QItemSelectionModel::Select | QItemSelectionModel::Rows);
+		view->selectionModel()->select(lastRow,
+			QItemSelectionModel::Select | QItemSelectionModel::Rows);
+		QCOMPARE(view->selectionModel()->selectedRows(0).size(), 2);
+
+		QSignalSpy submitSpy(&panel, &FileTreePanel::p4SubmitRequested);
+		QString submitText;
+		bool submitEnabled = false;
+		QTimer::singleShot(20, [&] {
+			auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+			if (!menu)
+				return;
+			for (QAction *action : menu->actions()) {
+				if (!action->text().contains(QStringLiteral("提交所选")))
+					continue;
+				submitText = action->text();
+				submitEnabled = action->isEnabled();
+				action->trigger();
+				break;
+			}
+			QTimer::singleShot(100, menu, &QMenu::close);
+		});
+		const QPoint pos = view->visualRect(lastRow).center();
+		QContextMenuEvent event(QContextMenuEvent::Mouse, pos,
+			view->viewport()->mapToGlobal(pos));
+		QApplication::sendEvent(view->viewport(), &event);
+		QVERIFY2(submitText.contains(QStringLiteral("2")), qPrintable(submitText));
+		QVERIFY2(submitEnabled, "多选已打开文件的提交项应可用");
+		QTRY_COMPARE(submitSpy.size(), 1);
+		const QStringList depots = submitSpy.at(0).at(0).toStringList();
+		QCOMPARE(depots.size(), 2);
+		QVERIFY2(depots.contains(QStringLiteral("//depot/a.sv")), qPrintable(depots.join(',')));
+		QVERIFY2(depots.contains(QStringLiteral("//depot/c.sv")), qPrintable(depots.join(',')));
+		QVERIFY2(!depots.contains(QStringLiteral("//depot/b.sv")), qPrintable(depots.join(',')));
+		QCOMPARE(submitSpy.at(0).at(1).toString(), QStringLiteral("default"));
+	}
+
 	void deleteDirectlyProtectsRootOpenAndP4Files() {
 		QTemporaryDir root;
 		QVERIFY(root.isValid());

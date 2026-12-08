@@ -1038,6 +1038,164 @@ private slots:
 		QCOMPARE(again.text, expected);
 		QCOMPARE(again.changedLines, 0);
 	}
+
+	// 例化行里单行 `#( … )` 参数块的空白归一：`#(` 后不留空、`.NAME (值)` 贴紧成 `.NAME(值)`、
+	// 参数之间统一 `, `、`)` 前不留空；端口列按变短后的实例行重算（line263 那类对齐残留）。
+	void compactsSingleLineInstanceParameterBlock() {
+		const QString input = QStringLiteral(
+			"module top;\n"
+			"ILF_UPS_WOUTPack4X8 #(                        .SEL_P001                (1)   ,   .SEL_P002                (2)                    ) u_pack_q (\n"
+			".CLK (clk),\n"
+			".RST_n (rst_n)\n"
+			");\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		const QStringList lines = result.text.split(QLatin1Char('\n'));
+		QCOMPARE(lines.at(1), QStringLiteral(
+			"    ILF_UPS_WOUTPack4X8 #(.SEL_P001(1), .SEL_P002(2)) u_pack_q ("));
+		const QString pad(lines.at(1).size(), QLatin1Char(' '));
+		QCOMPARE(lines.at(2), pad + QStringLiteral(".CLK   (clk  ),"));
+		QCOMPARE(lines.at(3), pad + QStringLiteral(".RST_n (rst_n)"));
+		QCOMPARE(lines.at(4), QString(lines.at(1).size() - 1, QLatin1Char(' '))
+			+ QStringLiteral(");"));
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, result.text);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	// 参数块不能安全归一时（跨行、块内注释、空项、值里括号不配平）整行不动；
+	// 位置参数只去首尾空白，值内部空白保留。
+	void keepsParameterBlocksItCannotSafelyCompact() {
+		const QString input = QStringLiteral(
+			"module m;\n"
+			"    sub #(\n"
+			"        .A (1),\n"
+			"        .B (2)\n"
+			"    ) u (\n"
+			"        .x (a)\n"
+			"    );\n"
+			"    with_comment #( .A (1) /* keep */ ) u2 (.x (a));\n"
+			"    positional #( 8 , 16 ) u3 (.x (a));\n"
+			"    expr #(.W (8 + 2), .B({1,2})) u4 (.x (a));\n"
+			"`define MAKE_INST #( .A (1) ) sub u (.x (a));\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		// 跨行参数块仍按既有列规则排成 `.PARAM (值)`，没有被压成单行。
+		QVERIFY(result.text.contains(QStringLiteral(".A (1),")));
+		// 块内有注释：不搬动。
+		QVERIFY(result.text.contains(QStringLiteral("#( .A (1) /* keep */ )")));
+		// 位置参数：只去首尾空白、统一 `, `。
+		QVERIFY(result.text.contains(QStringLiteral("#(8, 16)")));
+		// 值内部空白保留，名字与括号贴紧。
+		QVERIFY(result.text.contains(QStringLiteral("#(.W(8 + 2), .B({1,2}))")));
+		// 宏定义保持文本（指令由主循环原样保留）。
+		QVERIFY(result.text.contains(
+			QStringLiteral("`define MAKE_INST #( .A (1) ) sub u (.x (a));")));
+	}
+
+	// 赋值语句拆成多行：续行首列 = 首行赋值符号右侧那一列（= 列 + 2）。
+	// assign 连续赋值、声明初始化、过程赋值 `=` 与非阻塞 `<=` 同一规则；只重排缩进不重新折行。
+	void alignsAssignmentContinuationsToAssignmentOperator() {
+		const QString input = QStringLiteral(
+			"module m;\n"
+			"assign a_very_long_signal_name = some_long_expression_term +\n"
+			"another_term +\n"
+			"third_term;\n"
+			"wire [7:0] q = aaa +\n"
+			"bbb;\n"
+			"always_comb begin\n"
+			"q = aaa +\n"
+			"bbb;\n"
+			"end\n"
+			"always_ff @(posedge clk) begin\n"
+			"q <= aaa +\n"
+			"bbb;\n"
+			"end\n"
+			"endmodule\n");
+		const auto indentFor = [](const QString &head) {
+			return QString(head.indexOf(QLatin1Char('=')) + 2, QLatin1Char(' '));
+		};
+		const QString assignHead = QStringLiteral(
+			"    assign a_very_long_signal_name = some_long_expression_term +");
+		const QString wireHead = QStringLiteral("    wire [7:0] q = aaa +");
+		const QString procHead = QStringLiteral("        q = aaa +");
+		const QString nonblockHead = QStringLiteral("        q <= aaa +");
+		const QString expected = QStringLiteral("module m;\n")
+			+ assignHead + QLatin1Char('\n')
+			+ indentFor(assignHead) + QStringLiteral("another_term +\n")
+			+ indentFor(assignHead) + QStringLiteral("third_term;\n")
+			+ wireHead + QLatin1Char('\n')
+			+ indentFor(wireHead) + QStringLiteral("bbb;\n")
+			+ QStringLiteral("    always_comb begin\n")
+			+ procHead + QLatin1Char('\n')
+			+ indentFor(procHead) + QStringLiteral("bbb;\n")
+			+ QStringLiteral("    end\n")
+			+ QStringLiteral("    always_ff @(posedge clk) begin\n")
+			+ nonblockHead + QLatin1Char('\n')
+			+ indentFor(nonblockHead) + QStringLiteral("bbb;\n")
+			+ QStringLiteral("    end\n")
+			+ QStringLiteral("endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		QCOMPARE(result.text, expected);
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, expected);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	// 括号内续行（端口表、跨行初始化、跨行调用）、参数列表与注释行不按赋值符号对齐；
+	// case 项里的赋值与三目表达式续行仍然对齐。
+	void leavesOtherContinuationsAlone() {
+		const QString input = QStringLiteral(
+			"module m;\n"
+			"wire [5:0] dd = {c,\n"
+			"a};\n"
+			"parameter int A = 1,\n"
+			"B = 2;\n"
+			"assign a = foo(1,\n"
+			"2);\n"
+			"assign long_name = aaa +\n"
+			"// 注释行\n"
+			"bbb;\n"
+			"always_comb begin\n"
+			"case (sel)\n"
+			"2'b01: q = aaa +\n"
+			"bbb;\n"
+			"default: q = 1'b0;\n"
+			"endcase\n"
+			"end\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		const QStringList lines = result.text.split(QLatin1Char('\n'));
+		QCOMPARE(lines.at(2), QStringLiteral("        a};"));
+		QCOMPARE(lines.at(4), QStringLiteral("    B = 2;"));
+		QCOMPARE(lines.at(6), QStringLiteral("        2);"));
+		QCOMPARE(lines.at(8), QStringLiteral("    // 注释行"));
+		QCOMPARE(lines.at(7), QStringLiteral("    assign long_name = aaa +"));
+		QCOMPARE(lines.at(9), QStringLiteral("                       bbb;"));
+		QCOMPARE(lines.at(12), QStringLiteral("            2'b01: q = aaa +"));
+		QCOMPARE(lines.at(13), QStringLiteral("                       bbb;"));
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, result.text);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	// Tab 模式：续行先铺层级 Tab，再用空格补到目标列（与端口对齐同一套 alignmentPrefix）。
+	void assignmentContinuationAlignmentKeepsTabsIndent() {
+		const QString input = QStringLiteral(
+			"module m;\n"
+			"always_comb begin\n"
+			"q = aaa +\n"
+			"bbb;\n"
+			"end\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, true);
+		const QStringList lines = result.text.split(QLatin1Char('\n'));
+		QCOMPARE(lines.at(2), QStringLiteral("\t\tq = aaa +"));
+		QCOMPARE(lines.at(3), QStringLiteral("\t\t    bbb;"));
+		const FormatResult again = formatVerilog(result.text, 4, true);
+		QCOMPARE(again.text, result.text);
+		QCOMPARE(again.changedLines, 0);
+	}
 };
 
 QTEST_MAIN(TestVerilogFormatter)

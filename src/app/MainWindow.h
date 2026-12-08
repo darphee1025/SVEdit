@@ -566,6 +566,15 @@ private:
 	/// 路径栏「向上/进入」的旧语义（按面包屑节点跳例化行/定义行），供无信号时回退。
 	void pathBarUpByNode();
 	void pathBarEnterByNode();
+	/// 当前文件该用哪条 HDL 层次链：先沿用已锁定且与当前文件一致的链（keepCurrent=true，
+	/// 调用方保留现有 m_pathActiveIndex），其次记住的选择，最后第 0 条；
+	/// candidates 为空时返回 -1。路径栏层次模式与右键「向上一级」回退共用这套选法。
+	int chooseHierarchyChainIndex(const QString &path,
+		const QVector<QVector<PathHierarchyNode>> &candidates, bool *keepCurrent) const;
+	/// 保证 m_pathNodes 是当前文件的层次链（路径栏在「路径」模式时不维护它，
+	/// 右键「向上一级」的面包屑回退据此现算一次，选法与路径栏层次模式相同）；
+	/// 没有可用链时返回 false。
+	bool ensurePathNodesForCurrentFile();
 	void gotoDefinition(EditorView *editor, const QString &symbol, int position, bool macro);
 	/// 工具栏/右键「跳转到赋值」：光标信号被赋值的位置；跨模块时先停在模块边界。
 	void requestAssignment();

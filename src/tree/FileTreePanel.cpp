@@ -2544,9 +2544,25 @@ void FileTreePanel::addP4Actions(QMenu *menu, const QString &path,
 			[this, path] { runP4Action(QStringLiteral("revert"), path); });
 	}
 
+	// 提交范围：目录按整棵子树；文件按「整份选中 + 右键那一项」。
+	// 只看右键那一项会让多选提交退化成最后被点中的那个文件。
+	const QString submitPath = QFileInfo(path).absoluteFilePath();
+	QStringList submitTargets;
+	if (directory) {
+		submitTargets.append(submitPath);
+	} else {
+		for (const QString &selected : selectedFiles) {
+			if (QFileInfo(selected).isDir())
+				continue;
+			const QString absolute = QFileInfo(selected).absoluteFilePath();
+			if (!submitTargets.contains(absolute))
+				submitTargets.append(absolute);
+		}
+		if (!submitTargets.contains(submitPath))
+			submitTargets.append(submitPath);
+	}
 	QStringList submitDepots;
 	QSet<QString> submitChanges;
-	const QString submitPath = QFileInfo(path).absoluteFilePath();
 	for (const p4::OpenedFile &file : m_openedSnapshot.files) {
 		const QString localPath = m_openedSnapshot.localByDepot.value(file.depotPath);
 		if (localPath.isEmpty())
@@ -2554,7 +2570,7 @@ void FileTreePanel::addP4Actions(QMenu *menu, const QString &path,
 		const QString local = QFileInfo(localPath).absoluteFilePath();
 		const bool matches = directory
 			? (local == submitPath || local.startsWith(submitPath + QLatin1Char('/')))
-			: local == submitPath;
+			: submitTargets.contains(local);
 		if (!matches)
 			continue;
 		submitDepots.append(file.depotPath);
@@ -2562,14 +2578,19 @@ void FileTreePanel::addP4Actions(QMenu *menu, const QString &path,
 	}
 	const QString submitChange = submitChanges.size() == 1 ? *submitChanges.cbegin() : QString();
 	QAction *submit = p4Menu->addAction(directory
-		? QStringLiteral("提交此目录已打开文件…") : QStringLiteral("提交…"));
+		? QStringLiteral("提交此目录已打开文件…")
+		: (submitDepots.size() > 1
+			? QStringLiteral("提交所选 %1 个文件…").arg(int(submitDepots.size()))
+			: QStringLiteral("提交…")));
 	const bool submitEnabled = !submitDepots.isEmpty()
 		&& (!directory || submitChanges.size() == 1);
 	submit->setEnabled(submitEnabled);
 	submit->setToolTip(submitDepots.isEmpty()
 		? QStringLiteral("没有 p4 opened 文件需要提交")
 		: (submitChanges.size() > 1
-			? QStringLiteral("目录内有多个 changelist，请分别在文件或 changelist 上提交")
+			? (directory
+				? QStringLiteral("目录内有多个 changelist，请分别在文件或 changelist 上提交")
+				: QStringLiteral("所选文件分布在多个 changelist：提交对话框里只能勾选 default changelist 的文件"))
 			: QStringLiteral("提交 %1 个文件（%2）").arg(int(submitDepots.size()))
 				.arg(submitChange == QLatin1String("default") ? QStringLiteral("default")
 					: QStringLiteral("Change %1").arg(submitChange))));
