@@ -490,16 +490,21 @@ void EditorTabBar::mouseMoveEvent(QMouseEvent *event) {
 		m_pressIndex = -1;
 		return;
 	}
+	const int draggedIndex = m_pressIndex;
 	auto *drag = new QDrag(this);
 	auto *mime = new QMimeData;
-	mime->setData(QLatin1String(editorTabMimeType()), QByteArray::number(m_pressIndex));
+	mime->setData(QLatin1String(editorTabMimeType()), QByteArray::number(draggedIndex));
 	drag->setMimeData(mime);
-	const QRect rect = tabRect(m_pressIndex);
+	const QRect rect = tabRect(draggedIndex);
 	drag->setPixmap(grab(rect));
 	drag->setHotSpot(m_pressPos - rect.topLeft());
 	m_pressIndex = -1;
-	drag->exec(Qt::MoveAction);
+	const Qt::DropAction performed = drag->exec(Qt::MoveAction);
 	event->accept();
+	// 没落在任何标签栏上、并且已经拖出本窗口：请求独立成窗口。
+	if (performed == Qt::IgnoreAction && draggedIndex >= 0 && draggedIndex < count()
+		&& window() && !window()->frameGeometry().contains(QCursor::pos()))
+		emit detachRequested(draggedIndex);
 }
 
 void EditorTabBar::dragEnterEvent(QDragEnterEvent *event) {

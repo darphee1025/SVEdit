@@ -363,6 +363,20 @@ SettingsDialog::SettingsDialog(const AppSettings &settings,
 		"保存时：写入文件前把 Tab 展开为空格；输入时：Tab 键与自动缩进直接使用空格，"
 		"不再插入 Tab 字符。"));
 	editForm->addRow(QStringLiteral("Tab 转空格："), m_tabConversion);
+	m_detachedClose = new QComboBox(editPage);
+	m_detachedClose->setObjectName(QStringLiteral("settingsDetachedClose"));
+	m_detachedClose->addItem(QStringLiteral("每次询问"), QStringLiteral("ask"));
+	m_detachedClose->addItem(QStringLiteral("归位到主窗口标签栏"), QStringLiteral("dock"));
+	m_detachedClose->addItem(QStringLiteral("关闭窗口里的标签"), QStringLiteral("close"));
+	{
+		const int index = m_detachedClose->findData(settings.detachedCloseBehavior);
+		m_detachedClose->setCurrentIndex(index < 0 ? 0 : index);
+	}
+	m_detachedClose->setToolTip(QStringLiteral(
+		"从标签栏拖出的独立编辑窗口在关闭时怎么处理：归位把标签送回主窗口；"
+		"关闭则关掉其中的标签（未保存的仍会先询问）。选“每次询问”时，关闭前弹对话框，"
+		"勾选“记住”后按所选执行。"));
+	editForm->addRow(QStringLiteral("关闭独立窗口时："), m_detachedClose);
 	const auto syncUseTabsEnabled = [this] {
 		const bool realtime = m_tabConversion->currentData().toString()
 			== QLatin1String("realtime");
@@ -1057,6 +1071,7 @@ AppSettings SettingsDialog::collect() {
 	result.notificationMaxCount = m_notificationMaxCount->value();
 	result.notificationMaxAgeDays = m_notificationMaxAgeDays->value();
 	result.tabConversion = m_tabConversion->currentData().toString();
+	result.detachedCloseBehavior = m_detachedClose->currentData().toString();
 	result.lineSpacing = m_lineSpacing->value();
 	result.useTabs = m_useTabs->isChecked();
 	result.tabWidth = m_tabWidth->value();
@@ -1974,6 +1989,7 @@ void SettingsDialog::resetToDefaults() {
 	m_changeHistoryMargin->setChecked(defaults.changeHistoryMargin);
 	m_dimInactiveBranches->setChecked(defaults.dimInactiveBranches);
 	m_tabConversion->setCurrentIndex(0);
+	m_detachedClose->setCurrentIndex(0);
 	m_lineSpacing->setValue(defaults.lineSpacing);
 	m_useTabs->setChecked(defaults.useTabs);
 	m_tabWidth->setValue(defaults.tabWidth);

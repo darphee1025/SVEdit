@@ -196,6 +196,7 @@ QJsonObject toJson(const AppSettings &settings) {
 	root.insert(QStringLiteral("tabConversion"), settings.tabConversion);
 	root.insert(QStringLiteral("tabWidth"), settings.tabWidth);
 	root.insert(QStringLiteral("indentWidth"), settings.indentWidth);
+	root.insert(QStringLiteral("detachedCloseBehavior"), settings.detachedCloseBehavior);
 	root.insert(QStringLiteral("showLineNumbers"), settings.showLineNumbers);
 	root.insert(QStringLiteral("highlightCurrentLine"), settings.highlightCurrentLine);
 	root.insert(QStringLiteral("showWhitespace"), settings.showWhitespace);
@@ -451,6 +452,12 @@ AppSettings fromJson(const QJsonObject &root) {
 		settings.tabWidth = root.value(QStringLiteral("tabWidth")).toInt(settings.tabWidth);
 	if (root.contains(QStringLiteral("indentWidth")))
 		settings.indentWidth = root.value(QStringLiteral("indentWidth")).toInt(settings.indentWidth);
+	if (root.contains(QStringLiteral("detachedCloseBehavior"))) {
+		const QString value = root.value(QStringLiteral("detachedCloseBehavior")).toString();
+		if (value == QLatin1String("ask") || value == QLatin1String("dock")
+			|| value == QLatin1String("close"))
+			settings.detachedCloseBehavior = value;
+	}
 	if (root.contains(QStringLiteral("showLineNumbers")))
 		settings.showLineNumbers = root.value(QStringLiteral("showLineNumbers")).toBool(settings.showLineNumbers);
 	if (root.contains(QStringLiteral("highlightCurrentLine")))
@@ -631,6 +638,7 @@ bool AppSettings::operator==(const AppSettings &other) const {
 		&& qFuzzyCompare(lineSpacing, other.lineSpacing) && useTabs == other.useTabs
 		&& tabConversion == other.tabConversion
 		&& tabWidth == other.tabWidth && indentWidth == other.indentWidth
+		&& detachedCloseBehavior == other.detachedCloseBehavior
 		&& showLineNumbers == other.showLineNumbers
 		&& highlightCurrentLine == other.highlightCurrentLine
 		&& showWhitespace == other.showWhitespace

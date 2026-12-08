@@ -1,5 +1,6 @@
 #include "app/MainWindow.h"
 #include "app/EditorTabBar.h"
+#include "app/DetachedEditorWindow.h"
 #include "app/EncodingRepairDialog.h"
 #include "app/ExternalEditor.h"
 #include "app/CompareView.h"
@@ -56,6 +57,7 @@
 #include <QDropEvent>
 #include <QMimeData>
 #include <QDialogButtonBox>
+#include <QShortcut>
 #include <QEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -2733,6 +2735,11 @@ void MainWindow::wireEditor(EditorView *editor, DocumentService *document) {
 			m_lastNavigationPoint = navigationPointFor(editor);
 			if (editor->gvimEnabled())
 				updateGvimBar(editor);
+			// 独立窗口有自己的状态行，跟随它自己的当前编辑器。
+			if (Tab *tab = tabForEditor(editor); tab && isDetachedGroup(tab->group)) {
+				if (DetachedEditorWindow *win = windowForGroup(tab->group))
+					refreshDetachedChrome(win);
+			}
 		}
 	});
 	connect(editor, &ScintillaEditBase::focusChanged, this, [this, editor](bool focused) {
@@ -2904,11 +2911,12 @@ QTabWidget *MainWindow::activeTabs() const {
 	return m_activeTabs ? m_activeTabs : m_tabs;
 }
 
-QTabWidget *MainWindow::createEditorGroup() {
-	QWidget *parent = m_editorSplit ? static_cast<QWidget *>(m_editorSplit)
-		: static_cast<QWidget *>(this);
+QTabWidget *MainWindow::createEditorGroup(QWidget *host) {
+	QWidget *parent = host ? host : (m_editorSplit ? static_cast<QWidget *>(m_editorSplit)
+		: static_cast<QWidget *>(this));
 	auto *group = new EditorTabWidget(parent);
-	group->setObjectName(m_tabs ? QStringLiteral("editorTabsSplit") : QStringLiteral("editorTabs"));
+	group->setObjectName(host ? QStringLiteral("detachedEditorTabs")
+		: (m_tabs ? QStringLiteral("editorTabsSplit") : QStringLiteral("editorTabs")));
 	// 先换标签栏再设标签属性：Qt 6.4 的 QTabWidget::setTabBar 只有在换栏前
 	// 没动过旧标签栏的属性时，才会把新栏交给内部布局管理；反过来会停在
 	// sizeHint 的窄宽度，标签被挤出可视区只剩滚动箭头。
@@ -2919,8 +2927,13 @@ QTabWidget *MainWindow::createEditorGroup() {
 	group->setDocumentMode(true);
 	bar->setTabsClosable(false);
 	bar->setElideMode(Qt::ElideRight);
-	connect(group, &QTabWidget::currentChanged, this,
-		[this, group](int index) { onTabChanged(group, index); });
+	connect(group, &QTabWidget::currentChanged, this, [this, group](int index) {
+		onTabChanged(group, index);
+		if (isDetachedGroup(group)) {
+			if (DetachedEditorWindow *win = windowForGroup(group))
+				refreshDetachedChrome(win);
+		}
+	});
 	connect(group, &QTabWidget::tabCloseRequested, this, [this, group](int index) {
 		if (diagram::ModuleDiagramWindow *window = diagramAt(group, index)) {
 			closeDiagramTab(window);
@@ -2976,6 +2989,11 @@ QTabWidget *MainWindow::createEditorGroup() {
 			QTabWidget *targetGroup = target->group();
 			if (!tab || !targetGroup)
 				return;
+			if (isDetachedGroup(targetGroup) && !isDetachedGroup(source->group())
+				&& mainEditorTabCount() <= 1) {
+				onNotice(QStringLiteral("主窗口至少保留一个标签页"));
+				return;
+			}
 			if (source->group() == targetGroup) {
 				if (edge != 0) {
 					splitTab(tab, static_cast<Qt::Edge>(edge));
@@ -2992,11 +3010,23 @@ QTabWidget *MainWindow::createEditorGroup() {
 			}
 			moveTabToGroup(tab, targetGroup, edge != 0 ? (edge == Qt::LeftEdge
 				|| edge == Qt::TopEdge ? 0 : -1) : targetIndex);
-			if (edge == Qt::LeftEdge || edge == Qt::RightEdge)
-				m_editorSplit->setOrientation(Qt::Horizontal);
-			else if (edge == Qt::TopEdge || edge == Qt::BottomEdge)
-				m_editorSplit->setOrientation(Qt::Vertical);
+			if (targetGroup == m_tabs || targetGroup == m_secondaryTabs) {
+				if (edge == Qt::LeftEdge || edge == Qt::RightEdge)
+					m_editorSplit->setOrientation(Qt::Horizontal);
+				else if (edge == Qt::TopEdge || edge == Qt::BottomEdge)
+					m_editorSplit->setOrientation(Qt::Vertical);
+			}
 		});
+	connect(bar, &EditorTabBar::detachRequested, this, [this, group](int index) {
+		Tab *tab = tabAt(group, index);
+		if (!tab)
+			return;
+		if (isDetachedGroup(group)) {
+			onNotice(QStringLiteral("独立窗口里的标签请拖回主窗口标签栏，或关闭窗口归位"));
+			return;
+		}
+		detachTab(tab, QCursor::pos());
+	});
 	connect(bar, &QTabBar::tabBarClicked, this, [this, group](int) {
 		setActiveGroup(group);
 		if (EditorView *editor = currentEditor())
@@ -3386,6 +3416,27 @@ void MainWindow::activateTab(Tab *tab) {
 }
 
 void MainWindow::collapseEmptyGroups() {
+	// 独立窗口的标签组被搬空：直接关窗（标签已经搬走，不再询问去向）。
+	for (int i = m_detachedWindows.size() - 1; i >= 0; --i) {
+		DetachedEditorWindow *win = m_detachedWindows.at(i);
+		QTabWidget *group = win ? win->group() : nullptr;
+		if (!group || group->count() > 0)
+			continue;
+		const bool wasActive = m_activeTabs == group;
+		if (wasActive)
+			m_activeTabs = m_tabs;
+		m_detachedWindows.removeAt(i);
+		win->hide();
+		win->deleteLater();
+		if (wasActive) {
+			m_editor = currentEditor();
+			updateStatusBar();
+			updateTitle();
+			refreshOutline();
+			refreshTasks();
+			updatePathBar();
+		}
+	}
 	if (!m_secondaryTabs)
 		return;
 	if (m_secondaryTabs->count() == 0) {
@@ -3466,6 +3517,340 @@ void MainWindow::splitTab(Tab *tab, Qt::Edge edge) {
 		? m_editorSplit->width() : m_editorSplit->height();
 	const int half = std::max(1, extent / 2);
 	m_editorSplit->setSizes({half, half});
+}
+
+int MainWindow::mainEditorTabCount() const {
+	int count = 0;
+	for (const Tab &tab : m_tabList) {
+		if (tab.group && !isDetachedGroup(tab.group))
+			++count;
+	}
+	return count;
+}
+
+bool MainWindow::isDetachedGroup(QTabWidget *group) const {
+	return group && group != m_tabs && group != m_secondaryTabs
+		&& windowForGroup(group) != nullptr;
+}
+
+DetachedEditorWindow *MainWindow::windowForGroup(QTabWidget *group) const {
+	if (!group)
+		return nullptr;
+	for (DetachedEditorWindow *win : m_detachedWindows) {
+		if (win && win->group() == group)
+			return win;
+	}
+	return nullptr;
+}
+
+PathBar *MainWindow::pathBarForGroup(QTabWidget *group) const {
+	if (DetachedEditorWindow *win = windowForGroup(group))
+		return win->pathBar();
+	return m_pathBar;
+}
+
+bool MainWindow::detachTabAt(int globalIndex, const QPoint &globalPos) {
+	if (globalIndex < 0 || globalIndex >= m_tabList.size())
+		return false;
+	return detachTab(&m_tabList[globalIndex],
+		globalPos.isNull() ? QCursor::pos() : globalPos);
+}
+
+bool MainWindow::detachTab(Tab *tab, const QPoint &globalPos) {
+	if (!tab || !tab->group)
+		return false;
+	if (isDetachedGroup(tab->group)) {
+		onNotice(QStringLiteral("该标签已经在独立窗口里"));
+		return false;
+	}
+	if (mainEditorTabCount() <= 1) {
+		onNotice(QStringLiteral("主窗口至少保留一个标签页，才能把其它标签独立出去"));
+		return false;
+	}
+	const QString name = fileNameOrUntitled(tab->document->filePath());
+	DetachedEditorWindow *win = new DetachedEditorWindow(this);
+	m_detachedWindows.append(win);
+	connect(win, &QObject::destroyed, this, [this, win] {
+		m_detachedWindows.removeAll(win);
+	});
+	connect(win, &DetachedEditorWindow::closeRequested, this,
+		[this, win] { requestCloseDetached(win); });
+	connect(win, &DetachedEditorWindow::activated, this, [this, win] {
+		if (!win || !win->group())
+			return;
+		if (m_activeTabs != win->group())
+			setActiveGroup(win->group());
+		refreshDetachedChrome(win);
+		updatePathBar();
+	});
+	QTabWidget *group = createEditorGroup(win);
+	win->attachGroup(group);
+	wireDetachedPathBar(win);
+	installDetachedShortcuts(win);
+	moveTabToGroup(tab, group, 0);
+	// 尺寸取编辑区约六成，位置靠近拖出点，并限制在当前屏幕的可用区域里。
+	const QSize base = m_editorSplit && m_editorSplit->width() > 0
+		? m_editorSplit->size() : QSize(1000, 760);
+	const QSize size(std::max(560, base.width() * 3 / 5),
+		std::max(380, base.height() * 3 / 5));
+	QScreen *screen = QGuiApplication::screenAt(globalPos);
+	if (!screen)
+		screen = QGuiApplication::primaryScreen();
+	const QRect available = screen ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
+	QPoint topLeft = globalPos - QPoint(70, 22);
+	topLeft.setX(std::clamp(topLeft.x(), available.left(),
+		std::max(available.left(), available.right() - size.width() + 1)));
+	topLeft.setY(std::clamp(topLeft.y(), available.top(),
+		std::max(available.top(), available.bottom() - size.height() + 1)));
+	win->setGeometry(QRect(topLeft, size));
+	win->show();
+	win->raise();
+	win->activateWindow();
+	refreshDetachedChrome(win);
+	updatePathBar();
+	onNotice(QStringLiteral("已将“%1”独立为窗口；拖回主窗口标签栏或关闭窗口可归位").arg(name));
+	return true;
+}
+
+void MainWindow::dockTabsBack(DetachedEditorWindow *win) {
+	if (!win || !win->group())
+		return;
+	QTabWidget *target = m_tabs ? m_tabs : m_secondaryTabs;
+	if (!target)
+		return;
+	QPointer<DetachedEditorWindow> guard(win);
+	const QVector<Tab *> tabs = tabsInGroup(win->group());
+	Tab *last = nullptr;
+	for (Tab *tab : tabs) {
+		if (!tab)
+			continue;
+		removeTabFromGroup(*tab);
+		addTabToGroup(*tab, target, -1);
+		last = tab;
+	}
+	if (last) {
+		m_activeTabs = target;
+		target->setCurrentWidget(last->editor);
+		m_editor = last->editor;
+	}
+	collapseEmptyGroups();
+	for (Tab *tab : tabs) {
+		if (tab)
+			updateTabPresentation(*tab);
+	}
+	updateTitle();
+	updateStatusBar();
+	refreshOutline();
+	refreshTasks();
+	updatePathBar();
+	if (last)
+		last->editor->setFocus();
+	onNotice(QStringLiteral("独立窗口已关闭，%1 个标签已归位").arg(tabs.size()));
+}
+
+void MainWindow::requestCloseDetached(DetachedEditorWindow *win) {
+	if (!win || !win->group())
+		return;
+	QString behavior = m_settings.detachedCloseBehavior;
+	if (behavior != QLatin1String("dock") && behavior != QLatin1String("close"))
+		behavior = QStringLiteral("ask");
+	if (behavior == QLatin1String("ask")) {
+		QDialog dialog(win);
+		dialog.setWindowTitle(QStringLiteral("关闭独立窗口"));
+		auto *layout = new QVBoxLayout(&dialog);
+		auto *question = new QLabel(QStringLiteral("独立窗口“%1”里有 %2 个标签。关闭窗口时如何处理？")
+			.arg(win->windowTitle().section(QStringLiteral(" — "), 0, 0))
+			.arg(win->group()->count()), &dialog);
+		question->setWordWrap(true);
+		layout->addWidget(question);
+		auto *dockRadio = new QRadioButton(QStringLiteral("归位到主窗口标签栏"), &dialog);
+		dockRadio->setChecked(true);
+		auto *closeRadio = new QRadioButton(QStringLiteral("关闭这些标签"), &dialog);
+		auto *hint = new QLabel(QStringLiteral(
+			"归位不会丢失标签；关闭时未保存的文档仍会先询问保存。"), &dialog);
+		hint->setWordWrap(true);
+		auto *remember = new QCheckBox(
+			QStringLiteral("记住我的选择（之后可在「设置 → 编辑」中修改）"), &dialog);
+		layout->addWidget(dockRadio);
+		layout->addWidget(closeRadio);
+		layout->addWidget(hint);
+		layout->addWidget(remember);
+		auto *buttons = new QDialogButtonBox(
+			QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+		buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
+		buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+		connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+		connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+		layout->addWidget(buttons);
+		if (dialog.exec() != QDialog::Accepted)
+			return;
+		behavior = closeRadio->isChecked() ? QStringLiteral("close") : QStringLiteral("dock");
+		if (remember->isChecked()) {
+			m_settings.detachedCloseBehavior = behavior;
+			saveSettings();
+		}
+	}
+	if (behavior == QLatin1String("dock")) {
+		dockTabsBack(win);
+		return;
+	}
+	// close：逐个走现有关闭流程（未保存先询问；用户取消则中止关窗）。
+	QPointer<DetachedEditorWindow> guard(win);
+	const QVector<Tab *> tabs = tabsInGroup(win->group());
+	for (Tab *tab : tabs) {
+		if (!guard)
+			return;
+		bool cancelled = false;
+		closeTab(indexOfEditor(tab->editor), &cancelled);
+		if (cancelled)
+			return;
+	}
+	if (guard)
+		guard->closeNow();
+}
+
+QString MainWindow::encodingSummary(DocumentService *document) const {
+	if (!document)
+		return QStringLiteral("UTF-8 · LF");
+	const LoadReport &report = document->lastLoad();
+	const QString eol = report.lineEnding == LineEnding::CrLf ? QStringLiteral("CRLF")
+		: (report.lineEnding == LineEnding::Cr ? QStringLiteral("CR") : QStringLiteral("LF"));
+	if (report.ok && report.lossy) {
+		return QStringLiteral("非 UTF-8 · %1%2 处 · %3")
+			.arg(report.encodingIssuesTruncated ? QStringLiteral("至少 ") : QString())
+			.arg(report.encodingIssues.size()).arg(eol);
+	}
+	return QStringLiteral("%1%2 · %3").arg(QStringLiteral("UTF-8"),
+		report.hadBom ? QStringLiteral("+BOM") : QString(), eol);
+}
+
+QString MainWindow::languageSummaryForEditor(EditorView *editor) const {
+	const int index = indexOfEditor(editor);
+	if (index < 0)
+		return QString();
+	const QString key = effectiveLanguageKey(index);
+	QString text = lang::languageTitle(key);
+	if (index < m_tabList.size()) {
+		const Tab &tab = m_tabList.at(index);
+		if (!tab.languageOverride.isEmpty())
+			text += QStringLiteral("（临时）");
+		else if (key == QLatin1String("plain") && !tab.document->filePath().isEmpty())
+			text += QStringLiteral("（未识别）");
+	}
+	return text;
+}
+
+void MainWindow::refreshDetachedChrome(DetachedEditorWindow *win) {
+	if (!win || !win->group())
+		return;
+	QTabWidget *group = win->group();
+	auto *editor = qobject_cast<EditorView *>(group->currentWidget());
+	Tab *tab = tabForEditor(editor);
+	const QString name = tab ? fileNameOrUntitled(tab->document->filePath())
+		: QStringLiteral("独立窗口");
+	win->setWindowTitle(QStringLiteral("%1 — SVEdit · 独立窗口").arg(name));
+	QStringList parts;
+	if (editor)
+		parts << editor->caretLineColumnText();
+	if (tab && tab->document)
+		parts << encodingSummary(tab->document);
+	if (editor) {
+		const QString language = languageSummaryForEditor(editor);
+		if (!language.isEmpty())
+			parts << language;
+	}
+	win->setStatusText(parts.join(QStringLiteral(" · ")));
+}
+
+void MainWindow::wireDetachedPathBar(DetachedEditorWindow *win) {
+	PathBar *bar = win ? win->pathBar() : nullptr;
+	if (!bar)
+		return;
+	const auto focusGroup = [this, win] {
+		if (!win || !win->group())
+			return;
+		if (m_activeTabs != win->group())
+			setActiveGroup(win->group());
+	};
+	connect(bar, &PathBar::directoryActivated, this, [this, focusGroup](const QString &path) {
+		focusGroup();
+		navigateWorkspace(path);
+	});
+	connect(bar, &PathBar::fileActivated, this, [this, focusGroup](const QString &path) {
+		focusGroup();
+		showFileSwitcher(path);
+	});
+	connect(bar, &PathBar::copyRequested, this, [focusGroup, bar] {
+		focusGroup();
+		if (QClipboard *clipboard = QGuiApplication::clipboard())
+			clipboard->setText(bar->copyText());
+		});
+	connect(bar, &PathBar::modeChanged, this, [this, focusGroup](PathBar::Mode) {
+		focusGroup();
+		m_pathLocked = false;
+		m_pathActiveIndex = -1;
+		updatePathBar();
+	});
+	connect(bar, &PathBar::upRequested, this, [this, focusGroup] {
+		focusGroup();
+		pathBarUp();
+	});
+	connect(bar, &PathBar::enterRequested, this, [this, focusGroup] {
+		focusGroup();
+		pathBarEnter();
+	});
+	connect(bar, &PathBar::hierarchySegmentActivated, this,
+		[this, focusGroup](int index) {
+			focusGroup();
+			activateHierarchySegment(index);
+		});
+	connect(bar, &PathBar::hierarchyChooserRequested, this, [this, focusGroup] {
+		focusGroup();
+		showHierarchyChooser();
+	});
+	connect(bar, &PathBar::submoduleActivated, this, [this, focusGroup](int index) {
+		focusGroup();
+		enterPathSubmodule(index);
+	});
+}
+
+void MainWindow::installDetachedShortcuts(DetachedEditorWindow *win) {
+	const QVector<QAction *> actions{
+		m_actSave, m_actSaveAs, m_actUndo, m_actRedo,
+		m_actFind, m_actReplace, m_actFindNext, m_actFindPrev,
+		m_actGotoLine, m_actFormat, m_actToggleComment, m_actCloseTab,
+		m_actDefinition, m_actAssignment, m_actComplete, m_actColumnMode,
+		m_actAddCaret, m_actSingleCaret, m_actFontBigger, m_actFontSmaller
+	};
+	for (QAction *action : actions) {
+		if (!action || action->shortcut().isEmpty())
+			continue;
+		// 主窗口按钮都是 WindowShortcut：按窗口再注册一份，独立窗口激活时才生效。
+		auto *shortcut = new QShortcut(action->shortcut(), win);
+		shortcut->setContext(Qt::WindowShortcut);
+		connect(shortcut, &QShortcut::activated, action, &QAction::trigger);
+	}
+}
+
+void MainWindow::activateMainGroupContext() {
+	QWidget *focus = QApplication::focusWidget();
+	QTabWidget *chosen = nullptr;
+	QTabWidget *const candidates[] = {m_secondaryTabs, m_tabs};
+	for (QTabWidget *group : candidates) {
+		if (!group)
+			continue;
+		if (group == focus || group->isAncestorOf(focus)
+			|| group->tabBar() == focus || group->tabBar()->isAncestorOf(focus)) {
+			chosen = group;
+			break;
+		}
+	}
+	if (!chosen)
+		chosen = m_tabs;
+	if (chosen && m_activeTabs != chosen) {
+		setActiveGroup(chosen);
+		updatePathBar();
+	}
 }
 
 void MainWindow::closeTabsInGroup(QTabWidget *group, const QVector<int> &pageIndexes) {
@@ -3637,6 +4022,14 @@ void MainWindow::showTabContextMenu(QTabWidget *group, int pageIndex, const QPoi
 	const bool canSplit = m_secondaryTabs != nullptr || group->count() > 1;
 	splitRight->setEnabled(canSplit);
 	splitBottom->setEnabled(canSplit);
+	QAction *detachWindow = nullptr;
+	if (!isDetachedGroup(group)) {
+		detachWindow = menu.addAction(QStringLiteral("在独立窗口打开"));
+		detachWindow->setEnabled(mainEditorTabCount() > 1);
+		detachWindow->setToolTip(mainEditorTabCount() > 1
+			? QStringLiteral("把该标签移到普通顶层窗口；拖回标签栏或关闭窗口可归位")
+			: QStringLiteral("主窗口至少保留一个标签页"));
+	}
 	QAction *chosen = menu.exec(globalPos);
 	if (!chosen)
 		return;
@@ -3671,6 +4064,8 @@ void MainWindow::showTabContextMenu(QTabWidget *group, int pageIndex, const QPoi
 		splitTab(tab, Qt::RightEdge);
 	} else if (chosen == splitBottom) {
 		splitTab(tab, Qt::BottomEdge);
+	} else if (detachWindow && chosen == detachWindow) {
+		detachTab(tab, QCursor::pos());
 	}
 }
 
@@ -3768,7 +4163,10 @@ bool MainWindow::closeTab(int index, bool *cancelled) {
 	Tab &tab = m_tabList[index];
 
 	if (tab.document->isDirty()) {
-		const QMessageBox::StandardButton choice = QMessageBox::question(this,
+		QWidget *dialogParent = windowForGroup(tab.group);
+		if (!dialogParent)
+			dialogParent = this;
+		const QMessageBox::StandardButton choice = QMessageBox::question(dialogParent,
 			QStringLiteral("文档有未保存修改"),
 			QStringLiteral("“%1” 尚未保存，是否保存后再关闭？").arg(fileNameOrUntitled(tab.document->filePath())),
 			QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
@@ -10968,25 +11366,29 @@ bool MainWindow::findInstanceHierarchyPath(const QString &targetFile, const QStr
 }
 
 void MainWindow::updatePathBar() {
-	if (!m_pathBar)
+	PathBar *bar = pathBarForGroup(activeTabs());
+	if (!bar)
 		return;
+	// 独立窗口的文件模式上下导航会改动主窗口工作区，这里只显示路径与复制。
+	const bool detachedBar = bar != m_pathBar;
 	DocumentService *document = currentDocument();
 	const QString path = document ? document->filePath() : QString();
-	m_pathBar->setFilePath(path);
+	bar->setFilePath(path);
 
-	if (m_pathBar->mode() == PathBar::Mode::File) {
+	if (bar->mode() == PathBar::Mode::File) {
 		m_pathIsUvm = false;
 		m_uvmPathCandidates.clear();
 		m_uvmPathNodes.clear();
-		m_pathBar->setSubmodules({}, {});
-		m_pathBar->setCopyText(path);
+		bar->setSubmodules({}, {});
+		bar->setCopyText(path);
 		const QString root = m_fileTree ? m_fileTree->rootDirectory() : QString();
 		bool up = false;
 		if (!root.isEmpty()) {
 			const QFileInfo info(root);
 			up = info.absolutePath() != root;
 		}
-		m_pathBar->setNavigationEnabled(up, m_workspaceHistoryIndex > 0);
+		bar->setNavigationEnabled(detachedBar ? false : up,
+			detachedBar ? false : m_workspaceHistoryIndex > 0);
 		return;
 	}
 
@@ -11025,11 +11427,11 @@ void MainWindow::updatePathBar() {
 					.arg(node.createLine + 1);
 			tooltips << tip.join(QLatin1Char('\n'));
 		}
-		m_pathBar->setHierarchy(labels, tooltips, m_pathActiveIndex);
-		m_pathBar->setHierarchyChoices(uvmCandidates.size(), choiceIndex);
-		m_pathBar->setCopyText(labels.join(QLatin1Char('.')));
-		m_pathBar->setSubmodules({}, {});
-		m_pathBar->setNavigationEnabled(false, false);
+		bar->setHierarchy(labels, tooltips, m_pathActiveIndex);
+		bar->setHierarchyChoices(uvmCandidates.size(), choiceIndex);
+		bar->setCopyText(labels.join(QLatin1Char('.')));
+		bar->setSubmodules({}, {});
+		bar->setNavigationEnabled(false, false);
 		return;
 	}
 
@@ -11063,9 +11465,9 @@ void MainWindow::updatePathBar() {
 				.arg(node.instanceLine + 1);
 		tooltips << tip.join(QLatin1Char('\n'));
 	}
-	m_pathBar->setHierarchy(labels, tooltips, m_pathActiveIndex);
-	m_pathBar->setHierarchyChoices(candidates.size(), choiceIndex);
-	m_pathBar->setCopyText(labels.join(QLatin1Char('.')));
+	bar->setHierarchy(labels, tooltips, m_pathActiveIndex);
+	bar->setHierarchyChoices(candidates.size(), choiceIndex);
+	bar->setCopyText(labels.join(QLatin1Char('.')));
 
 	m_pathSubmodules.clear();
 	QStringList submoduleLabels;
@@ -11095,7 +11497,7 @@ void MainWindow::updatePathBar() {
 			}
 		}
 	}
-	m_pathBar->setSubmodules(submoduleLabels, submoduleTips);
+	bar->setSubmodules(submoduleLabels, submoduleTips);
 
 	bool up = false;
 	bool enter = false;
@@ -11113,7 +11515,7 @@ void MainWindow::updatePathBar() {
 			enter = true;
 		}
 	}
-	m_pathBar->setNavigationEnabled(up, enter);
+	bar->setNavigationEnabled(up, enter);
 }
 
 void MainWindow::navigateWorkspace(const QString &path, bool remember) {
@@ -11201,7 +11603,8 @@ void MainWindow::showFileSwitcher(const QString &path) {
 }
 
 void MainWindow::showHierarchyChooser() {
-	if (!m_pathBar || m_pathBar->mode() != PathBar::Mode::Hierarchy)
+	PathBar *bar = pathBarForGroup(activeTabs());
+	if (!bar || bar->mode() != PathBar::Mode::Hierarchy)
 		return;
 	const int count = m_pathIsUvm ? m_uvmPathCandidates.size() : m_pathCandidates.size();
 	if (count <= 1)
@@ -11337,7 +11740,8 @@ void MainWindow::enterPathSubmodule(int index) {
 }
 
 void MainWindow::pathBarUp() {
-	if (m_pathBar->mode() == PathBar::Mode::File) {
+	PathBar *bar = pathBarForGroup(activeTabs());
+	if (bar && bar->mode() == PathBar::Mode::File) {
 		workspaceUp();
 		return;
 	}
@@ -11446,7 +11850,8 @@ void MainWindow::pathBarUpByNode() {
 }
 
 void MainWindow::pathBarEnter() {
-	if (m_pathBar->mode() == PathBar::Mode::File) {
+	PathBar *bar = pathBarForGroup(activeTabs());
+	if (bar && bar->mode() == PathBar::Mode::File) {
 		workspaceBack();
 		return;
 	}
@@ -14613,8 +15018,12 @@ void MainWindow::showNotificationCenter() {
 }
 
 void MainWindow::updateTitle() {
-	DocumentService *document = currentDocument();
 	QTabWidget *group = activeTabs();
+	if (isDetachedGroup(group))
+		group = m_tabs; // 主窗口标题只跟随主窗口的标签组
+	EditorView *titleEditor = group ? qobject_cast<EditorView *>(group->currentWidget()) : nullptr;
+	Tab *titleTab = tabForEditor(titleEditor);
+	DocumentService *document = titleTab ? titleTab->document : nullptr;
 	const bool pathTab = group && signalPathAt(group, group->currentIndex());
 	const QString name = pathTab ? QStringLiteral("信号路径图")
 		: (document ? fileNameOrUntitled(document->filePath()) : QStringLiteral("未命名"));
@@ -14725,7 +15134,17 @@ void MainWindow::showEnvironmentDiagnostics() {
 	QMessageBox::information(this, QStringLiteral("环境诊断"), lines.join(QLatin1Char('\n')));
 }
 
+void MainWindow::changeEvent(QEvent *event) {
+	QMainWindow::changeEvent(event);
+	if (event->type() == QEvent::ActivationChange && isActiveWindow())
+		activateMainGroupContext();
+}
+
 void MainWindow::closeEvent(QCloseEvent *event) {
+	// 独立窗口先归位：m_tabList 本来就包含全部标签，退出流程照旧统一询问。
+	const QVector<DetachedEditorWindow *> detached = m_detachedWindows;
+	for (DetachedEditorWindow *win : detached)
+		dockTabsBack(win);
 	bool anyDirty = false;
 	for (const Tab &tab : m_tabList) {
 		if (tab.document->isDirty()) {

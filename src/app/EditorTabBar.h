@@ -54,6 +54,8 @@ signals:
 	void closeRequested(int index);
 	/// 从溢出列表激活原始标签索引（索引不会被隐藏/折叠重排）。
 	void overflowTabActivated(int index);
+	/// 标签被拖到本窗口之外释放：请求独立成窗口（index 为源页）。
+	void detachRequested(int index);
 	/// 外部文件拖到标签栏：交接给主窗口按“打开文件”处理。
 	/// 标签栏自己只接收内部标签拖动，不能让外部 URL 拖放被忽略掉。
 	void externalUrlsDropped(const QList<QUrl> &urls);

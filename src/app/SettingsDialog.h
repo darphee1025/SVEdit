@@ -106,6 +106,7 @@ private:
 	QSpinBox *m_notificationMaxAgeDays = nullptr;
 	QDoubleSpinBox *m_lineSpacing = nullptr;
 	QComboBox *m_theme = nullptr;
+	QComboBox *m_detachedClose = nullptr;
 	QComboBox *m_candidateTheme = nullptr;
 	QLineEdit *m_externalGvim = nullptr;
 	QLineEdit *m_externalTerminal = nullptr;

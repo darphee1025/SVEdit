@@ -54,6 +54,7 @@ private slots:
 		settings.workspaceRoot = QStringLiteral("/work/sv");
 		settings.projectFile = QStringLiteral("/work/sv/.svedit-project");
 		settings.fileTreeHistoryLimit = 87;
+		settings.detachedCloseBehavior = QStringLiteral("close");
 		settings.fileTreeIconMode = true;
 		settings.recentProjects = {
 			ProjectHistoryEntry{ QStringLiteral("/work/sv/top.svedit-project"),
@@ -778,6 +779,21 @@ private slots:
 		QVERIFY(layout != nullptr);
 		QCOMPARE(layout->currentData().toString(), QStringLiteral("tree"));
 		QCOMPARE(layout->currentText(), QStringLiteral("纵向追踪树（默认）"));
+	}
+
+	void detachedCloseSettingDefaultsToAskAndIsEditable() {
+		AppSettings defaults;
+		QCOMPARE(defaults.detachedCloseBehavior, QStringLiteral("ask"));
+		SettingsDialog dialog(defaults, {});
+		auto *combo = dialog.findChild<QComboBox *>(QStringLiteral("settingsDetachedClose"));
+		QVERIFY(combo != nullptr);
+		QCOMPARE(combo->currentData().toString(), QStringLiteral("ask"));
+		QCOMPARE(combo->count(), 3);
+		QCOMPARE(combo->itemData(1).toString(), QStringLiteral("dock"));
+		QCOMPARE(combo->itemData(2).toString(), QStringLiteral("close"));
+		combo->setCurrentIndex(combo->findData(QStringLiteral("dock")));
+		QVERIFY(QMetaObject::invokeMethod(&dialog, "accept", Qt::DirectConnection));
+		QCOMPARE(dialog.settings().detachedCloseBehavior, QStringLiteral("dock"));
 	}
 
 	void conditionalSettingsDefaultOnAndAreEditable() {

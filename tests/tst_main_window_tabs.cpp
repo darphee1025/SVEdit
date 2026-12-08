@@ -17,6 +17,7 @@
 #include "app/SearchWindow.h"
 #include "app/SignalPathWindow.h"
 #include "app/TracePopup.h"
+#include "app/DetachedEditorWindow.h"
 #include "app/EditorTabBar.h"
 #include "tasks/TasksPanel.h"
 #include "doc/RecoveryStore.h"
@@ -47,6 +48,7 @@
 #include <QKeyEvent>
 #include <QByteArray>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
 #include <QDragEnterEvent>
@@ -75,6 +77,7 @@
 #include <QRadioButton>
 #include <QRegularExpression>
 #include <QCryptographicHash>
+#include <QShortcut>
 #include <QSpinBox>
 #include <QTabBar>
 #include <QTableWidget>
@@ -101,6 +104,7 @@
 
 using svedit::AppSettings;
 using svedit::CompareView;
+using svedit::DetachedEditorWindow;
 using svedit::DocumentService;
 using svedit::EditorView;
 using svedit::EncodingRepairDialog;
@@ -11208,6 +11212,134 @@ private slots:
 		QCOMPARE(QFileInfo(window.currentDocument()->filePath()).fileName(),
 			QStringLiteral("child.sv"));
 		QCOMPARE(window.currentEditor()->currentLine(), 0);
+	}
+
+	// 标签独立成窗口：带自己的路径栏/状态行与快捷键；关闭时按设置“归位”或“关闭标签”。
+	void detachedTabWindowDocksBackBySetting() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString stateDir = QDir(dir.path()).filePath(QStringLiteral("state"));
+		QDir().mkpath(stateDir);
+		qputenv("SVEDIT_STATE_DIR", stateDir.toLocal8Bit());
+		{
+			AppSettings settings;
+			settings.detachedCloseBehavior = QStringLiteral("dock");
+			SettingsStore store(QDir(stateDir).filePath(QStringLiteral("settings.json")));
+			QString error;
+			QVERIFY2(store.save(settings, &error), qPrintable(error));
+		}
+		const QString a = makeSample(dir.path(), QStringLiteral("a.sv"));
+		const QString b = makeSample(dir.path(), QStringLiteral("b.sv"));
+
+		MainWindow window;
+		window.show();
+		QVERIFY(window.openPath(a));
+		QVERIFY(window.openPath(b));
+		QCOMPARE(window.tabCount(), 2);
+		QCOMPARE(window.detachedWindowCount(), 0);
+
+		QVERIFY(window.detachTabAt(1));
+		QCOMPARE(window.detachedWindowCount(), 1);
+		QCOMPARE(window.tabCount(), 2);
+		DetachedEditorWindow *detached = nullptr;
+		for (QWidget *widget : QApplication::topLevelWidgets()) {
+			if (widget->objectName() == QLatin1String("detachedEditorWindow"))
+				detached = qobject_cast<DetachedEditorWindow *>(widget);
+		}
+		QVERIFY(detached != nullptr);
+		QVERIFY(detached->isWindow());
+		QCOMPARE(detached->group()->count(), 1);
+		QCOMPARE(detached->group()->window(), detached);
+		// 路径栏与状态行跟到独立窗口；快捷键按窗口注册了一份。
+		QVERIFY(detached->pathBar() != nullptr);
+		QCOMPARE(detached->pathBar()->copyText(), b);
+		QVERIFY(!detached->findChildren<QShortcut *>().isEmpty());
+		auto *status = detached->findChild<QLabel *>(QStringLiteral("detachedStatusLabel"));
+		QVERIFY(status != nullptr);
+		QVERIFY(status->text().contains(QStringLiteral("列")));
+
+		// 主窗口至少保留一个标签页：剩下一个时拒绝再独立。
+		QVERIFY(!window.detachTabAt(0));
+		QCOMPARE(window.detachedWindowCount(), 1);
+
+		// 设置=归位：关闭独立窗口，标签回到主窗口。
+		detached->close();
+		QTRY_COMPARE(window.detachedWindowCount(), 0);
+		QCOMPARE(window.tabCount(), 2);
+		QCOMPARE(window.primaryTabWidget()->count(), 2);
+	}
+
+	// 设置=关闭标签：关闭独立窗口时按现有关闭流程关掉里面的标签。
+	void detachedTabWindowClosesTabsBySetting() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString stateDir = QDir(dir.path()).filePath(QStringLiteral("state"));
+		QDir().mkpath(stateDir);
+		qputenv("SVEDIT_STATE_DIR", stateDir.toLocal8Bit());
+		{
+			AppSettings settings;
+			settings.detachedCloseBehavior = QStringLiteral("close");
+			SettingsStore store(QDir(stateDir).filePath(QStringLiteral("settings.json")));
+			QString error;
+			QVERIFY2(store.save(settings, &error), qPrintable(error));
+		}
+		const QString a = makeSample(dir.path(), QStringLiteral("a.sv"));
+		const QString b = makeSample(dir.path(), QStringLiteral("b.sv"));
+
+		MainWindow window;
+		window.show();
+		QVERIFY(window.openPath(a));
+		QVERIFY(window.openPath(b));
+		QVERIFY(window.detachTabAt(1));
+		DetachedEditorWindow *detached = nullptr;
+		for (QWidget *widget : QApplication::topLevelWidgets()) {
+			if (widget->objectName() == QLatin1String("detachedEditorWindow"))
+				detached = qobject_cast<DetachedEditorWindow *>(widget);
+		}
+		QVERIFY(detached != nullptr);
+		detached->close();
+		QTRY_COMPARE(window.detachedWindowCount(), 0);
+		QCOMPARE(window.tabCount(), 1);
+	}
+
+	// 默认“每次询问”：关闭时弹对话框，取消则窗口保持不动。
+	void detachedTabWindowAsksAndCancelKeepsWindow() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString stateDir = QDir(dir.path()).filePath(QStringLiteral("state"));
+		QDir().mkpath(stateDir);
+		qputenv("SVEDIT_STATE_DIR", stateDir.toLocal8Bit());
+		const QString a = makeSample(dir.path(), QStringLiteral("a.sv"));
+		const QString b = makeSample(dir.path(), QStringLiteral("b.sv"));
+
+		MainWindow window;
+		window.show();
+		QVERIFY(window.openPath(a));
+		QVERIFY(window.openPath(b));
+		QVERIFY(window.detachTabAt(1));
+		DetachedEditorWindow *detached = nullptr;
+		for (QWidget *widget : QApplication::topLevelWidgets()) {
+			if (widget->objectName() == QLatin1String("detachedEditorWindow"))
+				detached = qobject_cast<DetachedEditorWindow *>(widget);
+		}
+		QVERIFY(detached != nullptr);
+
+		bool sawDialog = false;
+		QTimer::singleShot(20, [&sawDialog] {
+			for (QWidget *widget : QApplication::topLevelWidgets()) {
+				auto *dialog = qobject_cast<QDialog *>(widget);
+				if (!dialog || !dialog->isVisible()
+					|| dialog->windowTitle() != QStringLiteral("关闭独立窗口"))
+					continue;
+				sawDialog = true;
+				if (auto *buttons = dialog->findChild<QDialogButtonBox *>())
+					buttons->rejected();
+			}
+		});
+		detached->close();
+		QVERIFY(sawDialog);
+		QCOMPARE(window.detachedWindowCount(), 1);
+		QCOMPARE(window.tabCount(), 2);
 	}
 };
 

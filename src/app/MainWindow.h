@@ -88,6 +88,7 @@ class LogPanel;
 class TerminalPanel;
 class EditorView;
 class FileTreePanel;
+class DetachedEditorWindow;
 class HierarchyPanel;
 class HoverTooltip;
 class TracePopup;
@@ -152,6 +153,10 @@ public:
 	QVector<analysis::TraceUnit> traceUnits(const QString &currentFile);
 	/// 供测试/自动化：当前有几个编辑器分栏，以及当前活动标签栏。
 	int editorGroupCount() const;
+	/// 把第 globalIndex 个标签独立成窗口（拖出标签栏 / 标签右键菜单 / 测试入口）。
+	bool detachTabAt(int globalIndex, const QPoint &globalPos = QPoint());
+	/// 当前独立编辑窗口数量（测试与通知用）。
+	int detachedWindowCount() const { return m_detachedWindows.size(); }
 	QTabWidget *primaryTabWidget() const { return m_tabs; }
 	QTabWidget *activeTabWidget() const;
 
@@ -217,6 +222,7 @@ public:
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
+	void changeEvent(QEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
 	void moveEvent(QMoveEvent *event) override;
 	// 拖文件进窗口就打开。编辑区内的拖放由 Scintilla 自己接住（uriDropped），
@@ -502,7 +508,28 @@ private:
 	analysis::TraceGraph buildSignalPathGraph(const QString &signal, const QString &module,
 		const QString &file, int line);
 	void updateEditActions();
-	QTabWidget *createEditorGroup();
+	QTabWidget *createEditorGroup(QWidget *host = nullptr);
+	/// 创建独立窗口并搬入标签；主窗口至少保留一个标签页。
+	bool detachTab(Tab *tab, const QPoint &globalPos);
+	DetachedEditorWindow *windowForGroup(QTabWidget *group) const;
+	PathBar *pathBarForGroup(QTabWidget *group) const;
+	bool isDetachedGroup(QTabWidget *group) const;
+	int mainEditorTabCount() const;
+	/// 把独立窗口里的标签按原页序搬回主标签栏（窗口随后由 collapseEmptyGroups 关闭）。
+	void dockTabsBack(DetachedEditorWindow *win);
+	/// 独立窗口的关闭请求：按设置归位 / 关闭标签；首次询问并允许记住。
+	void requestCloseDetached(DetachedEditorWindow *win);
+	/// 刷新独立窗口的标题与状态行（行/列、编码、语言）。
+	void refreshDetachedChrome(DetachedEditorWindow *win);
+	/// 状态行/独立窗口共用的编码摘要与语言摘要。
+	QString encodingSummary(DocumentService *document) const;
+	QString languageSummaryForEditor(EditorView *editor) const;
+	/// 独立窗口的路径栏接到主窗口同一套处理（先把它设为当前上下文）。
+	void wireDetachedPathBar(DetachedEditorWindow *win);
+	/// 独立窗口可用的快捷键（按窗口生效，触发主窗口同一批 QAction）。
+	void installDetachedShortcuts(DetachedEditorWindow *win);
+	/// 主窗口重新激活时按焦点把当前上下文切回主窗口的标签组。
+	void activateMainGroupContext();
 	QTabWidget *activeTabs() const;
 	Tab *tabForEditor(EditorView *editor);
 	Tab *tabAt(QTabWidget *group, int pageIndex);
@@ -722,6 +749,7 @@ private:
 	void discardSnapshotFor(int index);
 
 	QSplitter *m_editorSplit = nullptr;
+	QVector<DetachedEditorWindow *> m_detachedWindows; ///< 独立编辑窗口（标签已搬出主分栏）
 	QTabWidget *m_tabs = nullptr;          ///< 主标签栏
 	QTabWidget *m_secondaryTabs = nullptr; ///< 第一次分栏时创建；最多两个分栏
 	QTabWidget *m_activeTabs = nullptr;    ///< 最近获得焦点的标签栏

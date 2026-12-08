@@ -138,6 +138,8 @@ struct AppSettings {
 	QString tabConversion = QStringLiteral("none");
 	int tabWidth = 4;
 	int indentWidth = 4;
+	/// 关闭独立编辑窗口时：ask=每次询问 / dock=归位到主窗口 / close=关闭其中的标签。
+	QString detachedCloseBehavior = QStringLiteral("ask");
 	bool showLineNumbers = true;
 	bool highlightCurrentLine = true;
 	bool showWhitespace = false;
