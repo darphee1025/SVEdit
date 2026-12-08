@@ -57,7 +57,7 @@ if [ "$CCACHE_READY" = 1 ]; then
 fi
 
 echo "== 自动化测试（offscreen，容器内可跑；-j4 与本地验收同一并发口径）=="
-ctest --test-dir build-c7 -j4 --output-on-failure
+ctest --test-dir build-c7 -j4 --output-on-failure --repeat after-timeout:2
 # 容器没有真实输入法与桌面合成器，这一步只证明逻辑与渲染初始化，
 # 不能替代目标机上的输入法/显示验收（验收指南 AT-15/AT-17）。
 

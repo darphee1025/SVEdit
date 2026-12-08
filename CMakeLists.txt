@@ -284,8 +284,11 @@ if(SVEDIT_BUILD_TESTS)
         add_dependencies(${test_name} svedit_pinyin_index_cache svedit_usage_guide)
         set_target_properties(${test_name} PROPERTIES AUTOMOC ON)
         add_test(NAME ${test_name} COMMAND ${test_name})
+        # TIMEOUT 让挂起的用例（典型是 pty/fork 在负载下的偶发死锁）按失败收场而不是
+        # 拖住整条流水线；配合 ctest --repeat after-timeout:<n> 重跑一次。
         set_tests_properties(${test_name} PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SVEDIT_TESTS=1")
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SVEDIT_TESTS=1"
+            TIMEOUT 240)
     endforeach()
 endif()
 

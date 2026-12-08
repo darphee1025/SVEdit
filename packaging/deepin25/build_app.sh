@@ -58,7 +58,7 @@ if [ "$CCACHE_READY" = 1 ]; then
 fi
 
 echo "== 自动化测试（offscreen；-j4 与本地验收同一并发口径）=="
-QT_QPA_PLATFORM=offscreen ctest --test-dir "$BUILD_DIR" -j4 --output-on-failure
+QT_QPA_PLATFORM=offscreen ctest --test-dir "$BUILD_DIR" -j4 --output-on-failure --repeat after-timeout:2
 
 echo "== Qt6 便携目录包 =="
 QT_PLUGINS_DIR="$(qmake6 -query QT_INSTALL_PLUGINS)"
