@@ -2,6 +2,7 @@
 #include "tree/BookmarkStrip.h"
 
 #include "app/FileManagerLauncher.h"
+#include "app/FilterHighlightDelegate.h"
 #include "app/PanelMenuButton.h"
 #include "app/Theme.h"
 
@@ -83,12 +84,27 @@ public:
 		m_p4Statuses = statuses;
 	}
 
+	/// 筛选框的当前关键字；非空时名称列命中的子串加粗换强调色。
+	void setQuickFilterNeedle(const QString &needle) {
+		m_needle = needle;
+	}
+
 	void paint(QPainter *painter, const QStyleOptionViewItem &option,
 		const QModelIndex &index) const override {
-		QStyledItemDelegate::paint(painter, option, index);
-		// 后缀徽标/P4 圆点只属于名称列；大小/时间列复用同一个 delegate。
-		if (index.column() != 0)
+		// 大小/时间列复用同一个 delegate：不走筛选高亮，按默认绘制。
+		if (index.column() != 0) {
+			QStyledItemDelegate::paint(painter, option, index);
 			return;
+		}
+		// 名称列：底色/图标/焦点先按空文本走一遍默认绘制，文字交给筛选高亮分段画。
+		QStyleOptionViewItem opt(option);
+		initStyleOption(&opt, index);
+		const QString text = opt.text;
+		opt.text.clear();
+		QStyle *style = opt.widget ? opt.widget->style() : QApplication::style();
+		style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
+		if (!text.isEmpty())
+			paintFilterHighlightedText(painter, opt, text, m_needle);
 		QModelIndex source = index;
 		if (const auto *proxy = qobject_cast<const QSortFilterProxyModel *>(index.model()))
 			source = proxy->mapToSource(index);
@@ -115,9 +131,6 @@ public:
 		if (badge.size() > 4)
 			badge.clear();
 
-		QStyleOptionViewItem opt(option);
-		initStyleOption(&opt, index);
-		QStyle *style = opt.widget ? opt.widget->style() : QApplication::style();
 		QRect iconRect = style->subElementRect(QStyle::SE_ItemViewItemDecoration, &opt, opt.widget);
 		if (!iconRect.isValid() || iconRect.width() < 6)
 			iconRect = QRect(opt.rect.left() + 2, opt.rect.top() + 2, 16, 16);
@@ -128,7 +141,7 @@ public:
 		const QFontMetrics fm(font);
 
 		// 图标网格已有文件名和系统图标，后缀角标在下方文字旁容易看成额外字符。
-		if (!badge.isEmpty() && option.decorationPosition != QStyleOptionViewItem::Top) {
+		if (!badge.isEmpty() && opt.decorationPosition != QStyleOptionViewItem::Top) {
 			const int badgeWidth = fm.horizontalAdvance(badge) + 4;
 			const int badgeHeight = std::max(9, fm.height() - 2);
 			QRect badgeRect(iconRect.right() - badgeWidth + 4,
@@ -226,6 +239,7 @@ private:
 	QMap<QString, QString> m_suffixes = lang::defaultSuffixMap();
 	QVector<P4Client> m_p4Clients;
 	QHash<QString, p4::FileStatus> m_p4Statuses;
+	QString m_needle;
 	bool m_showP4 = false;
 };
 
@@ -301,10 +315,11 @@ protected:
 		if (!fs)
 			return true;
 		const QModelIndex index = fs->index(sourceRow, 0, sourceParent);
-		// 目录始终保留，便于展开后继续筛选文件；只筛文件名，不递归读盘。
+		// 目录始终保留，便于展开后继续筛选文件；默认只筛文件名（含后缀），
+		// 关键字里写了路径分隔符（`code/top`）才按整条路径命中。不递归读盘。
 		if (fs->isDir(index))
 			return true;
-		return fs->fileName(index).contains(m_quickFilter, Qt::CaseInsensitive);
+		return filterMatchesFileRow(fs->fileName(index), fs->filePath(index), m_quickFilter);
 	}
 
 	bool lessThan(const QModelIndex &left, const QModelIndex &right) const override {
@@ -508,15 +523,6 @@ FileTreePanel::FileTreePanel(QWidget *parent)
 		[this](bool active) { setP4FilterActive(active); });
 	header->addWidget(m_p4FilterButton);
 
-	m_collapseButton = new CompactToolButton(this);
-	m_collapseButton->setObjectName(QStringLiteral("fileTreeCollapseButton"));
-	m_collapseButton->setText(QStringLiteral("⊟"));
-	m_collapseButton->setToolTip(QStringLiteral("折叠所有目录"));
-	stylePanelHeaderButton(m_collapseButton);
-	connect(m_collapseButton, &QToolButton::clicked,
-		this, &FileTreePanel::collapseAllDirectories);
-	header->addWidget(m_collapseButton);
-
 	m_externalBack = new CompactToolButton(this);
 	m_externalBack->setObjectName(QStringLiteral("fileTreeExternalBackButton"));
 	m_externalBack->setText(QStringLiteral("返回项目"));
@@ -646,10 +652,34 @@ FileTreePanel::FileTreePanel(QWidget *parent)
 	filterLabel->setBuddy(m_quickFilter);
 	filterRow->addWidget(filterLabel);
 	filterRow->addWidget(m_quickFilter, 1);
+	// 折叠/展开在筛选行右侧：和筛选结果一起用，不必回到头行找。
+	m_collapseButton = new CompactToolButton(this);
+	m_collapseButton->setObjectName(QStringLiteral("fileTreeCollapseButton"));
+	m_collapseButton->setText(QStringLiteral("折叠"));
+	m_collapseButton->setToolTip(QStringLiteral("折叠所有目录"));
+	stylePanelHeaderButton(m_collapseButton);
+	connect(m_collapseButton, &QToolButton::clicked,
+		this, &FileTreePanel::collapseAllDirectories);
+	filterRow->addWidget(m_collapseButton);
+	m_expandButton = new CompactToolButton(this);
+	m_expandButton->setObjectName(QStringLiteral("fileTreeExpandButton"));
+	m_expandButton->setText(QStringLiteral("展开"));
+	m_expandButton->setToolTip(QStringLiteral(
+		"有筛选时展开到命中；无筛选时只展开两层（根的子目录展开、孙代可见）"));
+	stylePanelHeaderButton(m_expandButton);
+	connect(m_expandButton, &QToolButton::clicked,
+		this, &FileTreePanel::expandAllDirectories);
+	filterRow->addWidget(m_expandButton);
 	layout->addLayout(filterRow);
 	connect(m_quickFilter, &QLineEdit::textChanged, this, [this](const QString &text) {
 		if (m_filterProxy)
 			static_cast<FileTreeProxyModel *>(m_filterProxy)->setQuickFilter(text.trimmed());
+		if (m_delegate)
+			m_delegate->setQuickFilterNeedle(text.trimmed());
+		if (m_view)
+			m_view->viewport()->update();
+		if (m_iconView)
+			m_iconView->viewport()->update();
 	});
 
 	m_openedModel = new QStandardItemModel(this);
@@ -678,6 +708,12 @@ FileTreePanel::FileTreePanel(QWidget *parent)
 	m_view->setSelectionMode(QAbstractItemView::ExtendedSelection);
 	m_delegate = new FileBadgeDelegate(this);
 	m_view->setItemDelegate(m_delegate);
+	// 「展开两层」要等目录懒加载：每有目录取完就按 pending 深度补走一遍，
+	// 静默 400 ms 后作废（用户已走开/又点了折叠），不影响以后新出现的目录。
+	m_expandTimer = new QTimer(this);
+	m_expandTimer->setSingleShot(true);
+	m_expandTimer->setInterval(400);
+	connect(m_expandTimer, &QTimer::timeout, this, [this] { m_expandDepthPending = -1; });
 	m_iconView = new QListView(this);
 	m_iconView->setObjectName(QStringLiteral("fileTreeIconView"));
 	m_iconView->setViewMode(QListView::IconMode);
@@ -794,6 +830,12 @@ void FileTreePanel::onDirectoryLoaded(const QString &path) {
 		applyViewRoot();
 	if (!m_pendingExpand.isEmpty())
 		restoreExpandedDirs();
+	// 「展开两层」等懒加载：每有目录取完就按 pending 深度补走一遍；静默 400 ms 作废。
+	if (m_expandDepthPending >= 0 && m_view && !m_p4FilterActive) {
+		m_view->expandToDepth(m_expandDepthPending);
+		if (m_expandTimer)
+			m_expandTimer->start();
+	}
 }
 
 bool FileTreePanel::setRootDirectory(const QString &directory) {
@@ -1054,6 +1096,9 @@ void FileTreePanel::showOpenedModel(bool show) {
 		}
 		m_view->setSortingEnabled(false);
 		m_view->setModel(m_openedModel);
+		// P4 分组视图不走普通筛选：临时关掉高亮 needle，退出时按筛选框恢复。
+		if (m_delegate)
+			m_delegate->setQuickFilterNeedle(QString());
 		m_view->setRootIndex(QModelIndex());
 		configureP4Columns(m_p4ColumnWidths);
 		if (m_viewStack)
@@ -1062,6 +1107,8 @@ void FileTreePanel::showOpenedModel(bool show) {
 			m_viewModeButton->setEnabled(false);
 	} else {
 		m_view->setModel(m_filterProxy);
+		if (m_delegate && m_quickFilter)
+			m_delegate->setQuickFilterNeedle(m_quickFilter->text().trimmed());
 		m_view->setSortingEnabled(false);
 		m_filterProxy->sort(0, Qt::AscendingOrder);
 		configureFileTreeColumns();
@@ -1795,8 +1842,49 @@ QModelIndex FileTreePanel::activeIndex() const {
 }
 
 void FileTreePanel::collapseAllDirectories() {
+	m_expandDepthPending = -1;
+	if (m_expandTimer)
+		m_expandTimer->stop();
 	if (m_view)
 		m_view->collapseAll();
+}
+
+void FileTreePanel::expandAllDirectories() {
+	if (!m_view)
+		return;
+	if (m_p4FilterActive) {
+		// P4 分组视图只有几条 change 行，没有懒加载目录，直接全展开；
+		// 随后的重建仍按用户留下的展开记忆还原。
+		m_view->expandAll();
+		return;
+	}
+	const bool filtering = m_quickFilter && !m_quickFilter->text().trimmed().isEmpty();
+	if (!filtering) {
+		// 无筛选：只展开两层（顶层目录与其子目录展开，孙代可见但不展开）。
+		// 目录是懒加载的：先按当前已取到行展开，pending 深度在 directoryLoaded 里补走。
+		m_expandDepthPending = 1;
+		m_view->expandToDepth(m_expandDepthPending);
+		if (m_expandTimer)
+			m_expandTimer->start();
+		return;
+	}
+	m_expandDepthPending = -1;
+	// 有筛选：目标是命中链全部铺开。目录是懒加载的，第一波只展开已经取到行的目录；
+	// 随后模型会插入新行，按轮补走（有界 3 轮），不做无休止递归。
+	m_view->expandAll();
+	scheduleFilterExpansionRetry(3);
+}
+
+void FileTreePanel::scheduleFilterExpansionRetry(int remaining) {
+	if (remaining <= 0)
+		return;
+	QTimer::singleShot(80, this, [this, remaining] {
+		if (!m_view || m_p4FilterActive || !m_quickFilter
+			|| m_quickFilter->text().trimmed().isEmpty())
+			return;
+		m_view->expandAll();
+		scheduleFilterExpansionRetry(remaining - 1);
+	});
 }
 
 void FileTreePanel::applyViewRoot() {

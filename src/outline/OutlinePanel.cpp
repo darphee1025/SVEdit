@@ -1,4 +1,5 @@
 #include "outline/OutlinePanel.h"
+#include "app/FilterHighlightDelegate.h"
 #include "app/PanelMenuButton.h"
 #include <QDockWidget>
 #include "input/TextInputEdit.h"
@@ -180,6 +181,9 @@ OutlinePanel::OutlinePanel(QWidget *parent)
 		&OutlinePanel::showContextMenu);
 	// 重建（每次编辑后的 300 ms 防抖刷新）不该把用户手动展开的分组折回去。
 	m_memory.attach(m_tree, outlineItemLabel);
+	// 筛选命中：命中的子串在结果里加粗换强调色，行底色不动。
+	m_delegate = new FilterHighlightDelegate(m_tree);
+	m_tree->setItemDelegate(m_delegate);
 	layout->addWidget(m_tree, 1);
 
 	m_status = new QLabel(this);
@@ -352,11 +356,14 @@ void OutlinePanel::clear() {
 
 void OutlinePanel::applyFilter(const QString &text) {
 	const QString needle = text.trimmed();
+	if (m_delegate)
+		m_delegate->setNeedle(needle);
 	if (needle.isEmpty()) {
 		for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
 			filterTreeItem(m_tree->topLevelItem(i), needle, false);
 		// 清空过滤：过滤期间被强制展开的分组回到用户留下的状态（没动过的回默认）。
 		m_memory.restore(m_tree, false, false);
+		m_tree->viewport()->update();
 		return;
 	}
 	// 命中处必须展开才看得见；这是程序化展开，不能记进用户展开记忆，
@@ -365,6 +372,7 @@ void OutlinePanel::applyFilter(const QString &text) {
 	for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
 		filterTreeItem(m_tree->topLevelItem(i), needle, false);
 	m_memory.endProgrammatic();
+	m_tree->viewport()->update();
 }
 
 void OutlinePanel::beginRebuild(const QString &sourceKey) {

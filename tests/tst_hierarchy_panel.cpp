@@ -340,6 +340,91 @@ private slots:
 		QVERIFY(!otherItem->isHidden());
 	}
 
+	// 命中链铺开：只显示命中行与它的祖先，并且只展开「后代里有命中」的枝干。
+	// 模块树按行上看得见的名字匹配——子行的 tooltip 里带源文件路径，父行一命中，
+	// 整棵子树的路径都跟着命中，看上去就像过滤时默认全展开。
+	void filterExpandsHitChainOnlyNotWholeSubtree() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString root = dir.path();
+		const QString topFile = QDir(root).filePath(QStringLiteral("top.sv"));
+		writeFile(topFile, QStringLiteral(
+			"module top;\n"
+			"  mid u_mid ();\n"
+			"endmodule\n"));
+		const QString midFile = QDir(root).filePath(QStringLiteral("mid.sv"));
+		writeFile(midFile, QStringLiteral(
+			"module mid;\n"
+			"  leaf u_leaf ();\n"
+			"endmodule\n"));
+		writeFile(QDir(root).filePath(QStringLiteral("leaf.sv")),
+			QStringLiteral("module leaf; endmodule\n"));
+
+		ResolvedProject project;
+		project.config.baseDir = root;
+		project.config.workspaceRoot = root;
+		project.config.tops = QStringList{QStringLiteral("top")};
+		project.files = QStringList{topFile, midFile,
+			QDir(root).filePath(QStringLiteral("leaf.sv"))};
+		ProjectIndex index;
+		QVERIFY(index.build(project));
+
+		HierarchyPanel panel;
+		panel.resize(420, 320);
+		panel.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&panel));
+		panel.setProject(project, index);
+		QTreeWidget *tree = panel.findChild<QTreeWidget *>(QStringLiteral("hierarchyTree"));
+		QVERIFY(tree);
+		QTreeWidgetItem *rootItem = tree->topLevelItem(0);
+		QVERIFY(rootItem);
+		QTreeWidgetItem *midItem = rootItem->child(0);
+		QVERIFY(midItem);
+		QTreeWidgetItem *leafItem = midItem->child(0);
+		QVERIFY(leafItem);
+		// u_mid 的例化行在 top.sv 里：tooltip 带路径，过滤 top 时它不该因此显示
+		QVERIFY2(midItem->toolTip(0).contains(QStringLiteral("top.sv")),
+			qPrintable(midItem->toolTip(0)));
+
+		QLineEdit *filter = panel.findChild<QLineEdit *>(QStringLiteral("hierarchyFilter"));
+		QVERIFY(filter);
+
+		// 只命中顶层行：子行全隐藏（顶层行按默认一层本来就是展开的，不受影响）
+		filter->setText(QStringLiteral("top"));
+		QCoreApplication::processEvents();
+		QVERIFY(!rootItem->isHidden());
+		QVERIFY2(midItem->isHidden(), "子行只在 tooltip 路径里命中时不该显示");
+		QVERIFY(leafItem->isHidden());
+		QCOMPARE(visibleRowCount(tree), 1);
+
+		// 命中中间行：祖先铺开到命中处，命中行自己保持折叠（子行没有命中）
+		filter->setText(QStringLiteral("mid"));
+		QCoreApplication::processEvents();
+		QVERIFY(!rootItem->isHidden());
+		QVERIFY(!midItem->isHidden());
+		QVERIFY(leafItem->isHidden());
+		QVERIFY(rootItem->isExpanded());
+		QVERIFY2(!midItem->isExpanded(), "只自身命中的行不该被强制展开");
+		QCOMPARE(visibleRowCount(tree), 2);
+
+		// 命中最深行：整条命中链铺开
+		filter->setText(QStringLiteral("leaf"));
+		QCoreApplication::processEvents();
+		QVERIFY(!rootItem->isHidden());
+		QVERIFY(!midItem->isHidden());
+		QVERIFY(!leafItem->isHidden());
+		QVERIFY(rootItem->isExpanded());
+		QVERIFY(midItem->isExpanded());
+		QCOMPARE(visibleRowCount(tree), 3);
+
+		// 清空过滤：全部节点回来，展开形状回到用户留下的默认一层
+		filter->clear();
+		QCoreApplication::processEvents();
+		QVERIFY(!midItem->isHidden());
+		QVERIFY(!leafItem->isHidden());
+		QCOMPARE(visibleRowCount(tree), 2);
+	}
+
 	void fileModeShowsBaseNamesAndFullPathTooltip() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());
@@ -365,6 +450,22 @@ private slots:
 		QLineEdit *filter = panel.findChild<QLineEdit *>(QStringLiteral("hierarchyFilter"));
 		QVERIFY(filter != nullptr);
 		filter->setText(QStringLiteral("rtl/"));
+		QCoreApplication::processEvents();
+		QVERIFY(!files->topLevelItem(0)->isHidden());
+
+		// 默认只按文件名（含后缀）匹配：目录名不参与。
+		filter->setText(QStringLiteral("rtl"));
+		QCoreApplication::processEvents();
+		QVERIFY2(files->topLevelItem(0)->isHidden(), "目录名不该参与默认匹配");
+		// 显式写路径才按整条路径命中。
+		filter->setText(QStringLiteral("rtl/top"));
+		QCoreApplication::processEvents();
+		QVERIFY(!files->topLevelItem(0)->isHidden());
+		// 文件名（含后缀）照旧命中。
+		filter->setText(QStringLiteral("top.sv"));
+		QCoreApplication::processEvents();
+		QVERIFY(!files->topLevelItem(0)->isHidden());
+		filter->clear();
 		QCoreApplication::processEvents();
 		QVERIFY(!files->topLevelItem(0)->isHidden());
 	}

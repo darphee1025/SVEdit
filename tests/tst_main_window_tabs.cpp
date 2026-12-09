@@ -4378,6 +4378,9 @@ private slots:
 		const int index = secondary->currentIndex();
 		QWidget *closeButton = secondaryBar->tabButton(index, QTabBar::RightSide);
 		QVERIFY2(closeButton != nullptr, "标签应带自定义关闭按钮");
+		// offscreen 下窗口要先曝光，合成鼠标移动才会被路由到标签栏；全量跑本二进制时
+		// 曝光事件可能还没派发（单独跑该函数反而通过），等一下就稳定。
+		QVERIFY(QTest::qWaitForWindowExposed(&window));
 		QVERIFY2(!closeButton->property("active").toBool(), "未悬停时关闭按钮不应显示");
 		QTest::mouseMove(secondaryBar, secondaryBar->tabRect(index).center());
 		QTRY_VERIFY(closeButton->property("active").toBool());

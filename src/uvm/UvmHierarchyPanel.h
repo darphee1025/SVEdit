@@ -24,6 +24,7 @@ class PanelMenuButton;
 
 class TextInputController;
 class TextInputEdit;
+class FilterHighlightDelegate;
 
 class UvmHierarchyPanel : public QWidget {
 	Q_OBJECT
@@ -99,6 +100,8 @@ private:
 
 	QStackedWidget *m_viewStack = nullptr;
 	QTreeWidget *m_tree = nullptr;
+	FilterHighlightDelegate *m_treeDelegate = nullptr;
+	FilterHighlightDelegate *m_filesDelegate = nullptr;
 	QTreeWidget *m_files = nullptr;
 	QWidget *m_membersBox = nullptr;
 	QToolButton *m_modeButton = nullptr;

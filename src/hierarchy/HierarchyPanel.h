@@ -24,6 +24,7 @@ class PanelMenuButton;
 
 class TextInputController;
 class TextInputEdit;
+class FilterHighlightDelegate;
 
 class HierarchyPanel : public QWidget {
 	Q_OBJECT
@@ -90,7 +91,12 @@ private:
 	void activateItem(QTreeWidgetItem *item, bool preferDefinition = false);
 	void showContextMenu(const QPoint &pos);
 	void applyFilter();
-	bool filterItem(QTreeWidgetItem *item, const QString &needle);
+	/// 过滤口径：模块树按行上看得见的名字；文件视图按「文件名，除非关键字带路径分隔符才按路径」。
+	enum class FilterRowKind { ModuleName, FileRow };
+	/// 递归过滤一棵子树，返回该行是否留下；只展开「后代里有命中」的枝干。
+	bool filterItem(QTreeWidgetItem *item, const QString &needle, FilterRowKind kind);
+	/// 文件视图某一行的路径（文件行取定义路径，`.f` 行取自身路径，虚拟分组没有路径）。
+	static QString fileRowPath(QTreeWidgetItem *item);
 	void populateFileTree(const project::ResolvedProject &project,
 		const project::ProjectIndex &index);
 	void activateFileItem(QTreeWidgetItem *item, bool openGroup);
@@ -104,6 +110,8 @@ private:
 	QStackedWidget *m_stack = nullptr;
 	QTreeWidget *m_tree = nullptr;
 	QTreeWidget *m_files = nullptr;
+	FilterHighlightDelegate *m_treeDelegate = nullptr;
+	FilterHighlightDelegate *m_filesDelegate = nullptr;
 	/// 模块树与文件视图各自的展开记忆：刷新/重新加载后按用户留下的形状铺开。
 	TreeExpansionMemory m_treeMemory;
 	TreeExpansionMemory m_filesMemory;

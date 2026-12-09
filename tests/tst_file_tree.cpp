@@ -26,6 +26,8 @@
 #include <QTimer>
 #include <QTemporaryDir>
 #include <QToolButton>
+
+#include <functional>
 #include <QTreeView>
 #include <QtTest>
 
@@ -816,9 +818,71 @@ private slots:
 		QToolButton *collapse =
 			panel.findChild<QToolButton *>(QStringLiteral("fileTreeCollapseButton"));
 		QVERIFY(collapse != nullptr);
-		QCOMPARE(collapse->text(), QStringLiteral("⊟"));
+		QCOMPARE(collapse->text(), QStringLiteral("折叠"));
 		collapse->click();
 		QVERIFY(!view->isExpanded(rtl));
+	}
+
+	// 筛选行右侧的「折叠 / 展开」：无筛选只展开两层，有筛选展开到命中链。
+	// 目录是懒加载的，两层与命中链都靠 directoryLoaded 后的有界补走落地。
+	void expandButtonShowsReasonableDepthAndMatches() {
+		QTemporaryDir root;
+		QVERIFY(root.isValid());
+		const QString r = QFileInfo(root.path()).canonicalFilePath();
+		QVERIFY(QDir().mkdir(r + QStringLiteral("/a")));
+		QVERIFY(QDir().mkdir(r + QStringLiteral("/a/b")));
+		writeText(r + QStringLiteral("/a/a1.sv"));
+		writeText(r + QStringLiteral("/a/b/deep_target.sv"));
+		writeText(r + QStringLiteral("/top.sv"));
+
+		FileTreePanel panel;
+		QVERIFY(panel.setRootDirectory(r));
+		panel.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&panel));
+		QTreeView *view = panel.findChild<QTreeView *>(QStringLiteral("fileTreeView"));
+		QVERIFY(view);
+		QToolButton *collapse =
+			panel.findChild<QToolButton *>(QStringLiteral("fileTreeCollapseButton"));
+		QToolButton *expand =
+			panel.findChild<QToolButton *>(QStringLiteral("fileTreeExpandButton"));
+		QVERIFY(collapse != nullptr && expand != nullptr);
+		QCOMPARE(collapse->text(), QStringLiteral("折叠"));
+		QCOMPARE(expand->text(), QStringLiteral("展开"));
+
+		std::function<QModelIndex(const QModelIndex &, const QString &)> findRow =
+			[&](const QModelIndex &parent, const QString &name) -> QModelIndex {
+				const int rows = view->model()->rowCount(parent);
+				for (int i = 0; i < rows; ++i) {
+					const QModelIndex child = view->model()->index(i, 0, parent);
+					if (child.data().toString() == name)
+						return child;
+					const QModelIndex found = findRow(child, name);
+					if (found.isValid())
+						return found;
+				}
+				return QModelIndex();
+			};
+
+		// 无筛选：展开两层——a 与 a/b 都展开，deep_target.sv 可见。
+		expand->click();
+		QTRY_VERIFY_WITH_TIMEOUT(findRow(view->rootIndex(), QStringLiteral("b")).isValid(), 3000);
+		const QModelIndex a = findRow(view->rootIndex(), QStringLiteral("a"));
+		QVERIFY(a.isValid());
+		QVERIFY2(view->isExpanded(a), "展开应展开第一层目录");
+		QTRY_VERIFY_WITH_TIMEOUT(view->isExpanded(
+			findRow(view->rootIndex(), QStringLiteral("b"))), 3000);
+
+		// 有筛选：deep_target 在两层目录之下，展开要沿命中链铺开。
+		collapse->click();
+		QLineEdit *filter = panel.findChild<QLineEdit *>(QStringLiteral("fileTreeFilter"));
+		QVERIFY(filter != nullptr);
+		filter->setText(QStringLiteral("deep_target"));
+		QCoreApplication::processEvents();
+		expand->click();
+		QTRY_VERIFY_WITH_TIMEOUT(view->isExpanded(
+			findRow(view->rootIndex(), QStringLiteral("a"))), 4000);
+		QTRY_VERIFY_WITH_TIMEOUT(view->isExpanded(
+			findRow(view->rootIndex(), QStringLiteral("b"))), 4000);
 	}
 
 	void p4FilterGroupsOpenedFilesByChangelist() {
@@ -1429,6 +1493,56 @@ private slots:
 		QVERIFY(panel.selectPath(r + QStringLiteral("/a.sv")));
 		QVERIFY(filter->text().isEmpty());
 		QTRY_COMPARE_WITH_TIMEOUT(view->model()->rowCount(view->rootIndex()), 3, 2000);
+	}
+
+	// 默认只按文件名（含后缀）匹配，目录名不参与；关键字带路径分隔符才按整条路径命中。
+	void quickFilterMatchesNameUnlessNeedleHasPath() {
+		QTemporaryDir root;
+		QVERIFY(root.isValid());
+		const QString r = QFileInfo(root.path()).canonicalFilePath();
+		QVERIFY(QDir().mkpath(r + QStringLiteral("/code")));
+		writeText(r + QStringLiteral("/a.sv"));
+		writeText(r + QStringLiteral("/code/top.sv"));
+
+		FileTreePanel panel;
+		QVERIFY(panel.setRootDirectory(r));
+		panel.resize(500, 400);
+		panel.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&panel));
+		QTreeView *view = panel.findChild<QTreeView *>(QStringLiteral("fileTreeView"));
+		QVERIFY(view);
+		QTRY_COMPARE_WITH_TIMEOUT(view->model()->rowCount(view->rootIndex()), 2, 3000);
+		QLineEdit *filter = panel.findChild<QLineEdit *>(QStringLiteral("fileTreeFilter"));
+		QVERIFY(filter);
+
+		// 目录名不参与默认匹配：code 目录保留，code/top.sv 不因目录名而显示。
+		filter->setText(QStringLiteral("code"));
+		QTRY_COMPARE_WITH_TIMEOUT(view->model()->rowCount(view->rootIndex()), 1, 2000);
+		QCOMPARE(view->model()->index(0, 0, view->rootIndex()).data().toString(),
+			QStringLiteral("code"));
+
+		// 显式写路径才按路径命中：code/top.sv 显示，根下的 a.sv 隐藏。
+		// 模型刷新会换掉源模型，代理索引必须现取，不能在事件循环里缓存。
+		filter->setText(QStringLiteral("code/top"));
+		auto rootCodeIndex = [&] {
+			return view->model()->index(0, 0, view->rootIndex());
+		};
+		QTRY_COMPARE_WITH_TIMEOUT(view->model()->rowCount(view->rootIndex()), 1, 2000);
+		QCOMPARE(rootCodeIndex().data().toString(), QStringLiteral("code"));
+		// 目录行是懒加载的：展开让源模型把子项取回来，再看过滤结果。
+		view->expand(rootCodeIndex());
+		QTRY_COMPARE_WITH_TIMEOUT(view->model()->rowCount(rootCodeIndex()), 1, 2000);
+		QCOMPARE(view->model()->index(0, 0, rootCodeIndex()).data().toString(),
+			QStringLiteral("top.sv"));
+
+		// 文件名（含后缀）照旧命中。
+		filter->setText(QStringLiteral("a.sv"));
+		QTRY_COMPARE_WITH_TIMEOUT(view->model()->rowCount(view->rootIndex()), 2, 2000);
+		QStringList names;
+		for (int row = 0; row < view->model()->rowCount(view->rootIndex()); ++row)
+			names << view->model()->index(row, 0, view->rootIndex()).data().toString();
+		QCOMPARE(names, (QStringList{QStringLiteral("code"), QStringLiteral("a.sv")}));
+		filter->clear();
 	}
 
 	void moveEntryToValidatesAndMoves() {

@@ -1,4 +1,5 @@
 #include "uvm/UvmHierarchyPanel.h"
+#include "app/FilterHighlightDelegate.h"
 #include "app/PanelMenuButton.h"
 #include <QDockWidget>
 #include "input/TextInputEdit.h"
@@ -46,7 +47,8 @@ enum ItemRole {
 	MemberFileRole,
 	MemberLineRole,
 	MemberColumnRole,
-	IsMemberRole
+	IsMemberRole,
+	FileNamesRole  ///< 文件模式：该文件里的类名 + 包名（过滤按名字命中用，不含路径）
 };
 
 QString locationText(const QString &path, int line) {
@@ -209,6 +211,11 @@ UvmHierarchyPanel::UvmHierarchyPanel(QWidget *parent)
 	// 重建后按用户留下的展开形状铺开，而不是一律回到一层。
 	m_treeMemory.attach(m_tree, componentTreeLabel);
 	m_filesMemory.attach(m_files, classFileLabel);
+	// 筛选命中：组件树与类文件列表同一套高亮口径。
+	m_treeDelegate = new FilterHighlightDelegate(m_tree);
+	m_tree->setItemDelegate(m_treeDelegate);
+	m_filesDelegate = new FilterHighlightDelegate(m_files);
+	m_files->setItemDelegate(m_filesDelegate);
 
 	m_membersBox = new QWidget(splitter);
 	auto *membersBox = m_membersBox;
@@ -856,6 +863,7 @@ void UvmHierarchyPanel::populateFileList(const uvm::UvmIndex &index) {
 			tip << QStringLiteral("包：%1").arg(packages.join(QStringLiteral(", ")));
 		item->setToolTip(0, tip.join(QLatin1Char('\n')));
 		item->setData(0, Qt::UserRole, file);
+		item->setData(0, FileNamesRole, (classes + packages).join(QLatin1Char(' ')));
 		item->setData(0, Qt::UserRole + 1,
 			hasClasses ? firstLine.value(file) : firstPackageLine.value(file));
 	}
@@ -968,14 +976,27 @@ void UvmHierarchyPanel::applyFilter() {
 	if (!m_filter || !m_tree)
 		return;
 	const QString needle = m_filter->text().trimmed();
+	if (m_treeDelegate)
+		m_treeDelegate->setNeedle(needle);
+	if (m_filesDelegate)
+		m_filesDelegate->setNeedle(needle);
 	if (m_filesMode) {
 		for (int i = 0; m_files && i < m_files->topLevelItemCount(); ++i) {
 			QTreeWidgetItem *item = m_files->topLevelItem(i);
-			const bool match = needle.isEmpty()
-				|| item->text(0).contains(needle, Qt::CaseInsensitive)
-				|| item->toolTip(0).contains(needle, Qt::CaseInsensitive);
+			bool match = needle.isEmpty();
+			if (!match) {
+				// 默认只按文件名（含后缀）匹配；关键字带路径分隔符才按整条路径命中。
+				match = filterMatchesFileRow(item->text(0),
+					item->data(0, Qt::UserRole).toString(), needle);
+				// 类名 / 包名不是路径：关键字不带分隔符时仍可按类名、包名过滤。
+				if (!match && !filterNeedleHasPath(needle))
+					match = item->data(0, FileNamesRole).toString()
+						.contains(needle, Qt::CaseInsensitive);
+			}
 			item->setHidden(!match);
 		}
+		if (m_files)
+			m_files->viewport()->update();
 		return;
 	}
 	if (needle.isEmpty()) {
@@ -984,6 +1005,7 @@ void UvmHierarchyPanel::applyFilter() {
 		// 清空过滤：过滤期间被强制展开的组件回到用户留下的形状（没动过的回默认一层）。
 		m_treeMemory.restore(m_tree, false, false);
 		updateExpandCollapseButton();
+		m_tree->viewport()->update();
 		return;
 	}
 	// 命中处必须展开才看得见；程序化展开不记进用户展开记忆。
@@ -992,6 +1014,7 @@ void UvmHierarchyPanel::applyFilter() {
 		filterItem(m_tree->topLevelItem(i), needle);
 	m_treeMemory.endProgrammatic();
 	updateExpandCollapseButton();
+	m_tree->viewport()->update();
 }
 
 bool UvmHierarchyPanel::filterItem(QTreeWidgetItem *item, const QString &needle) {

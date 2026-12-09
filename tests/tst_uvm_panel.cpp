@@ -535,6 +535,70 @@ private slots:
 		filter->clear();
 	}
 
+	// 文件模式过滤：默认只按文件名（含后缀）匹配，目录名不参与；关键字带路径分隔符才按路径命中。
+	// 类名 / 包名不是路径，仍可按名字过滤。
+	void fileModeFilterMatchesNameUnlessNeedleHasPath() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString root = dir.path();
+		writeFile(QDir(root).filePath(QStringLiteral("code/my_env.sv")),
+			QStringLiteral("class my_env extends uvm_env; endclass\n"));
+		writeFile(QDir(root).filePath(QStringLiteral("code/pkg_only.sv")),
+			QStringLiteral("package demo_pkg;\nendpackage\n"));
+		project::ResolvedProject project = projectWithFiles(root,
+			{QStringLiteral("code/my_env.sv"), QStringLiteral("code/pkg_only.sv")});
+		project.config.uvmEnabled = true;
+		UvmIndex index;
+		QVERIFY(index.build(project));
+
+		UvmHierarchyPanel panel;
+		panel.setIndex(index);
+		QToolButton *mode = panel.findChild<QToolButton *>(QStringLiteral("uvmModeButton"));
+		QVERIFY(mode != nullptr);
+		mode->click();
+		QVERIFY(panel.filesMode());
+		QTreeWidget *files = panel.findChild<QTreeWidget *>(QStringLiteral("uvmFiles"));
+		QVERIFY(files != nullptr);
+		QCOMPARE(files->topLevelItemCount(), 2);
+		QTreeWidgetItem *classItem = nullptr;
+		QTreeWidgetItem *pkgItem = nullptr;
+		for (int i = 0; i < files->topLevelItemCount(); ++i) {
+			const QString text = files->topLevelItem(i)->text(0);
+			if (text.contains(QStringLiteral("my_env.sv")))
+				classItem = files->topLevelItem(i);
+			else if (text.contains(QStringLiteral("pkg_only.sv")))
+				pkgItem = files->topLevelItem(i);
+		}
+		QVERIFY(classItem && pkgItem);
+
+		auto *filter = panel.findChild<QLineEdit *>(QStringLiteral("uvmFilter"));
+		QVERIFY(filter != nullptr);
+
+		// 目录名不参与默认匹配
+		filter->setText(QStringLiteral("code"));
+		QVERIFY2(classItem->isHidden(), "目录名不该参与默认匹配");
+		QVERIFY(pkgItem->isHidden());
+
+		// 文件名（含后缀）命中
+		filter->setText(QStringLiteral("my_env.sv"));
+		QVERIFY(!classItem->isHidden());
+		QVERIFY(pkgItem->isHidden());
+
+		// 显式写路径才按路径命中
+		filter->setText(QStringLiteral("code/pkg_only"));
+		QVERIFY(classItem->isHidden());
+		QVERIFY(!pkgItem->isHidden());
+
+		// 类名 / 包名不是路径，仍可按名字过滤
+		filter->setText(QStringLiteral("demo_pkg"));
+		QVERIFY(classItem->isHidden());
+		QVERIFY(!pkgItem->isHidden());
+
+		filter->clear();
+		QVERIFY(!classItem->isHidden());
+		QVERIFY(!pkgItem->isHidden());
+	}
+
 	void clearResetsPanel() {
 		UvmHierarchyPanel panel;
 		QVERIFY(panel.rootItemCount() == 0);

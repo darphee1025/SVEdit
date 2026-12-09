@@ -1,8 +1,10 @@
 // 大纲面板验收（R11）：结构树、未闭合标注、点击定位行号、降级提示、隐式线网分组。
+#include "app/FilterHighlightDelegate.h"
 #include "app/Theme.h"
 #include "outline/OutlinePanel.h"
 
 #include <QApplication>
+#include <QImage>
 #include <QContextMenuEvent>
 #include <QMenu>
 #include <QSignalSpy>
@@ -228,6 +230,58 @@ private slots:
 		openMenu(cls, &classLabels);
 		QVERIFY2(!classLabels.contains(QStringLiteral("绘制模块图")),
 			qPrintable(classLabels.join(QStringLiteral("|"))));
+	}
+
+	// 筛选命中的分段：不区分大小写、多次命中；空 needle 不产生任何段。
+	void filterMatchSpansCoverEveryOccurrence() {
+		const QVector<svedit::FilterMatchSpan> spans =
+			svedit::filterMatchSpans(QStringLiteral("u_CTL : ctl_top"), QStringLiteral("ctl"));
+		QCOMPARE(spans.size(), 2);
+		QCOMPARE(spans.at(0).start, 2);
+		QCOMPARE(spans.at(0).length, 3);
+		QCOMPARE(spans.at(1).start, 8);
+		QCOMPARE(spans.at(1).length, 3);
+		QVERIFY(svedit::filterMatchSpans(QStringLiteral("abc"), QString()).isEmpty());
+		QVERIFY(svedit::filterMatchSpans(QStringLiteral("abc"), QStringLiteral("zz")).isEmpty());
+	}
+
+	// 过滤后命中子串要真的换成主题关键字色（而不是整行变色或什么都不变）。
+	void filteredRowsUseAccentColor() {
+		const QString text = QStringLiteral(
+			"module demo;\n"
+			"  logic ctl_bus;\n"
+			"  logic data;\n"
+			"endmodule\n");
+		OutlinePanel panel;
+		panel.resize(360, 300);
+		panel.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&panel));
+		panel.setDocument(svedit::hdl::parseHdl(text), QStringLiteral("demo.sv"));
+		QTreeWidget *tree = panel.treeWidget();
+		QLineEdit *filter = panel.findChild<QLineEdit *>(QStringLiteral("outlineFilter"));
+		QVERIFY(filter != nullptr);
+		const QColor accent = svedit::filterMatchColor();
+		QVERIFY(accent.isValid());
+		auto accentPixels = [&] {
+			const QImage shot = tree->viewport()->grab().toImage();
+			int hits = 0;
+			for (int y = 0; y < shot.height(); ++y) {
+				for (int x = 0; x < shot.width(); ++x) {
+					const QColor c = shot.pixelColor(x, y);
+					if (qAbs(c.red() - accent.red()) <= 16
+						&& qAbs(c.green() - accent.green()) <= 16
+						&& qAbs(c.blue() - accent.blue()) <= 16)
+						++hits;
+				}
+			}
+			return hits;
+		};
+		const int before = accentPixels();
+		filter->setText(QStringLiteral("ctl"));
+		QCoreApplication::processEvents();
+		const int after = accentPixels();
+		QVERIFY2(after > before + 6,
+			qPrintable(QStringLiteral("before=%1 after=%2").arg(before).arg(after)));
 	}
 
 	void collapseAllButtonFoldsWholeOutline() {

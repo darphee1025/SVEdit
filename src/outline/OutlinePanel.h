@@ -20,6 +20,7 @@ class PanelMenuButton;
 
 class TextInputController;
 class TextInputEdit;
+class FilterHighlightDelegate;
 
 class OutlinePanel : public QWidget {
 	Q_OBJECT
@@ -94,6 +95,7 @@ private:
 	void finishRebuild();
 
 	QTreeWidget *m_tree = nullptr;
+	FilterHighlightDelegate *m_delegate = nullptr;
 	TextInputEdit *m_filter = nullptr;
 	QLabel *m_status = nullptr;
 	TreeExpansionMemory m_memory;

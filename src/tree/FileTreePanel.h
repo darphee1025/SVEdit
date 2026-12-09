@@ -29,6 +29,7 @@ class QModelIndex;
 class QSortFilterProxyModel;
 class QStackedWidget;
 class QStandardItemModel;
+class QTimer;
 class QToolButton;
 class QTreeView;
 
@@ -102,8 +103,11 @@ public:
 	/// 右键提交目标：分组/子项/空白处分别解析为 changelist 与待预选 depot 路径。
 	bool p4SubmitTargetForIndex(const QModelIndex &index, QStringList *depotPaths,
 		QString *change) const;
-	/// 折叠全部目录（与顶部折叠按钮一致）。
+	/// 折叠全部目录（筛选行右侧「折叠」）。
 	void collapseAllDirectories();
+	/// 有筛选时展开到命中；无筛选时只展开两层（工作区根的子目录展开、孙代可见），
+	/// 大工程不至于一次把整棵树拉满。
+	void expandAllDirectories();
 
 	/// 文件树列表 / 图标网格模式；P4 分组视图始终使用树。
 	void setIconMode(bool icon);
@@ -317,9 +321,16 @@ private:
 	QToolButton *m_historyForward = nullptr;
 	QToolButton *m_p4FilterButton = nullptr;
 	QToolButton *m_collapseButton = nullptr;
+	QToolButton *m_expandButton = nullptr;
 	QToolButton *m_externalBack = nullptr;
 	TextInputEdit *m_quickFilter = nullptr;
 	QString m_root;
+	/// 有筛选时命中链可能要跨多级懒加载：按轮补走 expandAll（有界）。
+	void scheduleFilterExpansionRetry(int remaining);
+	/// 无筛选「展开两层」遇到目录懒加载：pending 深度在 directoryLoaded 后补走，
+	/// 静默 400 ms 后作废，避免以后新出现的目录被无故展开。
+	int m_expandDepthPending = -1;
+	QTimer *m_expandTimer = nullptr;
 	QSet<QString> m_openFiles;
 	QHash<QString, p4::FileStatus> m_p4Statuses;
 	p4::StatusScanner *m_p4Scanner = nullptr;

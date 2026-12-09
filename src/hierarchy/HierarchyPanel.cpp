@@ -1,4 +1,5 @@
 #include "hierarchy/HierarchyPanel.h"
+#include "app/FilterHighlightDelegate.h"
 #include "app/PanelMenuButton.h"
 #include <QDockWidget>
 #include "input/TextInputEdit.h"
@@ -286,6 +287,11 @@ HierarchyPanel::HierarchyPanel(QWidget *parent)
 	// 重建后按用户留下的展开形状铺开，而不是一律回到一层。
 	m_treeMemory.attach(m_tree, moduleTreeLabel);
 	m_filesMemory.attach(m_files, fileTreeLabel);
+	// 筛选命中：两个视图共用一个绘制口径（命中子串加粗换强调色）。
+	m_treeDelegate = new FilterHighlightDelegate(m_tree);
+	m_tree->setItemDelegate(m_treeDelegate);
+	m_filesDelegate = new FilterHighlightDelegate(m_files);
+	m_files->setItemDelegate(m_filesDelegate);
 
 	m_status = new QLabel(this);
 	m_status->setObjectName(QStringLiteral("hierarchyStatus"));
@@ -1008,6 +1014,10 @@ void HierarchyPanel::applyFilter() {
 	if (!m_filter || !m_tree || !m_files)
 		return;
 	const QString needle = m_filter->text().trimmed();
+	if (m_treeDelegate)
+		m_treeDelegate->setNeedle(needle);
+	if (m_filesDelegate)
+		m_filesDelegate->setNeedle(needle);
 	if (needle.isEmpty()) {
 		for (QTreeWidgetItemIterator it(m_tree); *it; ++it)
 			(*it)->setHidden(false);
@@ -1016,30 +1026,50 @@ void HierarchyPanel::applyFilter() {
 		// 清空过滤：过滤期间被强制展开的行回到用户留下的形状（没动过的回默认一层）。
 		m_treeMemory.restore(m_tree, false, false);
 		m_filesMemory.restore(m_files, false, false);
+		m_tree->viewport()->update();
+		m_files->viewport()->update();
 		return;
 	}
-	// 命中处必须展开才看得见；程序化展开不记进用户展开记忆。
+	// 命中链铺开：程序化展开不记进用户展开记忆。
+	// 模块树只按行上看得见的名字（实例名 / 模块名 / 标记）匹配：tooltip 带源文件路径，
+	// 父行一命中，下面每条子行的「实例：…/xxx_top.v」路径都跟着命中，整棵子树被铺开，
+	// 看上去像过滤时默认全展开。文件视图默认只按文件名（含后缀）匹配，
+	// 关键字里写了路径分隔符（`code/top`）才按整条路径命中。
 	m_treeMemory.beginProgrammatic();
 	m_filesMemory.beginProgrammatic();
 	for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
-		filterItem(m_tree->topLevelItem(i), needle);
+		filterItem(m_tree->topLevelItem(i), needle, FilterRowKind::ModuleName);
 	for (int i = 0; i < m_files->topLevelItemCount(); ++i)
-		filterItem(m_files->topLevelItem(i), needle);
+		filterItem(m_files->topLevelItem(i), needle, FilterRowKind::FileRow);
 	m_filesMemory.endProgrammatic();
 	m_treeMemory.endProgrammatic();
+	m_tree->viewport()->update();
+	m_files->viewport()->update();
 }
 
-bool HierarchyPanel::filterItem(QTreeWidgetItem *item, const QString &needle) {
+QString HierarchyPanel::fileRowPath(QTreeWidgetItem *item) {
+	if (!item)
+		return QString();
+	const QString definition = item->data(0, DefinitionFileRole).toString();
+	if (!definition.isEmpty())
+		return definition;
+	return item->data(0, FileListItemPathRole).toString();
+}
+
+bool HierarchyPanel::filterItem(QTreeWidgetItem *item, const QString &needle, FilterRowKind kind) {
 	if (!item)
 		return false;
-	bool selfMatch = item->text(0).contains(needle, Qt::CaseInsensitive)
-		|| item->toolTip(0).contains(needle, Qt::CaseInsensitive);
 	bool childMatch = false;
 	for (int i = 0; i < item->childCount(); ++i)
-		childMatch = filterItem(item->child(i), needle) || childMatch;
+		childMatch = filterItem(item->child(i), needle, kind) || childMatch;
+	const bool selfMatch = kind == FilterRowKind::FileRow
+		? filterMatchesFileRow(item->text(0), fileRowPath(item), needle)
+		: item->text(0).contains(needle, Qt::CaseInsensitive);
 	const bool visible = selfMatch || childMatch;
 	item->setHidden(!visible);
-	if (visible)
+	// 只展开「后代里有命中」的枝干；只自身命中的行保持原样，不因为过滤被撑开。
+	// 子行全被过滤掉时 Qt 自己就不画分支三角（Qt5/Qt6 实测），不会留下点开是空的箭头。
+	if (childMatch)
 		item->setExpanded(true);
 	return visible;
 }
