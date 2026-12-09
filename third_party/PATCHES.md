@@ -19,6 +19,22 @@
 - 影响面：只影响 `codePage != SC_CP_UTF8` 的分支。编辑器固定使用 UTF-8，产品边界不承诺 GBK 等编码自动识别。
 - 不改动上游算法逻辑；若未来需要真正的多代码页支持，改为显式引入 ICU/iconv 并重新评估随包依赖。
 
+### 补丁 P02：子控件的客户端矩形以自身原点为基准
+
+- 原因：主编辑视口是 scroll area 的子控件。给编辑区加顶部边距（转储文件顶部的列号标尺用
+  `setViewportMargins(0, h, 0, 0)`）后，`viewport()->frameGeometry()` 带上了这段下移量，
+  而 `Window::GetClientPosition()` 原样把它返回。Scintilla 用这个矩形作为**绘制坐标系原点**
+  （`Editor::GetClientRectangle()` → `wMain.GetClientPosition()`，文本裁剪区
+  `rcTextArea.top` 也取它），于是视口最顶一行的文字被裁掉、只剩行号——滚动到哪一行，
+  哪一行就「消失」。Qt 绘制面就在视口自身，坐标必须相对控件左上角。
+- 改动（仅 `scintilla/qt/ScintillaEditBase/PlatQt.cpp` 的 `Window::GetClientPosition()`）：
+  子控件（`parentWidget()` 非空）返回 `PRectangle(0, 0, w, h) * scale`；顶层窗口
+  （calltip / listbox 用 `Qt::ToolTip` 独立窗口）仍返回真实位置，供它们贴边定位。
+- 影响面：所有编辑器视口的坐标换算回到正确的局部原点；无顶部边距时两者数值相同，
+  非转储视图行为不变。
+- 回归证据：`tst_editor_view::dumpRulerDoesNotClipTopVisibleLine`（回退本补丁即失败：
+  「视口最顶一行的文字被裁掉了（只剩行号）」）。
+
 ### 5.6.7 → 5.6.9 升级记录（2026-11-04）
 
 - 上游 5.6.8（2026-10-31）：行首定位不再强制排版以提速、词素缓存上限 30→40 字节、字符类别与大小写转换升到 Unicode 17、

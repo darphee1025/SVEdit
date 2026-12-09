@@ -958,6 +958,15 @@ PRectangle Window::GetClientPosition() const
 {
 	// The client position is the window position
 	const qreal scale = ScaleToMultiply(wid);
+	// SVEdit P02：主编辑视口是 scroll area 的子控件，被 setViewportMargins() 下移后
+	// frameGeometry() 带上了这段位移，Scintilla 会把它当成绘制坐标系原点，视口最顶上
+	// 一行的文字被裁掉（列号还在）。绘制面就在视口自身，子控件的客户端矩形必须以
+	// 自身左上角为原点；顶层窗口（calltip / listbox）仍返回真实位置。
+	if (wid) {
+		QWidget *w = window(wid);
+		if (w->parentWidget())
+			return PRectangle::FromInts(0, 0, w->width(), w->height()) * scale;
+	}
 	const PRectangle rc = GetPosition();
 	return rc * scale;
 }

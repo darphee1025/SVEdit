@@ -1533,6 +1533,51 @@ private slots:
 		QCOMPARE(styleAt(view, text, "XX"), styleBase + int(dump::StyleUnknownEven));
 	}
 
+	// 转储标尺把视口顶边整体下移；Scintilla 的 Qt 平台层若把这段位移当成
+	// 客户端原点，视口最顶一行的文字会被裁掉、只剩行号（2026-12-09 用户报告
+	// 「滚动到某行，该行有数据却显示空白」）。首行文字必须真实可见。
+	void dumpRulerDoesNotClipTopVisibleLine() {
+		QString text = QStringLiteral(
+			"// Struct : Demo\n"
+			"//   Field 1 : Cmd : HH (8-bits)\n");
+		for (int i = 0; i < 40; ++i) {
+			text += QStringLiteral("FF %1 00 @%2 K: V;\n")
+				.arg(i, 6, 16, QLatin1Char('0'))
+				.arg(i, 8, 16, QLatin1Char('0'));
+		}
+		EditorView view;
+		view.resize(560, 320);
+		view.setDocumentText(text);
+		QString error;
+		QVERIFY2(view.setLanguage(QStringLiteral("dumpstruct"), &error), qPrintable(error));
+		view.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&view));
+		QTest::qWait(30);
+
+		auto *ruler = view.findChild<svedit::DumpColumnRuler *>(
+			QStringLiteral("dumpColumnRuler"));
+		QVERIFY(ruler != nullptr);
+		QVERIFY2(ruler->isVisible() && ruler->height() > 0, "转储标尺应在视口顶部显示");
+		const int lineHeight = static_cast<int>(view.send(SCI_TEXTHEIGHT, 0));
+		QVERIFY(lineHeight > 4);
+		const QRect vp = view.viewport()->geometry();
+		QCOMPARE(vp.top(), ruler->geometry().bottom() + 1); // 标尺正好占住上边距
+
+		const QImage shot = view.grab().toImage();
+		QVERIFY(!shot.isNull());
+		const int marginWidth = static_cast<int>(view.send(SCI_GETMARGINWIDTHN, 0));
+		const int x0 = vp.left() + std::max(40, marginWidth) + 6;
+		const int x1 = vp.right() - 6;
+		int glyphs = 0;
+		for (int y = vp.top() + 2; y < vp.top() + lineHeight - 2; ++y) {
+			for (int x = x0; x < x1; ++x) {
+				if (qGray(shot.pixelColor(x, y).rgb()) < 150)
+					++glyphs;
+			}
+		}
+		QVERIFY2(glyphs > 30, "视口最顶一行的文字被裁掉了（只剩行号）");
+	}
+
 	void dumpFieldHoverAndClickEmitPositions() {
 		const QString text = QStringLiteral(
 			"// Struct : Demo\n"
