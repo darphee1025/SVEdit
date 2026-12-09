@@ -1012,14 +1012,14 @@ void FileTreePanel::setP4FilterActive(bool active) {
 		m_view->collapseAll();
 	}
 	if (active) {
-		// 重新进入 P4 模式：展开状态重新开始（首次填充全部展开），
-		// 先清空分组行，免得随后的重建把上一次会话的展开位当成"当前状态"记下来。
+		// 重新进入 P4 模式：展开状态重新开始（首次填充全部展开）。这里只清记忆，
+		// 不清模型——QStandardItemModel::clear() 会把列数也归零，随后
+		// configureP4Columns() 在 Qt5 的 QHeaderView 上越界（2026-12-09 实机复现）。
 		m_p4ExpansionKnown = false;
 		m_p4ExpandedChanges.clear();
 		m_p4CurrentChange.clear();
 		m_p4CurrentDepot.clear();
 		m_p4ScrollValue = 0;
-		m_openedModel->clear();
 		showOpenedModel(true);
 		refreshP4Opened();
 		if (m_view) {
@@ -1163,6 +1163,10 @@ void FileTreePanel::fitFileColumnsToViewport() {
 
 void FileTreePanel::configureP4Columns(const QVector<int> &widths) {
 	if (!m_view || m_view->model() != m_openedModel)
+		return;
+	// 模型列数不足时（clear() 会把列数归零）不能按列设置表头：Qt5 的
+	// QHeaderView::setSectionResizeMode 越界直接崩，Qt6 只是静默。
+	if (m_openedModel->columnCount() < 4)
 		return;
 	QHeaderView *header = m_view->header();
 	for (int column = 0; column < 4; ++column)
@@ -1488,6 +1492,9 @@ void FileTreePanel::rebuildP4Groups() {
 void FileTreePanel::captureP4GroupState() {
 	if (!m_view || !m_openedModel || m_view->model() != m_openedModel)
 		return;
+	// 刚进入 P4 模式（记忆作废）时树里还是上一次会话的形状，不能当成用户当前意图记下来。
+	if (!m_p4ExpansionKnown)
+		return;
 	const int rows = m_openedModel->rowCount();
 	if (rows == 0)
 		return;
@@ -1551,6 +1558,8 @@ void FileTreePanel::applyP4GroupState() {
 	}
 	if (!sawGroup)
 		return;
+	// 真正铺出过分组之后，下一次重建才有"用户留下的形状"可记。
+	m_p4ExpansionKnown = true;
 	if (restored.isValid())
 		m_view->setCurrentIndex(restored);
 	if (m_p4ScrollValue <= 0)
