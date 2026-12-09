@@ -247,8 +247,12 @@ void OutlinePanel::showContextMenu(const QPoint &pos) {
 	}
 	const bool signalLike = kind == QLatin1String("signal")
 		|| kind == QLatin1String("port");
+	// 单元行（module/interface/package/class）本身也是「模块」入口：本模块行同样
+	// 要给「绘制模块图」，不必先钻到某个例化行才有。
+	const QString unitKind = item->data(0, Qt::UserRole + 4).toString();
 	const bool moduleLike = kind == QLatin1String("module")
-		|| kind == QLatin1String("instance");
+		|| kind == QLatin1String("instance")
+		|| (kind == QLatin1String("unit") && unitKind == QLatin1String("module"));
 	if (!signalLike && !moduleLike)
 		return;
 	// 隐式分组里的信号：除了普通信号动作，还给「补该信号 / 补本文件全部」。
@@ -275,7 +279,9 @@ void OutlinePanel::showContextMenu(const QPoint &pos) {
 		add->setToolTip(QStringLiteral("把该信号加入当前文件的模块图（必要时自动打开）"));
 	} else {
 		draw = menu.addAction(QStringLiteral("绘制模块图"));
-		draw->setToolTip(QStringLiteral("实例优先按实例展开；找不到层次时回退到模块定义"));
+		draw->setToolTip(kind == QLatin1String("unit")
+			? QStringLiteral("绘制本模块 %1 的模块图").arg(name)
+			: QStringLiteral("实例优先按实例展开；找不到层次时回退到模块定义"));
 	}
 	const QAction *chosen = menu.exec(m_tree->viewport()->mapToGlobal(pos));
 	if (chosen && chosen == fixThis)
@@ -466,6 +472,8 @@ void OutlinePanel::addUnit(const hdl::HdlUnit &unit, const hdl::HdlDocument &doc
 	if (!unit.closed())
 		title += QStringLiteral("（未闭合）");
 	auto *unitItem = makeItem(nullptr, m_tree, title, unit.line, QStringLiteral("unit"), unit.name);
+	// 记录 HDL 单元种类：右键「绘制模块图」只对 module 单元出现（package/class 无模块图可言）。
+	unitItem->setData(0, Qt::UserRole + 4, unit.kind);
 
 	// 分组默认全部折叠，只有「隐式」展开：隐式线网值得先看一眼，其余的按需展开。
 	if (!unit.params.isEmpty()) {

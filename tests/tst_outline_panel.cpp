@@ -2,9 +2,13 @@
 #include "app/Theme.h"
 #include "outline/OutlinePanel.h"
 
+#include <QApplication>
+#include <QContextMenuEvent>
+#include <QMenu>
 #include <QSignalSpy>
 #include <QLabel>
 #include <QLineEdit>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QtTest>
@@ -165,6 +169,65 @@ private slots:
 		QCOMPARE(definitions.count(), 1);
 		QCOMPARE(definitions.at(0).at(0).toString(), QStringLiteral("mid"));
 		QCOMPARE(lines.count(), 1);
+	}
+
+	// 右键入口：本模块（unit）行也要有「绘制模块图」，不必先钻到某个例化行；
+	// class/package 单元不提供（没有模块图可言）。
+	void contextMenuModuleRowOffersDiagram() {
+		const QString text = QStringLiteral(
+			"module top;\n"
+			"  logic a;\n"
+			"  mid u_mid (.a(a));\n"
+			"endmodule\n"
+			"class c;\n"
+			"endclass\n");
+		OutlinePanel panel;
+		panel.resize(360, 280);
+		panel.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&panel));
+		panel.setDocument(svedit::hdl::parseHdl(text), QStringLiteral("top.sv"));
+		QTreeWidget *tree = panel.treeWidget();
+		QTreeWidgetItem *unit = tree->topLevelItem(0);
+		QVERIFY(unit != nullptr && unit->text(0).startsWith(QStringLiteral("module top")));
+		QTreeWidgetItem *cls = tree->topLevelItem(1);
+		QVERIFY(cls != nullptr && cls->text(0).startsWith(QStringLiteral("class c")));
+
+		auto openMenu = [&](QTreeWidgetItem *item, QStringList *labels) {
+			QTimer::singleShot(20, [&] {
+				auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+				if (!menu)
+					return;
+				for (QAction *action : menu->actions())
+					labels->append(action->text());
+				menu->close();
+			});
+			const QRect rect = tree->visualItemRect(item);
+			QContextMenuEvent event(QContextMenuEvent::Mouse, rect.center(),
+				tree->viewport()->mapToGlobal(rect.center()));
+			QApplication::sendEvent(tree->viewport(), &event);
+		};
+
+		QStringList unitLabels;
+		openMenu(unit, &unitLabels);
+		QVERIFY2(unitLabels.contains(QStringLiteral("绘制模块图")),
+			qPrintable(unitLabels.join(QStringLiteral("|"))));
+
+		// 子模块行保留原有入口。
+		QTreeWidgetItem *group = nullptr;
+		for (int i = 0; i < unit->childCount(); ++i) {
+			if (unit->child(i)->text(0).startsWith(QStringLiteral("子模块")))
+				group = unit->child(i);
+		}
+		QVERIFY(group != nullptr && group->childCount() > 0);
+		QStringList instanceLabels;
+		openMenu(group->child(0), &instanceLabels);
+		QVERIFY2(instanceLabels.contains(QStringLiteral("绘制模块图")),
+			qPrintable(instanceLabels.join(QStringLiteral("|"))));
+
+		QStringList classLabels;
+		openMenu(cls, &classLabels);
+		QVERIFY2(!classLabels.contains(QStringLiteral("绘制模块图")),
+			qPrintable(classLabels.join(QStringLiteral("|"))));
 	}
 
 	void collapseAllButtonFoldsWholeOutline() {
