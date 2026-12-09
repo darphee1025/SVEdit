@@ -284,6 +284,10 @@ private:
 	void refreshP4FilterModel();
 	void refreshP4Opened();
 	void rebuildP4Groups();
+	/// 重建会清空模型，视图里的展开位/当前项/滚动位置随之丢失：重建前记下来、
+	/// 重建后按 change 编号还原，用户手动展开的 changelist 不会因为一次刷新被折叠。
+	void captureP4GroupState();
+	void applyP4GroupState();
 	void showOpenedModel(bool show);
 	void configureFileTreeColumns();
 	void configureP4Columns(const QVector<int> &widths = {});
@@ -344,6 +348,12 @@ private:
 	int m_p4ChangelistCount = 0;
 	QVector<int> m_fileColumnWidths; ///< 切到 P4 分组视图前的普通树列宽
 	QVector<int> m_p4ColumnWidths;   ///< P4 分组视图列宽，刷新分组时保留
+	/// P4 分组视图的展开状态（按 change 编号记），跨重建保留；首次填充前未知。
+	QSet<QString> m_p4ExpandedChanges;
+	bool m_p4ExpansionKnown = false;
+	QString m_p4CurrentChange;  ///< 重建前当前项所在 change（空表示无当前项）
+	QString m_p4CurrentDepot;   ///< 重建前当前项的 depot 路径（当前项是分组行时为空）
+	int m_p4ScrollValue = 0;    ///< 重建前竖直滚动位置
 };
 
 } // namespace svedit

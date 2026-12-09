@@ -40,6 +40,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QResizeEvent>
+#include <QScrollBar>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QKeyEvent>
@@ -1011,6 +1012,14 @@ void FileTreePanel::setP4FilterActive(bool active) {
 		m_view->collapseAll();
 	}
 	if (active) {
+		// 重新进入 P4 模式：展开状态重新开始（首次填充全部展开），
+		// 先清空分组行，免得随后的重建把上一次会话的展开位当成"当前状态"记下来。
+		m_p4ExpansionKnown = false;
+		m_p4ExpandedChanges.clear();
+		m_p4CurrentChange.clear();
+		m_p4CurrentDepot.clear();
+		m_p4ScrollValue = 0;
+		m_openedModel->clear();
 		showOpenedModel(true);
 		refreshP4Opened();
 		if (m_view) {
@@ -1275,6 +1284,8 @@ void FileTreePanel::setP4OpenedSnapshot(const p4::OpenedSnapshot &snapshot) {
 void FileTreePanel::rebuildP4Groups() {
 	if (!m_openedModel)
 		return;
+	// 先把展开/当前项/滚动位置记下来：clear() 之后视图里的展开位全部作废。
+	captureP4GroupState();
 	QVector<int> widths = m_p4ColumnWidths;
 	if (m_view && m_view->model() == m_openedModel && m_openedModel->columnCount() == 4) {
 		widths.clear();
@@ -1470,7 +1481,86 @@ void FileTreePanel::rebuildP4Groups() {
 		m_openedModel->appendRow(group);
 	}
 	m_p4ChangelistCount = changes.size();
+	applyP4GroupState();
 	updateRootLabel();
+}
+
+void FileTreePanel::captureP4GroupState() {
+	if (!m_view || !m_openedModel || m_view->model() != m_openedModel)
+		return;
+	const int rows = m_openedModel->rowCount();
+	if (rows == 0)
+		return;
+	QSet<QString> expanded;
+	bool sawGroup = false;
+	for (int row = 0; row < rows; ++row) {
+		const QModelIndex group = m_openedModel->index(row, 0);
+		const QString change = group.data(Qt::UserRole + 4).toString();
+		if (change.isEmpty())
+			continue; // 占位行（读取中 / 读取失败 / 没有未提交文件）不是真实分组
+		sawGroup = true;
+		if (m_view->isExpanded(group))
+			expanded.insert(change);
+	}
+	if (!sawGroup)
+		return; // 正在读 p4：旧状态还留在成员里，等真实数据回来再还原
+	m_p4ExpandedChanges = expanded;
+	m_p4ExpansionKnown = true;
+	m_p4CurrentChange.clear();
+	m_p4CurrentDepot.clear();
+	const QModelIndex current = m_view->currentIndex();
+	if (current.isValid()) {
+		const QModelIndex group = current.parent().isValid() ? current.parent() : current;
+		m_p4CurrentChange = group.data(Qt::UserRole + 4).toString();
+		if (current.parent().isValid())
+			m_p4CurrentDepot = current.sibling(current.row(), 0)
+				.data(Qt::UserRole + 2).toString();
+	}
+	m_p4ScrollValue = m_view->verticalScrollBar() ? m_view->verticalScrollBar()->value() : 0;
+}
+
+void FileTreePanel::applyP4GroupState() {
+	if (!m_view || !m_openedModel || m_view->model() != m_openedModel)
+		return;
+	const int rows = m_openedModel->rowCount();
+	QModelIndex restored;
+	bool sawGroup = false;
+	for (int row = 0; row < rows; ++row) {
+		const QModelIndex group = m_openedModel->index(row, 0);
+		const QString change = group.data(Qt::UserRole + 4).toString();
+		if (change.isEmpty())
+			continue;
+		sawGroup = true;
+		// 首次填充（还没见过任何分组）沿用进入 P4 模式时"全部展开"的本意；
+		// 之后一律按用户上次留下的展开/折叠状态还原，新出现的 change 默认折叠。
+		m_view->setExpanded(group, m_p4ExpansionKnown
+			? m_p4ExpandedChanges.contains(change) : true);
+		if (m_p4CurrentChange.isEmpty() || change != m_p4CurrentChange)
+			continue;
+		if (m_p4CurrentDepot.isEmpty()) {
+			restored = group;
+			continue;
+		}
+		for (int childRow = 0; childRow < m_openedModel->rowCount(group); ++childRow) {
+			const QModelIndex child = m_openedModel->index(childRow, 0, group);
+			if (child.data(Qt::UserRole + 2).toString() == m_p4CurrentDepot) {
+				restored = child;
+				break;
+			}
+		}
+	}
+	if (!sawGroup)
+		return;
+	if (restored.isValid())
+		m_view->setCurrentIndex(restored);
+	if (m_p4ScrollValue <= 0)
+		return;
+	const int scroll = m_p4ScrollValue;
+	// 重建后滚动条范围要等布局完成才准，延到下一轮事件循环再还原。
+	QTimer::singleShot(0, this, [this, scroll] {
+		if (m_view && m_view->verticalScrollBar())
+			m_view->verticalScrollBar()->setValue(scroll);
+	});
 }
 
 QString FileTreePanel::trashDirectory(const QString &subdir) const {

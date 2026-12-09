@@ -1914,6 +1914,73 @@ private slots:
 		QCOMPARE(submitSpy.at(0).at(1).toString(), QStringLiteral("default"));
 	}
 
+	void p4GroupModeKeepsExpandedChangelistsAcrossRefresh() {
+		QTemporaryDir root;
+		QVERIFY(root.isValid());
+		const QString r = QFileInfo(root.path()).canonicalFilePath();
+		const QString a = r + QStringLiteral("/a.sv");
+		const QString b = r + QStringLiteral("/b.sv");
+		writeText(a);
+		writeText(b);
+
+		FileTreePanel panel;
+		QVERIFY(panel.setRootDirectory(r));
+		svedit::p4::OpenedSnapshot snapshot;
+		snapshot.ok = true;
+		svedit::p4::OpenedFile inDefault;
+		inDefault.depotPath = QStringLiteral("//depot/a.sv");
+		inDefault.action = QStringLiteral("edit");
+		inDefault.change = QStringLiteral("default");
+		inDefault.defaultChange = true;
+		svedit::p4::OpenedFile inChange = inDefault;
+		inChange.depotPath = QStringLiteral("//depot/b.sv");
+		inChange.change = QStringLiteral("58");
+		snapshot.files = {inDefault, inChange};
+		snapshot.localByDepot.insert(inDefault.depotPath, a);
+		snapshot.localByDepot.insert(inChange.depotPath, b);
+		// 不配 client：refreshP4Opened 走同步快照路径，用例不依赖本机 p4。
+		panel.setP4OpenedSnapshot(snapshot);
+		panel.setP4FilterActive(true);
+		panel.resize(600, 400);
+		panel.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&panel));
+		QTreeView *view = panel.findChild<QTreeView *>(QStringLiteral("fileTreeView"));
+		QVERIFY(view);
+		QCOMPARE(view->model()->rowCount(), 2);
+
+		const auto groupIndex = [view](const QString &change) -> QModelIndex {
+			for (int row = 0; row < view->model()->rowCount(); ++row) {
+				const QModelIndex group = view->model()->index(row, 0);
+				if (group.data(Qt::UserRole + 4).toString() == change)
+					return group;
+			}
+			return QModelIndex();
+		};
+
+		// 首次填充默认全部展开；随后模拟用户只留 default 展开、把 58 折叠。
+		QVERIFY(view->isExpanded(groupIndex(QStringLiteral("default"))));
+		QVERIFY(view->isExpanded(groupIndex(QStringLiteral("58"))));
+		view->collapse(groupIndex(QStringLiteral("58")));
+		view->setCurrentIndex(view->model()->index(0, 0,
+			groupIndex(QStringLiteral("default"))));
+
+		// 刷新途中的中间重建（读取中 / 空列表）不能把记住的展开位冲掉。
+		svedit::p4::OpenedSnapshot empty;
+		empty.ok = true;
+		panel.setP4OpenedSnapshot(empty);
+		QCOMPARE(view->model()->rowCount(), 1); // 占位行
+		panel.setP4OpenedSnapshot(snapshot);
+
+		QCOMPARE(view->model()->rowCount(), 2);
+		QVERIFY2(view->isExpanded(groupIndex(QStringLiteral("default"))),
+			"用户展开的 changelist 不该在刷新后被折叠");
+		QVERIFY2(!view->isExpanded(groupIndex(QStringLiteral("58"))),
+			"用户折叠的 changelist 不该在刷新后被展开");
+		const QModelIndex current = view->currentIndex();
+		QVERIFY(current.isValid() && current.parent().isValid());
+		QCOMPARE(current.data(Qt::UserRole + 2).toString(), QStringLiteral("//depot/a.sv"));
+	}
+
 	void deleteDirectlyProtectsRootOpenAndP4Files() {
 		QTemporaryDir root;
 		QVERIFY(root.isValid());
