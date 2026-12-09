@@ -147,8 +147,8 @@ private slots:
 		QVERIFY(!panel.moduleFocused());
 	}
 
-	// 默认展开口径：加载、刷新、聚焦子树、清除聚焦、清空过滤都只展开一层——
-	// 顶层行展开、其直接子行可见但仍折叠，更深不显示；只有“全展开”按钮铺开深层。
+	// 默认展开口径：加载、聚焦子树、清除聚焦、清空过滤都只展开一层；
+	// 但用户手动展开/折叠过的形状会在刷新后保持（此前一律折回一层）。
 	void defaultExpansionShowsOnlyOneLevel() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());
@@ -211,9 +211,13 @@ private slots:
 		collapseAll->click();
 		QCOMPARE(visibleRowCount(tree), 1);
 
-		// 刷新/重新加载不保留展开：手动全展开后再 setProject 仍回到一层
+		// 刷新/重新加载保留用户留下的形状：刚全折叠，刷新后仍全折叠；
+		// 再全展开刷新，仍全展开（此前一律回到一层）。
 		panel.setProject(project, index);
-		QCOMPARE(visibleRowCount(tree), 2);
+		QCOMPARE(visibleRowCount(tree), 1);
+		expandAll->click();
+		panel.setProject(project, index);
+		QCOMPARE(visibleRowCount(tree), 4);
 
 		// 聚焦子树同一口径：聚焦行展开、其直接子行可见、更深不显示
 		QVERIFY(panel.focusModule(QStringLiteral("top")));
@@ -449,6 +453,20 @@ private slots:
 		QVERIFY(!incItem->isHidden());
 		QVERIFY(subList->isHidden());
 		filter->clear();
+		QCoreApplication::processEvents();
+		// 清空过滤：过滤强制展开的 top.v 折回默认，用户点开过的 sub.f 保持展开。
+		QVERIFY2(subList->isExpanded(), "用户展开的 .f 在清空过滤后应保持展开");
+		QVERIFY2(!topItem->isExpanded(), "没人展开过的文件行应回到默认折叠");
+
+		// 刷新项目：文件视图也按用户留下的形状还原
+		panel.setProject(project, index);
+		files = panel.findChild<QTreeWidget *>(QStringLiteral("hierarchyFiles"));
+		QVERIFY(files != nullptr);
+		QTreeWidgetItem *mainAfter = files->topLevelItem(0);
+		QVERIFY(mainAfter != nullptr);
+		QVERIFY2(mainAfter->isExpanded(), "顶层文件列表默认展开");
+		QVERIFY2(mainAfter->child(1)->isExpanded(), "刷新后用户展开的 sub.f 不该被折回去");
+		QVERIFY2(!mainAfter->child(0)->isExpanded(), "没人展开的 top.v 应保持默认折叠");
 	}
 
 	void doubleClickAndEnterOpenModuleDefinition() {

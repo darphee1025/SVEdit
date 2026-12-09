@@ -231,6 +231,48 @@ private slots:
 		QVERIFY(!signalGroup->isHidden());
 		QVERIFY(!ports->child(0)->isHidden());
 		QVERIFY(!signalGroup->child(0)->isHidden());
+		// 过滤期间被强制展开的分组，清空过滤后回到用户留下的形状（此处全按默认折叠）。
+		QVERIFY2(!ports->isExpanded(), "清空过滤后分组不该停在“被过滤撑开”的样子");
+	}
+
+	void refreshKeepsUserExpansionAndResetsOnFileSwitch() {
+		const QString text = QStringLiteral(
+			"module demo (\n"
+			"  input logic clk,\n"
+			"  output logic dout\n"
+			");\n"
+			"  logic [7:0] acc;\n"
+			"endmodule\n");
+		auto portsGroup = [](QTreeWidget *tree) -> QTreeWidgetItem * {
+			QTreeWidgetItem *unit = tree->topLevelItem(0);
+			if (!unit)
+				return nullptr;
+			for (int i = 0; i < unit->childCount(); ++i) {
+				if (unit->child(i)->text(0).startsWith(QStringLiteral("端口")))
+					return unit->child(i);
+			}
+			return nullptr;
+		};
+
+		OutlinePanel panel;
+		panel.setDocument(svedit::hdl::parseHdl(text), QStringLiteral("a.sv"));
+		QTreeWidget *tree = panel.treeWidget();
+		QTreeWidgetItem *ports = portsGroup(tree);
+		QVERIFY(ports != nullptr);
+		QVERIFY2(!ports->isExpanded(), "分组默认折叠");
+		ports->setExpanded(true); // 用户手动展开「端口」
+
+		// 模拟编辑后的 300 ms 防抖刷新：同一文件重新 setDocument
+		panel.setDocument(svedit::hdl::parseHdl(text), QStringLiteral("a.sv"));
+		ports = portsGroup(tree);
+		QVERIFY2(ports != nullptr && ports->isExpanded(),
+			"同一文件刷新不该把用户展开的分组折回去");
+
+		// 换文件：展开记忆作废，回到默认折叠
+		panel.setDocument(svedit::hdl::parseHdl(text), QStringLiteral("b.sv"));
+		ports = portsGroup(tree);
+		QVERIFY2(ports != nullptr && !ports->isExpanded(),
+			"换文件后应回到默认展开形状");
 	}
 
 	void focusSignalSelectsAndExpandsItsGroup() {

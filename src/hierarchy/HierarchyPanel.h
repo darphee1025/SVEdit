@@ -3,6 +3,7 @@
 
 #include "app/Theme.h"
 #include "project/ProjectIndex.h"
+#include "app/TreeExpansionMemory.h"
 
 #include <QStackedWidget>
 #include <QWidget>
@@ -103,6 +104,11 @@ private:
 	QStackedWidget *m_stack = nullptr;
 	QTreeWidget *m_tree = nullptr;
 	QTreeWidget *m_files = nullptr;
+	/// 模块树与文件视图各自的展开记忆：刷新/重新加载后按用户留下的形状铺开。
+	TreeExpansionMemory m_treeMemory;
+	TreeExpansionMemory m_filesMemory;
+	/// 上一次 setProject 的项目标识；换项目时展开记忆作废。
+	QString m_projectKey;
 	QLabel *m_status = nullptr;
 	QToolButton *m_modeButton = nullptr;
 	QToolButton *m_topButton = nullptr;

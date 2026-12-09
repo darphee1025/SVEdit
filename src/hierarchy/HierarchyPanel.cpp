@@ -150,6 +150,35 @@ QString warningLocationLabel(const QString &file, int line) {
 	return label;
 }
 
+/// 模块树展开记忆用的行标签：实例名（顶层行没有实例名，用模块名）。
+QString moduleTreeLabel(QTreeWidgetItem *item) {
+	if (!item)
+		return QString();
+	QString name = item->data(0, InstanceNameRole).toString();
+	if (name.isEmpty())
+		name = item->data(0, ModuleNameRole).toString();
+	return name;
+}
+
+/// 文件视图展开记忆用的行标签：节点种类 + 路径（虚拟分组只有标题，去掉尾部计数）。
+QString fileTreeLabel(QTreeWidgetItem *item) {
+	if (!item)
+		return QString();
+	const int kind = item->data(0, FileNodeKindRole).toInt();
+	QString path = item->data(0, FileListItemPathRole).toString();
+	if (path.isEmpty())
+		path = item->data(0, DefinitionFileRole).toString();
+	if (path.isEmpty()) {
+		path = item->text(0);
+		if (path.endsWith(QLatin1Char(')'))) {
+			const int paren = path.lastIndexOf(QStringLiteral(" ("));
+			if (paren > 0)
+				path = path.left(paren);
+		}
+	}
+	return QString::number(kind) + QLatin1Char('\x1f') + path;
+}
+
 } // namespace
 
 HierarchyPanel::HierarchyPanel(QWidget *parent)
@@ -253,6 +282,11 @@ HierarchyPanel::HierarchyPanel(QWidget *parent)
 	m_stack->addWidget(m_files);
 	layout->addWidget(m_stack, 1);
 
+	// 展开记忆：刷新项目、文件在磁盘上变化、重新分析都会重建这两棵树，
+	// 重建后按用户留下的展开形状铺开，而不是一律回到一层。
+	m_treeMemory.attach(m_tree, moduleTreeLabel);
+	m_filesMemory.attach(m_files, fileTreeLabel);
+
 	m_status = new QLabel(this);
 	m_status->setObjectName(QStringLiteral("hierarchyStatus"));
 	m_status->setWordWrap(false);
@@ -283,6 +317,10 @@ void HierarchyPanel::setBuiltinInputEnabled(bool enabled) {
 }
 
 void HierarchyPanel::clear() {
+	// 记忆随视图一起作废：清空后是「未加载项目」状态。
+	m_treeMemory.reset();
+	m_filesMemory.reset();
+	m_projectKey.clear();
 	m_tree->clear();
 	m_files->clear();
 	m_roots.clear();
@@ -314,14 +352,22 @@ void HierarchyPanel::clear() {
 
 void HierarchyPanel::setProject(const project::ResolvedProject &project,
 	const project::ProjectIndex &index) {
+	// 换项目（含从 .f 临时项目切到正式项目）：上一次的展开记忆不再适用。
+	const QString projectKey = project.config.filePath.isEmpty()
+		? project.config.baseDir : project.config.filePath;
+	if (projectKey != m_projectKey) {
+		m_treeMemory.reset();
+		m_filesMemory.reset();
+		m_projectKey = projectKey;
+	}
 	m_roots = index.roots();
 	m_focusModule.clear();
 	updateFocusButton();
 	rebuildTree();
-	m_files->clear();
 
 	// 文件视图：顶层是项目配置项（-file / -f），.f 按嵌套逐级展开，文件按 include 关系下钻。
 	populateFileTree(project, index);
+	applyFilter();
 	m_moduleCount = index.moduleCount();
 	m_instanceCount = index.instanceCount();
 	m_unresolvedCount = index.unresolvedCount();
@@ -381,6 +427,8 @@ void HierarchyPanel::setProject(const project::ResolvedProject &project,
 
 void HierarchyPanel::populateFileTree(const project::ResolvedProject &project,
 	const project::ProjectIndex &index) {
+	m_filesMemory.captureBeforeRebuild(m_files);
+	m_filesMemory.beginProgrammatic();
 	m_files->clear();
 	QHash<QString, QVector<project::FileListEntry>> entriesByParent;
 	for (const project::FileListEntry &entry : project.fileListEntries)
@@ -535,6 +583,9 @@ void HierarchyPanel::populateFileTree(const project::ResolvedProject &project,
 	m_fileCount = counted.size();
 	m_missingCount = missingCounted.size();
 	m_files->expandToDepth(0);
+	m_filesMemory.snapshotDefaults(m_files);
+	m_filesMemory.endProgrammatic();
+	m_filesMemory.restore(m_files);
 }
 
 void HierarchyPanel::activateFileItem(QTreeWidgetItem *item, bool openGroup) {
@@ -556,9 +607,12 @@ void HierarchyPanel::activateFileItem(QTreeWidgetItem *item, bool openGroup) {
 }
 
 void HierarchyPanel::rebuildTree() {
+	m_treeMemory.captureBeforeRebuild(m_tree);
+	m_treeMemory.beginProgrammatic();
 	m_tree->clear();
 	// 默认只展开一层：expandToDepth(0) 展开顶层行，其直接子模块可见但仍折叠，
-	// 更深要手动点三角或按头部“全展开”。加载、刷新、清除聚焦都走这里。
+	// 更深要手动点三角或按头部“全展开”。加载、刷新、清除聚焦都走这里；
+	// 用户留下的展开形状在 restore() 里按成员记忆覆盖回去。
 	if (m_focusModule.isEmpty()) {
 		for (const project::HierarchyNode &root : m_roots)
 			addNode(nullptr, root, true);
@@ -569,7 +623,9 @@ void HierarchyPanel::rebuildTree() {
 		if (m_tree->topLevelItemCount() > 0)
 			m_tree->setCurrentItem(m_tree->topLevelItem(0));
 	}
-	applyFilter();
+	m_treeMemory.snapshotDefaults(m_tree);
+	m_treeMemory.endProgrammatic();
+	m_treeMemory.restore(m_tree);
 }
 
 int HierarchyPanel::addFocusMatches(const QVector<project::HierarchyNode> &nodes,
@@ -593,15 +649,23 @@ bool HierarchyPanel::focusModule(const QString &moduleName) {
 		return false;
 	const QString previous = m_focusModule;
 	m_focusModule = target;
+	// 聚焦换了一棵子树：旧的展开记忆不再对应，按默认一层重新铺开。
+	m_treeMemory.reset();
+	m_treeMemory.beginProgrammatic();
 	m_tree->clear();
 	if (addFocusMatches(m_roots, target) == 0) {
+		m_treeMemory.endProgrammatic();
 		m_focusModule = previous;
 		rebuildTree();
+		applyFilter();
 		return false;
 	}
 	m_tree->expandToDepth(0);
 	if (m_tree->topLevelItemCount() > 0)
 		m_tree->setCurrentItem(m_tree->topLevelItem(0));
+	m_treeMemory.snapshotDefaults(m_tree);
+	m_treeMemory.endProgrammatic();
+	m_treeMemory.restore(m_tree);
 	applyFilter();
 	m_stack->setCurrentIndex(0);
 	updateModeButton();
@@ -615,7 +679,10 @@ void HierarchyPanel::clearModuleFocus() {
 	if (m_focusModule.isEmpty())
 		return;
 	m_focusModule.clear();
+	// 回到完整层次：聚焦期间的展开形状不适用于整棵树，按默认一层重建。
+	m_treeMemory.reset();
 	rebuildTree();
+	applyFilter();
 	m_stack->setCurrentIndex(0);
 	updateModeButton();
 	updateFocusButton();
@@ -946,14 +1013,20 @@ void HierarchyPanel::applyFilter() {
 			(*it)->setHidden(false);
 		for (QTreeWidgetItemIterator it(m_files); *it; ++it)
 			(*it)->setHidden(false);
-		m_tree->expandToDepth(0);   // 清空过滤回到默认视图，同样只展开一层
-		m_files->expandToDepth(0);
+		// 清空过滤：过滤期间被强制展开的行回到用户留下的形状（没动过的回默认一层）。
+		m_treeMemory.restore(m_tree, false, false);
+		m_filesMemory.restore(m_files, false, false);
 		return;
 	}
+	// 命中处必须展开才看得见；程序化展开不记进用户展开记忆。
+	m_treeMemory.beginProgrammatic();
+	m_filesMemory.beginProgrammatic();
 	for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
 		filterItem(m_tree->topLevelItem(i), needle);
 	for (int i = 0; i < m_files->topLevelItemCount(); ++i)
 		filterItem(m_files->topLevelItem(i), needle);
+	m_filesMemory.endProgrammatic();
+	m_treeMemory.endProgrammatic();
 }
 
 bool HierarchyPanel::filterItem(QTreeWidgetItem *item, const QString &needle) {

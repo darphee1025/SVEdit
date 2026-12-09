@@ -118,6 +118,24 @@ bool itemHiddenWithAncestors(const QTreeWidgetItem *item) {
 	return false;
 }
 
+/// 展开记忆用的行标签：kind + 名称。分组行没有名字，用标题并去掉尾部计数
+/// （「端口 (12)」→「端口」），否则改一个声明就丢掉这组的展开位。
+QString outlineItemLabel(QTreeWidgetItem *item) {
+	if (!item)
+		return QString();
+	const QString kind = item->data(0, Qt::UserRole + 1).toString();
+	QString name = item->data(0, Qt::UserRole + 2).toString();
+	if (name.isEmpty()) {
+		name = item->text(0);
+		if (name.endsWith(QLatin1Char(')'))) {
+			const int paren = name.lastIndexOf(QStringLiteral(" ("));
+			if (paren > 0)
+				name = name.left(paren);
+		}
+	}
+	return kind + QLatin1Char('\x1f') + name;
+}
+
 } // namespace
 
 OutlinePanel::OutlinePanel(QWidget *parent)
@@ -160,6 +178,8 @@ OutlinePanel::OutlinePanel(QWidget *parent)
 	m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
 	connect(m_tree, &QTreeWidget::customContextMenuRequested, this,
 		&OutlinePanel::showContextMenu);
+	// 重建（每次编辑后的 300 ms 防抖刷新）不该把用户手动展开的分组折回去。
+	m_memory.attach(m_tree, outlineItemLabel);
 	layout->addWidget(m_tree, 1);
 
 	m_status = new QLabel(this);
@@ -312,7 +332,12 @@ void OutlinePanel::setBuiltinInputEnabled(bool enabled) {
 }
 
 void OutlinePanel::clear() {
+	// 只清视图：展开记忆留着，切回这个文件时还能按原样铺开。
+	m_memory.captureBeforeRebuild(m_tree);
+	// clear() 会发 currentItemChanged(nullptr)：别让它把刚记下的当前项冲掉。
+	m_memory.beginProgrammatic();
 	m_tree->clear();
+	m_memory.endProgrammatic();
 	m_statusSummary.clear();
 	m_statusTooltip.clear();
 	m_status->clear();
@@ -321,8 +346,34 @@ void OutlinePanel::clear() {
 
 void OutlinePanel::applyFilter(const QString &text) {
 	const QString needle = text.trimmed();
+	if (needle.isEmpty()) {
+		for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
+			filterTreeItem(m_tree->topLevelItem(i), needle, false);
+		// 清空过滤：过滤期间被强制展开的分组回到用户留下的状态（没动过的回默认）。
+		m_memory.restore(m_tree, false, false);
+		return;
+	}
+	// 命中处必须展开才看得见；这是程序化展开，不能记进用户展开记忆，
+	// 否则清空过滤后分组会一直停在「被过滤撑开」的形状。
+	m_memory.beginProgrammatic();
 	for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
 		filterTreeItem(m_tree->topLevelItem(i), needle, false);
+	m_memory.endProgrammatic();
+}
+
+void OutlinePanel::beginRebuild(const QString &sourceKey) {
+	if (sourceKey != m_sourceKey) {
+		m_memory.reset();
+		m_sourceKey = sourceKey;
+	}
+	m_memory.captureBeforeRebuild(m_tree);
+	m_memory.beginProgrammatic();
+}
+
+void OutlinePanel::finishRebuild() {
+	m_memory.snapshotDefaults(m_tree);
+	m_memory.endProgrammatic();
+	m_memory.restore(m_tree);
 }
 
 bool OutlinePanel::focusSignal(const QString &text, QString *matched) {
@@ -346,6 +397,8 @@ bool OutlinePanel::focusSignal(const QString &text, QString *matched) {
 		m_filter->clear();
 	for (QTreeWidgetItem *parent = item->parent(); parent; parent = parent->parent())
 		parent->setExpanded(true);
+	// 主动定位优先：取消上一轮重建排队的滚动还原，别把视图拉回原处。
+	m_memory.cancelScrollRestore();
 	m_tree->setCurrentItem(item);
 	m_tree->scrollToItem(item, QAbstractItemView::PositionAtCenter);
 	m_tree->setFocus();
@@ -355,12 +408,17 @@ bool OutlinePanel::focusSignal(const QString &text, QString *matched) {
 }
 
 void OutlinePanel::setUnavailable(const QString &reason) {
+	m_memory.captureBeforeRebuild(m_tree);
+	// 同 clear()：保留刚记下的当前项，不被 currentItemChanged(nullptr) 冲掉。
+	m_memory.beginProgrammatic();
 	m_tree->clear();
+	m_memory.endProgrammatic();
 	const QString shortReason = reason.section(QStringLiteral("："), 0, 0);
 	setStatusLine(QStringLiteral("结构解析不可用：%1").arg(shortReason), reason, true);
 }
 
-void OutlinePanel::setDocument(const hdl::HdlDocument &document) {
+void OutlinePanel::setDocument(const hdl::HdlDocument &document, const QString &sourceKey) {
+	beginRebuild(sourceKey);
 	m_tree->clear();
 	for (const hdl::HdlUnit &unit : document.units)
 		addUnit(unit, document);
@@ -399,6 +457,7 @@ void OutlinePanel::setDocument(const hdl::HdlDocument &document) {
 			.arg(counts.join(QStringLiteral(" · "))).arg(document.notes.size()),
 			document.notes.join(QLatin1Char('\n')), true);
 	}
+	finishRebuild();
 	applyFilter(m_filter ? m_filter->text() : QString());
 }
 
@@ -502,11 +561,13 @@ void OutlinePanel::addUnit(const hdl::HdlUnit &unit, const hdl::HdlDocument &doc
 }
 
 void OutlinePanel::setEntries(const QVector<outline::Entry> &entries, const QString &summary,
-	const QString &tooltip, bool warning) {
+	const QString &tooltip, bool warning, const QString &sourceKey) {
+	beginRebuild(sourceKey);
 	m_tree->clear();
 	for (const outline::Entry &entry : entries)
 		addEntry(nullptr, entry);
 	setStatusLine(summary, tooltip, warning);
+	finishRebuild();
 	applyFilter(m_filter ? m_filter->text() : QString());
 }
 

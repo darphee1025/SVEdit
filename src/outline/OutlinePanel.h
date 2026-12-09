@@ -5,6 +5,7 @@
 #include "app/Theme.h"
 #include "hdl/HdlStructure.h"
 #include "outline/OutlineModel.h"
+#include "app/TreeExpansionMemory.h"
 
 #include <QWidget>
 
@@ -29,11 +30,11 @@ public:
 	/// 传 nullptr（例如大纲嵌入项目层次时）按钮隐藏。
 	void setPanelDock(QDockWidget *dock);
 
-	void setDocument(const hdl::HdlDocument &document);
+	void setDocument(const hdl::HdlDocument &document, const QString &sourceKey = QString());
 	/// 通用大纲（非 HDL，如 Python）：纯「名称 + 行号 + 嵌套」，点击只跳行。
 	/// 状态行由调用方按语言措辞给出；summary 为空只清状态行。
 	void setEntries(const QVector<outline::Entry> &entries, const QString &summary,
-		const QString &tooltip, bool warning);
+		const QString &tooltip, bool warning, const QString &sourceKey = QString());
 	void setUnavailable(const QString &reason);
 	void clear();
 
@@ -87,10 +88,17 @@ private:
 	void setStatusLine(const QString &summary, const QString &tooltip, bool warning);
 	/// 按当前主题的档位色重发状态行（主题切换时由主窗口调用）。
 	void emitStatusLine();
+	/// 重建前后的一对：换文档（sourceKey 变了）清空展开记忆，记下当前项与滚动位置；
+	/// 构建完把默认展开记到每行，再按记忆还原。
+	void beginRebuild(const QString &sourceKey);
+	void finishRebuild();
 
 	QTreeWidget *m_tree = nullptr;
 	TextInputEdit *m_filter = nullptr;
 	QLabel *m_status = nullptr;
+	TreeExpansionMemory m_memory;
+	/// 上一次重建对应的文档标识（文件路径）；换文件时展开记忆作废。
+	QString m_sourceKey;
 	SemanticTier m_statusTier = SemanticTier::Success;
 	QString m_statusSummary;
 	QString m_statusTooltip;

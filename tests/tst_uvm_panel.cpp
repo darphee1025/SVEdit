@@ -373,7 +373,7 @@ private slots:
 		toggle->click();
 		QCOMPARE(visibleRowCount(tree), 4);
 
-		// 过滤命中枝干展开到匹配处，清空过滤回到一层
+		// 过滤命中枝干展开到匹配处；清空过滤回到用户留下的形状（此处已被“展开”按钮全展开）
 		QLineEdit *filter = panel.findChild<QLineEdit *>(QStringLiteral("uvmFilter"));
 		QVERIFY(filter);
 		filter->setText(QStringLiteral("drv"));
@@ -381,12 +381,12 @@ private slots:
 		QCOMPARE(visibleRowCount(tree), 4);
 		filter->clear();
 		QCoreApplication::processEvents();
-		QCOMPARE(visibleRowCount(tree), 2);
+		QCOMPARE(visibleRowCount(tree), 4);
 		QVERIFY(!drvItem->isHidden());   // 节点没被过滤掉，只是父行折叠才看不见
 
-		// 刷新走同一条 setIndex：重新加载后仍回到一层
+		// 刷新走同一条 setIndex：保留用户留下的展开形状（此前一律折回一层）
 		panel.setIndex(index);
-		QCOMPARE(visibleRowCount(tree), 2);
+		QCOMPARE(visibleRowCount(tree), 4);
 	}
 
 	void expandCollapseButtonFollowsTreeState() {

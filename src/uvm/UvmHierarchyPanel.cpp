@@ -86,6 +86,21 @@ QStringList hierarchyPath(QTreeWidgetItem *item) {
 	return parts;
 }
 
+/// 组件树展开记忆用的行标签：实例名（根节点没有实例名时用类名）。
+QString componentTreeLabel(QTreeWidgetItem *item) {
+	if (!item)
+		return QString();
+	QString name = item->data(0, InstanceNameRole).toString();
+	if (name.isEmpty())
+		name = item->data(0, ClassNameRole).toString();
+	return name;
+}
+
+/// 类文件列表展开记忆用的行标签：规范路径（列表是平的，键仅用于当前项/滚动还原）。
+QString classFileLabel(QTreeWidgetItem *item) {
+	return item ? item->data(0, Qt::UserRole).toString() : QString();
+}
+
 } // namespace
 
 UvmHierarchyPanel::UvmHierarchyPanel(QWidget *parent)
@@ -190,6 +205,11 @@ UvmHierarchyPanel::UvmHierarchyPanel(QWidget *parent)
 	m_viewStack->setCurrentWidget(m_tree);
 	splitter->addWidget(m_viewStack);
 
+	// 展开记忆：刷新项目 / 条件编译设置变更都会重建组件树与文件列表，
+	// 重建后按用户留下的展开形状铺开，而不是一律回到一层。
+	m_treeMemory.attach(m_tree, componentTreeLabel);
+	m_filesMemory.attach(m_files, classFileLabel);
+
 	m_membersBox = new QWidget(splitter);
 	auto *membersBox = m_membersBox;
 	auto *membersLayout = new QVBoxLayout(membersBox);
@@ -262,6 +282,8 @@ void UvmHierarchyPanel::setBuiltinInputEnabled(bool enabled) {
 void UvmHierarchyPanel::clear() {
 	// 先清树（currentItemChanged 可能回调 populateMembers），再释放节点数据，
 	// 避免信号里拿到已失效的 Node 指针。
+	m_treeMemory.reset();
+	m_filesMemory.reset();
 	m_tree->clear();
 	if (m_files)
 		m_files->clear();
@@ -316,6 +338,8 @@ void UvmHierarchyPanel::refreshStatusColor() {
 }
 
 void UvmHierarchyPanel::setIndex(const uvm::UvmIndex &index) {
+	m_treeMemory.captureBeforeRebuild(m_tree);
+	m_treeMemory.beginProgrammatic();
 	m_tree->clear();
 	m_members->clear();
 	m_index = &index;
@@ -333,7 +357,11 @@ void UvmHierarchyPanel::setIndex(const uvm::UvmIndex &index) {
 
 	// 默认只展开一层（与项目层次同一口径）：expandToDepth(0) 展开顶层组件，
 	// 其直接子组件可见但仍折叠；不再按节点数全展开，深看靠三角或头部“展开”按钮。
+	// 用户留下的展开形状在 restore() 里覆盖回去。
 	m_tree->expandToDepth(0);
+	m_treeMemory.snapshotDefaults(m_tree);
+	m_treeMemory.endProgrammatic();
+	m_treeMemory.restore(m_tree);
 	m_refresh->setEnabled(true);
 	populateFileList(index);
 
@@ -371,9 +399,10 @@ void UvmHierarchyPanel::setIndex(const uvm::UvmIndex &index) {
 			.arg(m_diagnostics.size())
 		: summary);
 
-	if (m_tree->topLevelItemCount() > 0)
+	// 当前组件：按记忆还原；没有记忆（或记忆里的组件已不存在）才回到首行。
+	if (!m_treeMemory.restoredCurrentItem() && m_tree->topLevelItemCount() > 0)
 		m_tree->setCurrentItem(m_tree->topLevelItem(0));
-	else
+	else if (m_tree->topLevelItemCount() == 0)
 		populateMembers(nullptr);
 	applyFilter();
 	updateExpandCollapseButton();
@@ -775,6 +804,8 @@ void UvmHierarchyPanel::updateModeButton() {
 void UvmHierarchyPanel::populateFileList(const uvm::UvmIndex &index) {
 	if (!m_files)
 		return;
+	m_filesMemory.captureBeforeRebuild(m_files);
+	m_filesMemory.beginProgrammatic();
 	m_files->clear();
 	QHash<QString, QStringList> classesByFile;
 	QHash<QString, int> firstLine;
@@ -828,6 +859,9 @@ void UvmHierarchyPanel::populateFileList(const uvm::UvmIndex &index) {
 		item->setData(0, Qt::UserRole + 1,
 			hasClasses ? firstLine.value(file) : firstPackageLine.value(file));
 	}
+	m_filesMemory.snapshotDefaults(m_files);
+	m_filesMemory.endProgrammatic();
+	m_filesMemory.restore(m_files);
 	updateModeButton();
 }
 
@@ -947,12 +981,16 @@ void UvmHierarchyPanel::applyFilter() {
 	if (needle.isEmpty()) {
 		for (QTreeWidgetItemIterator it(m_tree); *it; ++it)
 			(*it)->setHidden(false);
-		m_tree->expandToDepth(0);   // 清空过滤回到默认视图，同样只展开一层
+		// 清空过滤：过滤期间被强制展开的组件回到用户留下的形状（没动过的回默认一层）。
+		m_treeMemory.restore(m_tree, false, false);
 		updateExpandCollapseButton();
 		return;
 	}
+	// 命中处必须展开才看得见；程序化展开不记进用户展开记忆。
+	m_treeMemory.beginProgrammatic();
 	for (int i = 0; i < m_tree->topLevelItemCount(); ++i)
 		filterItem(m_tree->topLevelItem(i), needle);
+	m_treeMemory.endProgrammatic();
 	updateExpandCollapseButton();
 }
 

@@ -656,7 +656,7 @@ private:
 	bool applyProject(const project::ResolvedProject &loaded, QString *error);
 	void refreshOutline();
 	/// Python 大纲：按行首 def/class 与缩进层级生成，不走 HDL 预处理/语义管线。
-	void refreshPythonOutline(EditorView *editor);
+	void refreshPythonOutline(EditorView *editor, const QString &sourceKey);
 	void initializeTemplateLibrary();
 	void reloadTemplateLibrary(bool notify);
 	void refreshTemplateWatchPaths();

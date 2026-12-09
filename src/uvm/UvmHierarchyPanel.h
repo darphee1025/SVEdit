@@ -4,6 +4,7 @@
 
 #include "app/Theme.h"
 #include "uvm/UvmIndex.h"
+#include "app/TreeExpansionMemory.h"
 
 #include <QWidget>
 
@@ -111,6 +112,9 @@ private:
 	QMenu *m_diagMenu = nullptr;
 	QTimer *m_diagTimer = nullptr;
 	const uvm::UvmIndex *m_index = nullptr;
+	/// 组件树与类文件列表各自的展开记忆：刷新/重建后按用户留下的形状铺开。
+	TreeExpansionMemory m_treeMemory;
+	TreeExpansionMemory m_filesMemory;
 	bool m_showInheritedMembers = true;
 	SemanticTier m_statusTier = SemanticTier::Success;
 	QString m_statusSummary;

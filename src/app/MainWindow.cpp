@@ -12927,13 +12927,17 @@ void MainWindow::refreshOutline() {
 	}
 	const int tabIndex = currentGlobalIndex();
 	const QString language = effectiveLanguageKey(tabIndex);
+	// 大纲展开状态的记忆按文档区分：换文件就是换一棵大纲，记忆作废。
+	const QString outlineKey = currentDocument() && !currentDocument()->filePath().isEmpty()
+		? currentDocument()->filePath()
+		: QStringLiteral("tab:%1").arg(tabIndex);
 	if (!lang::isHdl(language)) {
 		// 文件列表的条件块由编辑器按当前文本自己淡显，不能被这里清掉。
 		editor->clearPreprocessDiagnostics();
 		if (!lang::isConfigStyled(language))
 			editor->setConditionalLines({}, false, false);
 		if (language == QLatin1String("python")) {
-			refreshPythonOutline(editor);
+			refreshPythonOutline(editor, outlineKey);
 			return;
 		}
 		m_outline->setUnavailable(QStringLiteral("%1：结构化大纲仅支持 Verilog/SystemVerilog/UVM")
@@ -12970,12 +12974,12 @@ void MainWindow::refreshOutline() {
 	editor->setAnalysisText(analyzed, &bytes);
 	editor->setPreprocessDiagnostics(pre.diagnostics);
 	const auto analyzedDocument = editor->analysisDocument(bytes);
-	m_outline->setDocument(*analyzedDocument);
+	m_outline->setDocument(*analyzedDocument, outlineKey);
 	if (m_settings.sharedAnalysisCache)
 		rememberAnalysis(editor, analyzedDocument);
 }
 
-void MainWindow::refreshPythonOutline(EditorView *editor) {
+void MainWindow::refreshPythonOutline(EditorView *editor, const QString &sourceKey) {
 	const QString text = editor->documentText();
 	if (text.size() > kOutlineMaxChars) {
 		m_outline->setUnavailable(QStringLiteral("文件较大（%1 字符），大纲已暂停以保证编辑响应")
@@ -13020,7 +13024,7 @@ void MainWindow::refreshPythonOutline(EditorView *editor) {
 		tooltip += QLatin1Char('\n') + document.notes.join(QLatin1Char('\n'));
 		warning = true;
 	}
-	m_outline->setEntries(document.entries, summary, tooltip, warning);
+	m_outline->setEntries(document.entries, summary, tooltip, warning, sourceKey);
 }
 
 void MainWindow::addFileHeader() {
