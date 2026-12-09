@@ -289,6 +289,12 @@ if(SVEDIT_BUILD_TESTS)
         set_tests_properties(${test_name} PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SVEDIT_TESTS=1"
             TIMEOUT 240)
+        if(test_name STREQUAL "tst_terminal")
+            # 终端用例起交互 shell（forkpty），并行跑时偶发在进程退出阶段挂住：
+            # 用例全部 PASS、打印 Finished testing 后 240s 不返回（v261208.1、v261209.2
+            # 两次流水线 Timeout，本地 -j4 连跑 3 次全绿）。单独排队跑，降低 fork 前的负载。
+            set_tests_properties(${test_name} PROPERTIES RUN_SERIAL TRUE)
+        endif()
     endforeach()
 endif()
 
