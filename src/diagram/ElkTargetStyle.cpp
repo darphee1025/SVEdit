@@ -208,15 +208,21 @@ ElkTargetStyleResult elkTargetStyleLayout(const QVector<ElkStyleBlock> &blocks,
 		QColor color;
 	};
 	QVector<MmLine> mmLines;
-	QVector<QPointF> squares;
+	struct OwnedSquare {
+		QPointF center;
+		int edgeIndex = -1;
+		int block = -1;
+	};
+	QVector<OwnedSquare> squares;
 	QHash<int, QColor> srcColor;
 	int srcN = 0;
-	const auto addSquare = [&squares](const QPointF &c) {
-		for (const QPointF &s : squares) {
-			if (segDist(s, c) < 0.01)
+	// 同一位置只留一个方块（多条网络共用一个端口方块），归属取第一次登记者。
+	const auto addSquare = [&squares](const QPointF &c, int edgeIndex, int block) {
+		for (const OwnedSquare &s : squares) {
+			if (segDist(s.center, c) < 0.01)
 				return;
 		}
-		squares.append(c);
+		squares.append(OwnedSquare{c, edgeIndex, block});
 	};
 	for (const ElkStyleEdge &e : edges) {
 		if (e.boundary || e.raw.size() < 2)
@@ -239,8 +245,8 @@ ElkTargetStyleResult elkTargetStyleLayout(const QVector<ElkStyleBlock> &blocks,
 			(fs == 0 || fs == 2) ? e.raw.first().y() : e.raw.first().x());
 		const QPointF cT = sqOnFace(bt->rect, ft,
 			(ft == 0 || ft == 2) ? e.raw.last().y() : e.raw.last().x());
-		addSquare(cS);
-		addSquare(cT);
+		addSquare(cS, e.index, e.fromBlock);
+		addSquare(cT, e.index, e.toBlock);
 		MmLine line;
 		line.edgeIndex = e.index;
 		line.color = srcColor.value(e.fromBlock);
@@ -260,8 +266,10 @@ ElkTargetStyleResult elkTargetStyleLayout(const QVector<ElkStyleBlock> &blocks,
 		for (int i = 0; i + 1 < l.pts.size(); ++i)
 			obstacles.append(segRect(l.pts.at(i), l.pts.at(i + 1)));
 	}
-	for (const QPointF &c : squares)
+	for (const OwnedSquare &sq : squares) {
+		const QPointF &c = sq.center;
 		obstacles.append(RectR{c.x() - kSqHalf, c.y() - kSqHalf, kSqSize, kSqSize});
+	}
 
 	// 束归属：block → 方向 → 边列表；块尺寸/就近侧用于锚点分配。
 	struct BundleGroup {
@@ -590,7 +598,7 @@ ElkTargetStyleResult elkTargetStyleLayout(const QVector<ElkStyleBlock> &blocks,
 				: (siChosen ? chosen.along - siChosen->along0 : 0.0);
 			const qreal along = base + da;
 			const QPointF c = sqOnFace(blk->rect, face, along);
-			addSquare(c);
+			addSquare(c, e.index, blk->index);
 			ElkStyleLine line;
 			line.edgeIndex = e.index;
 			line.boundary = true;
@@ -641,8 +649,8 @@ ElkTargetStyleResult elkTargetStyleLayout(const QVector<ElkStyleBlock> &blocks,
 		out.lines.append(line);
 	}
 
-	for (const QPointF &c : squares)
-		out.squares.append(ElkStyleSquare{c});
+	for (const OwnedSquare &c : squares)
+		out.squares.append(ElkStyleSquare{c.center, c.edgeIndex, c.block});
 	for (const PlacedBar &p : placedBars)
 		out.bars.append(ElkStyleBar{p.block, p.input,
 			QRectF(p.rect.x, p.rect.y, p.rect.w, p.rect.h)});
@@ -661,7 +669,8 @@ ElkTargetStyleResult elkTargetStyleLayout(const QVector<ElkStyleBlock> &blocks,
 		return r;
 	}();
 	// A1 方块与块体零重叠；A2 方块中心距最近块缘 = kSqHalf。
-	for (const QPointF &c : squares) {
+	for (const OwnedSquare &sq : squares) {
+		const QPointF &c = sq.center;
 		const QRectF sr(c.x() - kSqHalf, c.y() - kSqHalf, kSqSize, kSqSize);
 		for (const QRectF &br : blockRects) {
 			if (rectsHit(sr, br, -0.5))
@@ -684,8 +693,8 @@ ElkTargetStyleResult elkTargetStyleLayout(const QVector<ElkStyleBlock> &blocks,
 	for (const ElkStyleLine &l : out.lines) {
 		for (const QPointF &end : {l.pts.first(), l.pts.last()}) {
 			bool attached = false;
-			for (const QPointF &c : squares) {
-				if (segDist(end, c) <= kSqHalf + 0.2)
+			for (const OwnedSquare &sq : squares) {
+				if (segDist(end, sq.center) <= kSqHalf + 0.2)
 					attached = true;
 			}
 			for (const QRectF &br : barRects) {
@@ -757,7 +766,8 @@ ElkTargetStyleResult elkTargetStyleLayout(const QVector<ElkStyleBlock> &blocks,
 			if (rectsHit(br, cr, 0.5))
 				out.violations.append(QStringLiteral("A8 条压块体"));
 		}
-		for (const QPointF &c : squares) {
+		for (const OwnedSquare &sq : squares) {
+			const QPointF &c = sq.center;
 			if (rectsHit(br, QRectF(c.x() - kSqHalf, c.y() - kSqHalf, kSqSize, kSqSize), 0.5))
 				out.violations.append(QStringLiteral("A8 条压方块"));
 		}
@@ -778,7 +788,8 @@ ElkTargetStyleResult elkTargetStyleLayout(const QVector<ElkStyleBlock> &blocks,
 		else
 			bounds = bounds.united(r);
 	};
-	for (const QPointF &c : squares) {
+	for (const OwnedSquare &sq : squares) {
+		const QPointF &c = sq.center;
 		const RectR sr{c.x() - kSqHalf, c.y() - kSqHalf, kSqSize, kSqSize};
 		grow(QRectF(sr.x, sr.y, sr.w, sr.h));
 		for (const RectR &tb : titleBands) {

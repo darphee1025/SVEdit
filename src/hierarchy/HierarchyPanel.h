@@ -70,10 +70,15 @@ signals:
 	/// 绘制模块图：moduleName 的定义；fromInstance 时用 contextPath 作为标题上下文。
 	void moduleDiagramRequested(const QString &moduleName, const QString &definitionFile,
 		int definitionLine, const QString &contextPath, bool fromInstance);
+	/// 右键「接线到其他模块…」：在**父模块**的模块图里，把这个实例作为起点接线。
+	/// parentModule 是父模块名；instanceName 是本行实例名。
+	void wireUpRequested(const QString &parentModule, const QString &instanceName);
 	void refreshRequested();
 
 private:
 	PanelMenuButton *m_panelMenu = nullptr;
+	/// 右键菜单里「接线到其他模块…」对应的父模块名（空 = 用本行模块）。
+	QString m_wireUpParentModule;
 	struct WarningInfo {
 		QString text;
 		QString file;

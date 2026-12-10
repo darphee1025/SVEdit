@@ -1112,9 +1112,31 @@ void HierarchyPanel::showContextMenu(const QPoint &pos) {
 	focusAction->setEnabled(!moduleName.isEmpty());
 	focusAction->setToolTip(QStringLiteral("只显示该模块及其子模块；工具栏 TOP 恢复完整层次"));
 	menu.addSeparator();
+	// 接线：在**父模块**的图里把这个实例当起点。父模块名从父行的 ModuleNameRole 取，
+	// 顶层（没有父行）时用本行模块自身（此时图里是它的子实例，起点由对话框再选）。
+	QAction *wireUp = nullptr;
+	if (!item->data(0, InstanceNameRole).toString().isEmpty()) {
+		QString parentModule;
+		for (QTreeWidgetItem *probe = item->parent(); probe; probe = probe->parent()) {
+			const QString probeModule = probe->data(0, ModuleNameRole).toString();
+			if (!probeModule.isEmpty()) {
+				parentModule = probeModule;
+				break;
+			}
+		}
+		wireUp = menu.addAction(QStringLiteral("接线到其他模块…"));
+		wireUp->setToolTip(parentModule.isEmpty()
+			? QStringLiteral("在 %1 的模块图里接线").arg(moduleName)
+			: QStringLiteral("在父模块 %1 的模块图里把本实例接到别的实例")
+				.arg(parentModule));
+		m_wireUpParentModule = parentModule;
+	}
 	QAction *refreshAction = menu.addAction(QStringLiteral("刷新项目"));
 	const QAction *chosen = menu.exec(m_tree->viewport()->mapToGlobal(pos));
-	if (chosen == draw)
+	if (chosen == wireUp)
+		emit wireUpRequested(m_wireUpParentModule.isEmpty() ? moduleName
+			: m_wireUpParentModule, item->data(0, InstanceNameRole).toString());
+	else if (chosen == draw)
 		emit moduleDiagramRequested(moduleName, definitionFile,
 			definitionLine >= 0 ? definitionLine : 0,
 			fromInstance ? contextPath : moduleName, fromInstance);

@@ -101,6 +101,11 @@ struct BundleInfo {
 	int fromBlock = -1;
 	int toBlock = -1;
 	QStringList nets;
+	/// 束在源端（fromBlock）与目标端（toBlock）涉及的形式端口名，与 nets 一一对应但不保证
+	/// 同序；供画布端口方块反查「这个方块是哪个端口」。同一端口可能因多条网络重复出现，
+	/// 由使用方去重。顶层边界端的端口名为空。
+	QStringList fromPorts;
+	QStringList toPorts;
 };
 
 /// 把可见的结构连接聚合成束：同一“模块对 + 方向”或顶层边界 + 方向，至少 minNets 根网络才成束。

@@ -35,6 +35,10 @@ struct ElkStyleEdge {
 
 struct ElkStyleSquare {
 	QPointF center;          ///< 中心 = 块缘外 3px（内缘贴边框，整体在块外）
+	/// 产生这个方块的束下标（-1 = 未知，例如按坐标补齐的占位方块）。
+	int edgeIndex = -1;
+	/// 方块贴在哪个块上（-1 = 顶层边界端，不贴块）。
+	int block = -1;
 };
 
 struct ElkStyleBar {

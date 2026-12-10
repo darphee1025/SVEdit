@@ -1,0 +1,203 @@
+// 接线对话框：目标列表、新建/同名选项、请求内容与方向选择。纯控件级，用 offscreen 平台。
+#include "diagram/ModuleGraph.h"
+#include "diagram/WireUpDialog.h"
+
+#include <QComboBox>
+#include <QImage>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QtTest>
+
+using namespace svedit;
+using namespace svedit::diagram;
+
+namespace {
+
+ModuleGraph sampleGraph() {
+	ModuleGraph graph;
+	graph.moduleName = QStringLiteral("top");
+	graph.file = QStringLiteral("/tmp/top.sv");
+
+	BlockInfo a;
+	a.instanceName = QStringLiteral("u_a");
+	a.moduleName = QStringLiteral("m_a");
+	a.file = QStringLiteral("/tmp/a.sv");
+	PortInfo aOut;
+	aOut.name = QStringLiteral("dout");
+	aOut.direction = QStringLiteral("output");
+	aOut.width = QStringLiteral("[7:0]");
+	a.ports.append(aOut);
+	graph.blocks.append(a);
+
+	BlockInfo b;
+	b.instanceName = QStringLiteral("u_b");
+	b.moduleName = QStringLiteral("m_b");
+	b.file = QStringLiteral("/tmp/b.sv");
+	PortInfo bIn;
+	bIn.name = QStringLiteral("din");
+	bIn.direction = QStringLiteral("input");
+	b.ports.append(bIn);
+	PortInfo bSame;
+	bSame.name = QStringLiteral("dout");
+	bSame.direction = QStringLiteral("input");
+	b.ports.append(bSame);
+	graph.blocks.append(b);
+
+	BlockInfo c;
+	c.instanceName = QStringLiteral("u_c");
+	c.moduleName = QStringLiteral("m_c");
+	c.file = QStringLiteral("/tmp/c.sv");
+	graph.blocks.append(c);
+
+	return graph;
+}
+
+AppSettings settings() {
+	AppSettings value;
+	value.theme = QStringLiteral("light");
+	return value;
+}
+
+} // namespace
+
+class TestWireUpDialog : public QObject {
+	Q_OBJECT
+private slots:
+	// 目标下拉列出除源以外的全部实例
+	void targetListsOtherBlocks() {
+		const ModuleGraph graph = sampleGraph();
+		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		auto *combo = dialog.findChild<QComboBox *>(QStringLiteral("wireTargetInstance"));
+		QVERIFY(combo);
+		QCOMPARE(combo->count(), 2);
+	}
+
+	// 端口列表第一行是「新建」，其后是已有端口，并标出同名
+	void portListStartsWithCreateAndMarksSameName() {
+		const ModuleGraph graph = sampleGraph();
+		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		auto *list = dialog.findChild<QListWidget *>(QStringLiteral("wireTargetPorts"));
+		QVERIFY(list);
+		QCOMPARE(list->count(), 3); // 新建 + din + dout
+		QVERIFY(list->item(0)->text().startsWith(QStringLiteral("＋")));
+		bool marked = false;
+		for (int i = 1; i < list->count(); ++i) {
+			if (list->item(i)->text().contains(QStringLiteral("同名已存在")))
+				marked = true;
+		}
+		QVERIFY2(marked, "同名端口应被标出来");
+	}
+
+	// 选「新建」时 toPort 为空、带新端口名；选已有端口时 toPort 就是它
+	void requestReflectsSelection() {
+		const ModuleGraph graph = sampleGraph();
+		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		auto *list = dialog.findChild<QListWidget *>(QStringLiteral("wireTargetPorts"));
+		QVERIFY(list);
+		list->setCurrentRow(0);
+		dialog.confirmForTest();
+		QVector<WireUpRequest> requests = dialog.requests();
+		QCOMPARE(requests.size(), 1);
+		QVERIFY(requests.first().toPort.isEmpty());
+		QCOMPARE(requests.first().newPortName, QStringLiteral("dout"));
+	}
+
+	// 已有端口：toPort 等于所选端口名，newPortName 为空
+	void existingPortRequest() {
+		const ModuleGraph graph = sampleGraph();
+		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		auto *list = dialog.findChild<QListWidget *>(QStringLiteral("wireTargetPorts"));
+		QVERIFY(list);
+		// 找到 din 那一行
+		int row = -1;
+		for (int i = 1; i < list->count(); ++i) {
+			if (list->item(i)->data(Qt::UserRole).toString() == QStringLiteral("din"))
+				row = i;
+		}
+		QVERIFY(row > 0);
+		list->setCurrentRow(row);
+		dialog.confirmForTest();
+		const QVector<WireUpRequest> requests = dialog.requests();
+		QCOMPARE(requests.size(), 1);
+		QCOMPARE(requests.first().toPort, QStringLiteral("din"));
+		QVERIFY(requests.first().newPortName.isEmpty());
+	}
+
+	// 模块级接线：出现方向下拉，默认输出侧
+	void moduleLevelHasDirectionChoice() {
+		const ModuleGraph graph = sampleGraph();
+		WireUpDialog dialog(graph, 0, QString(), settings());
+		QCOMPARE(dialog.newSourcePortDirectionForTest(), QStringLiteral("output"));
+		dialog.confirmForTest();
+		const QVector<WireUpRequest> requests = dialog.requests();
+		QCOMPARE(requests.size(), 1);
+		QVERIFY(requests.first().fromPort.isEmpty());
+		QCOMPARE(requests.first().newSourcePortDirection, QStringLiteral("output"));
+	}
+
+	// 未预填起点（大纲模块名/代码模块名入口）：源实例可选，选完能得到请求
+	void unpinnedSourceLetsUserPick() {
+		const ModuleGraph graph = sampleGraph();
+		WireUpDialog dialog(graph, -1, QString(), settings());
+		auto *source = dialog.findChild<QComboBox *>(QStringLiteral("wireSourceInstance"));
+		auto *sourcePorts = dialog.findChild<QListWidget *>(QStringLiteral("wireSourcePorts"));
+		QVERIFY(source);
+		QVERIFY(sourcePorts);
+		QVERIFY2(source->isEnabled(), "未预填起点时源实例必须可选");
+		QCOMPARE(source->count(), 3);
+		// 选 u_a 当起点，源端口列表应列出 dout + 新建项
+		source->setCurrentIndex(source->findData(0));
+		QCOMPARE(sourcePorts->count(), 2); // 新建 + dout
+		int doutRow = -1;
+		for (int i = 1; i < sourcePorts->count(); ++i) {
+			if (sourcePorts->item(i)->data(Qt::UserRole).toString() == QStringLiteral("dout"))
+				doutRow = i;
+		}
+		QVERIFY(doutRow > 0);
+		sourcePorts->setCurrentRow(doutRow);
+		dialog.confirmForTest();
+		const QVector<WireUpRequest> requests = dialog.requests();
+		QCOMPARE(requests.size(), 1);
+		QCOMPARE(requests.first().fromBlock, 0);
+		QCOMPARE(requests.first().fromPort, QStringLiteral("dout"));
+	}
+
+	// 预填起点时源实例锁定，源端口列表禁用（画布/层次右键入口）
+	void pinnedSourceIsLocked() {
+		const ModuleGraph graph = sampleGraph();
+		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		auto *source = dialog.findChild<QComboBox *>(QStringLiteral("wireSourceInstance"));
+		auto *sourcePorts = dialog.findChild<QListWidget *>(QStringLiteral("wireSourcePorts"));
+		QVERIFY(source);
+		QVERIFY(sourcePorts);
+		QVERIFY2(!source->isEnabled(), "预填起点后源实例应锁定");
+		QVERIFY2(!sourcePorts->isEnabled(), "预填端口后源端口应锁定");
+		QCOMPARE(sourcePorts->currentItem()->data(Qt::UserRole).toString(),
+			QStringLiteral("dout"));
+	}
+
+	// 截图（SVEDIT_WIREUP_PNG 指定路径时才写），供人工核对
+	void renderScreenshot() {
+		const QString path = qEnvironmentVariable("SVEDIT_WIREUP_PNG");
+		if (path.isEmpty())
+			QSKIP("未指定 SVEDIT_WIREUP_PNG");
+		const ModuleGraph graph = sampleGraph();
+		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		dialog.show();
+		QTest::qWait(120);
+		auto *label = dialog.findChild<QLabel *>(QStringLiteral("wireSource"));
+		QVERIFY(label);
+		// 起点标签必须完整可见（曾被布局压扁）
+		QVERIFY2(label->geometry().top() >= 0 && label->height() >= 14,
+			qPrintable(QStringLiteral("起点标签被压扁：%1x%2@%3")
+				.arg(label->width()).arg(label->height()).arg(label->geometry().top())));
+		const QPixmap shot = dialog.grab();
+		QVERIFY(!shot.isNull());
+		QVERIFY2(shot.save(path), qPrintable(path));
+	}
+};
+
+QTEST_MAIN(TestWireUpDialog)
+#include "tst_wireup_dialog.moc"

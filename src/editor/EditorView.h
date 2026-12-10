@@ -332,6 +332,8 @@ signals:
 	void moduleDiagramRequested(const QString &symbol, int position);
 	/// 右键“绘制模块图”：symbol 为光标处标识符（实例优先，回退模块定义）。
 	void drawModuleDiagramRequested(const QString &symbol, int position);
+	/// 右键「接线到其他模块…」：symbol 是光标处标识符（实例名 / 端口名 / 模块名）。
+	void wireUpRequested(const QString &symbol, int position);
 	/// 源码右键“追踪驱动/负载”：主窗口按当前工具栏模式选择弹窗或追踪面板。
 	void signalTraceContextMenuRequested(const QString &symbol, int position, bool drivers);
 	/// 源码右键信号/端口：主窗口按项目实例层次补充“复制信号路径”。

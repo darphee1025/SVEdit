@@ -6,6 +6,9 @@
 #include "app/CompareView.h"
 #include "app/FolderCompare.h"
 #include "diagram/ModuleDiagramWindow.h"
+#include "diagram/WireUpDialog.h"
+#include "diagram/WireUpPlan.h"
+#include "diagram/WireSchematic.h"
 #include "app/AboutDialog.h"
 #include "app/ChangelogDialog.h"
 #include "app/HoverTooltip.h"
@@ -2775,6 +2778,43 @@ void MainWindow::wireEditor(EditorView *editor, DocumentService *document) {
 		&MainWindow::addSignalToModuleDiagram);
 	connect(editor, &EditorView::drawModuleDiagramRequested, this,
 		&MainWindow::drawModuleDiagramForSymbol);
+	connect(editor, &EditorView::wireUpRequested, this,
+		[this](const QString &symbol, int position) {
+			// 光标处是实例名 → 在当前模块的图里从这个实例起；
+			// 是端口名 → 走「模块端口」路径（需要父层实例）；
+			// 都不是 → 在当前模块的图里让用户选起点。
+			EditorView *view = currentEditor();
+			DocumentService *document = currentDocument();
+			if (!view || !document || symbol.isEmpty() || position < 0) {
+				onNotice(QStringLiteral("光标处不是端口或实例名"));
+				return;
+			}
+			const hdl::HdlDocument parsed
+				= hdl::parseHdl(analysisText(view->documentText()));
+			const hdl::HdlUnit *unit = hdl::unitAtLine(parsed, view->lineAtPosition(position));
+			if (!unit) {
+				onNotice(QStringLiteral("光标不在模块内"));
+				return;
+			}
+			for (const hdl::HdlInstance &instance : unit->instances) {
+				if (instance.instanceName == symbol) {
+					showWireUpForInstance(unit->name, symbol);
+					return;
+				}
+			}
+			for (const hdl::HdlPort &port : unit->ports) {
+				if (port.name == symbol) {
+					showWireUpForModule(unit->name, symbol);
+					return;
+				}
+			}
+			// 模块名本身：在它的图里接线。
+			if (unit->name == symbol) {
+				showWireUpForModule(symbol, QString());
+				return;
+			}
+			onNotice(QStringLiteral("光标处不是端口或实例名"));
+		});
 	connect(editor, &EditorView::signalPathContextMenuRequested, this,
 		[this, editor](QMenu *menu, const QString &symbol, int position) {
 			if (!menu || symbol.isEmpty() || position < 0)
@@ -7228,6 +7268,12 @@ void MainWindow::openModuleDiagramInGroup(const QString &moduleName, const QStri
 		targetGroup = m_tabs;
 	const QPointer<QTabWidget> groupPointer = targetGroup;
 	m_moduleDiagrams.insert(key, window);
+	connect(window, &diagram::ModuleDiagramWindow::moduleWireRequested, this,
+		[this, window](int block) { showWireUpDialog(window, block, QString()); });
+	connect(window, &diagram::ModuleDiagramWindow::portWireRequested, this,
+		[this, window](int block, const QString &port) {
+			showWireUpDialog(window, block, port);
+		});
 	connect(window, &diagram::ModuleDiagramWindow::locationActivated, this,
 		[this](const QString &file, int line) { jumpToLocation(file, line); });
 	connect(window, &diagram::ModuleDiagramWindow::moduleActivated, this,
@@ -7288,6 +7334,273 @@ void MainWindow::openModuleDiagramInGroup(const QString &moduleName, const QStri
 	addDiagramTab(window, targetGroup);
 	if (!graph.warnings.isEmpty())
 		onNotice(graph.warnings.first());
+}
+
+diagram::ModuleDiagramWindow *MainWindow::ensureModuleDiagramWindow(const QString &moduleName) {
+	if (moduleName.isEmpty())
+		return nullptr;
+	openModuleDiagramForModule(moduleName, moduleName, false);
+	// openModuleDiagramForModule 会复用已打开的页签；按模块名找回指针。
+	for (auto it = m_moduleDiagrams.begin(); it != m_moduleDiagrams.end(); ++it) {
+		if (!it.value())
+			continue;
+		if (it.value()->moduleName() == moduleName)
+			return it.value().data();
+	}
+	return nullptr;
+}
+
+void MainWindow::showWireUpForInstance(const QString &parentModule,
+	const QString &instanceName, const QString &portName) {
+	diagram::ModuleDiagramWindow *window = ensureModuleDiagramWindow(parentModule);
+	if (!window) {
+		onNotice(QStringLiteral("未找到模块 %1 的模块图").arg(parentModule));
+		return;
+	}
+	const diagram::ModuleGraph &graph = window->moduleGraph();
+	int block = -1;
+	for (int i = 0; i < graph.blocks.size(); ++i) {
+		if (graph.blocks.at(i).instanceName == instanceName) {
+			block = i;
+			break;
+		}
+	}
+	if (block < 0) {
+		onNotice(QStringLiteral("%1 里找不到实例 %2").arg(parentModule, instanceName));
+		return;
+	}
+	showWireUpDialog(window, block, portName);
+}
+
+void MainWindow::showWireUpForModule(const QString &moduleName, const QString &portName) {
+	// 模块自身的端口要在**父层**里接线：先在项目层次里找它的父实例。
+	QString parentModule;
+	QString parentInstance;
+	std::function<bool(const QVector<project::HierarchyNode> &, const QString &)> walk =
+		[&](const QVector<project::HierarchyNode> &nodes, const QString &scope) {
+			for (const project::HierarchyNode &node : nodes) {
+				const QString canonical = node.resolvedModule.isEmpty()
+					? node.moduleName : node.resolvedModule;
+				if (!node.instanceName.isEmpty() && canonical == moduleName) {
+					parentModule = scope;
+					parentInstance = node.instanceName;
+					return true;
+				}
+				if (walk(node.children, node.instanceName.isEmpty()
+					? scope : node.instanceName))
+					return true;
+			}
+			return false;
+		};
+	// 根节点的 scope 就是它自己的模块名。
+	for (const project::HierarchyNode &root : m_projectIndex.roots()) {
+		if (walk(QVector<project::HierarchyNode>{root}, root.moduleName))
+			break;
+	}
+	if (parentModule.isEmpty() || parentInstance.isEmpty()) {
+		// 没有父实例：退化为在**本模块自己的图**里接线（起点由对话框选）。
+		diagram::ModuleDiagramWindow *window = ensureModuleDiagramWindow(moduleName);
+		if (!window) {
+			onNotice(QStringLiteral("未找到模块 %1 的模块图").arg(moduleName));
+			return;
+		}
+		onNotice(QStringLiteral("%1 在项目层次里没有父实例，改为在它自己的图里接线")
+			.arg(moduleName));
+		showWireUpDialog(window, -1, portName);
+		return;
+	}
+	showWireUpForInstance(parentModule, parentInstance, portName);
+}
+
+void MainWindow::showWireUpDialog(diagram::ModuleDiagramWindow *window, int block,
+	const QString &sourcePort) {
+	if (!window)
+		return;
+	const diagram::ModuleGraph &graph = window->moduleGraph();
+	// block < 0 是合法状态：入口定不了起点（大纲模块行、代码模块名），由对话框里选。
+	if (block >= graph.blocks.size())
+		return;
+	diagram::WireUpDialog dialog(graph, block, sourcePort, m_settings, this);
+	if (dialog.exec() != QDialog::Accepted)
+		return;
+	const QVector<diagram::WireUpRequest> requests = dialog.requests();
+	if (requests.isEmpty())
+		return;
+
+	// 取原文：已打开标签用编辑器原文（不是预处理影子，偏移才对得上），否则读盘。
+	QHash<QString, QString> texts;
+	const auto textFor = [this, &texts](const QString &path) {
+		if (texts.contains(path))
+			return texts.value(path);
+		QString text;
+		const QString canon = canonicalPath(path);
+		for (int i = 0; i < m_tabList.size(); ++i) {
+			if (canonicalPath(m_tabList.at(i).document->filePath()) == canon
+				&& m_tabList.at(i).editor) {
+				text = m_tabList.at(i).editor->documentText();
+				break;
+			}
+		}
+		if (text.isNull()) {
+			QFile file(path);
+			if (file.open(QIODevice::ReadOnly))
+				text = QString::fromUtf8(file.readAll());
+		}
+		texts.insert(path, text);
+		return text;
+	};
+
+	// 子模块的**定义文件**要自己解析：BlockInfo.file 是父模块文件（实例所在处），
+	// 不是子模块定义所在处。用项目索引取，回退到当前文件解析。
+	const QString currentFilePath = currentDocument() ? currentDocument()->filePath() : QString();
+	const auto definitionFileFor = [this, &currentFilePath](const QString &moduleName) {
+		QString fallback;
+		for (const project::ProjectIndex::Definition &definition
+			: m_projectIndex.definitions(moduleName)) {
+			if (definition.file.isEmpty())
+				continue;
+			if (!currentFilePath.isEmpty()
+				&& canonicalPath(definition.file) == canonicalPath(currentFilePath))
+				return definition.file;
+			if (fallback.isEmpty())
+				fallback = definition.file;
+		}
+		if (!fallback.isEmpty())
+			return fallback;
+		// 当前文件尚未进索引：就地解析当前文本。
+		if (EditorView *editor = currentEditor()) {
+			const hdl::HdlDocument parsed = hdl::parseHdl(analysisText(editor->documentText()));
+			for (const hdl::HdlUnit &unit : parsed.units) {
+				if (unit.name == moduleName)
+					return currentFilePath;
+			}
+		}
+		return QString();
+	};
+
+	QVector<diagram::WireHop> hops;
+	for (const diagram::WireUpRequest &request : requests) {
+		if (request.fromBlock < 0 || request.fromBlock >= graph.blocks.size()
+			|| request.toBlock < 0 || request.toBlock >= graph.blocks.size())
+			continue;
+		const diagram::BlockInfo &from = graph.blocks.at(request.fromBlock);
+		const diagram::BlockInfo &to = graph.blocks.at(request.toBlock);
+		diagram::WireHop hop;
+		hop.parentFile = window->file();
+		hop.parentModule = graph.moduleName;
+		hop.fromInstance = from.instanceName;
+		hop.fromModule = from.moduleName;
+		hop.fromModuleFile = definitionFileFor(from.moduleName);
+		hop.fromPort = request.fromPort;
+		hop.toInstance = to.instanceName;
+		hop.toModule = to.moduleName;
+		hop.toModuleFile = definitionFileFor(to.moduleName);
+		hop.toPort = request.toPort;
+		if (hop.fromPort.isEmpty()) {
+			hop.newFromPort.name = request.newPortName;
+			hop.newFromPort.direction = request.newSourcePortDirection.isEmpty()
+				? QStringLiteral("output") : request.newSourcePortDirection;
+		}
+		if (hop.toPort.isEmpty())
+			hop.newToPort.name = request.newPortName;
+		hops.append(hop);
+		// 三份原文都要取：父文件、源模块定义、目标模块定义。
+		// 之前漏了这一步，planHop 会以「缺少父文件内容」直接失败。
+		for (const QString &path : {hop.parentFile, hop.fromModuleFile, hop.toModuleFile}) {
+			if (!path.isEmpty())
+				textFor(path);
+		}
+	}
+	if (hops.isEmpty()) {
+		onNotice(QStringLiteral("没有可应用的接线"));
+		return;
+	}
+
+	const diagram::WirePlan plan = diagram::buildWirePlan(hops, texts);
+	if (!plan.errors.isEmpty()) {
+		QMessageBox::warning(this, QStringLiteral("无法接线"),
+			plan.errors.join(QLatin1Char('\n')));
+		return;
+	}
+
+	// 预览并应用：逐文件列出改动，可整体取消。
+	QString preview;
+	for (const QString &file : plan.touchedFiles) {
+		preview += QStringLiteral("%1\n").arg(QFileInfo(file).fileName());
+		for (const diagram::WireEdit &edit : plan.edits) {
+			if (edit.file != file)
+				continue;
+			QString line = edit.text;
+			line.replace(QLatin1Char('\n'), QStringLiteral("⏎"));
+			line = line.simplified();
+			if (line.size() > 90)
+				line = line.left(90) + QStringLiteral("…");
+			preview += QStringLiteral("  · %1：%2\n").arg(edit.label, line);
+		}
+	}
+	if (!plan.warnings.isEmpty())
+		preview += QStringLiteral("\n注意：\n") + plan.warnings.join(QLatin1Char('\n'))
+			+ QLatin1Char('\n');
+
+	QMessageBox box(this);
+	box.setWindowTitle(QStringLiteral("应用接线 · %1 处改动").arg(plan.edits.size()));
+	box.setIcon(QMessageBox::Question);
+	box.setText(QStringLiteral("将修改 %1 个文件：").arg(plan.touchedFiles.size()));
+	box.setDetailedText(preview);
+	box.setInformativeText(preview);
+	QPushButton *applyButton = box.addButton(QStringLiteral("应用"),
+		QMessageBox::AcceptRole);
+	box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+	box.setDefaultButton(applyButton);
+	box.exec();
+	if (box.clickedButton() != applyButton)
+		return;
+
+	if (applyWirePlan(plan.edits)) {
+		onNotice(QStringLiteral("接线完成：改了 %1 个文件 %2 处（可 Ctrl+Z 撤销）")
+			.arg(plan.touchedFiles.size()).arg(plan.edits.size()));
+		window->requestRegenerate();
+	}
+}
+
+bool MainWindow::applyWirePlan(const QVector<diagram::WireEdit> &edits) {
+	// 按文件分组；文件内按字符偏移降序插入，行号不漂移。
+	QMap<QString, QVector<diagram::WireEdit>> byFile;
+	for (const diagram::WireEdit &edit : edits)
+		byFile[edit.file].append(edit);
+	for (auto it = byFile.begin(); it != byFile.end(); ++it) {
+		const QString path = it.key();
+		if (!openPath(path)) {
+			onNotice(QStringLiteral("无法打开 %1，接线未应用").arg(path));
+			return false;
+		}
+		EditorView *editor = nullptr;
+		const QString canon = canonicalPath(path);
+		for (int i = 0; i < m_tabList.size(); ++i) {
+			if (canonicalPath(m_tabList.at(i).document->filePath()) == canon) {
+				editor = m_tabList.at(i).editor;
+				break;
+			}
+		}
+		if (!editor) {
+			onNotice(QStringLiteral("找不到 %1 的编辑器").arg(path));
+			return false;
+		}
+		// 逐个文件内一次撤销：整篇替换而不是多次插入，撤销栈只有一步。
+		QString text = editor->documentText();
+		const QString original = text;
+		QVector<diagram::WireEdit> list = it.value();
+		std::sort(list.begin(), list.end(), [](const diagram::WireEdit &a,
+			const diagram::WireEdit &b) { return a.offset > b.offset; });
+		for (const diagram::WireEdit &edit : list) {
+			const int offset = std::clamp(edit.offset, 0, int(text.size()));
+			text.insert(offset, edit.text);
+		}
+		if (text == original)
+			continue;
+		editor->replaceDocumentTextWithUndo(text);
+	}
+	return true;
 }
 
 void MainWindow::addSignalToModuleDiagram(const QString &symbol, int position) {
@@ -10652,6 +10965,10 @@ void MainWindow::createHierarchyPanel() {
 	m_hierarchyDock->hide();
 
 	connect(m_hierarchy, &HierarchyPanel::locationActivated, this, &MainWindow::jumpToLocation);
+	connect(m_hierarchy, &HierarchyPanel::wireUpRequested, this,
+		[this](const QString &parentModule, const QString &instanceName) {
+			showWireUpForInstance(parentModule, instanceName);
+		});
 	connect(m_hierarchy, &HierarchyPanel::moduleDiagramRequested, this,
 		&MainWindow::openModuleDiagram);
 	connect(m_hierarchy, &HierarchyPanel::refreshRequested, this, &MainWindow::refreshProject);
@@ -12698,6 +13015,10 @@ void MainWindow::createOutlinePanel() {
 	connect(m_outline, &OutlinePanel::drawModuleDiagramRequested, this,
 		[this](const QString &moduleName, const QString &contextPath, bool fromInstance) {
 			openModuleDiagramForModule(moduleName, contextPath, fromInstance);
+		});
+	connect(m_outline, &OutlinePanel::wireUpRequested, this,
+		[this](const QString &moduleName, const QString &portName) {
+			showWireUpForModule(moduleName, portName);
 		});
 	connect(m_outlineTimer, &QTimer::timeout, this, &MainWindow::refreshOutline);
 

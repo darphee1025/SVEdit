@@ -33,6 +33,8 @@ public:
 	~ModuleDiagramWindow() override;
 
 	QString moduleName() const { return m_graph.moduleName; }
+	/// 供接线对话框取实例/端口数据（父模块视角的同一份图）。
+	const ModuleGraph &moduleGraph() const { return m_graph; }
 	QString file() const { return m_graph.file; }
 	QString contextPath() const { return m_contextPath; }
 
@@ -67,6 +69,10 @@ signals:
 	void summaryChanged();
 	/// 侧栏配色变化：主窗口负责持久化；画布已即时重绘。
 	void colorSettingsRequested(const AppSettings &settings);
+	/// 画布右键「接线到其他模块…」：block 是被右键的实例下标。
+	void moduleWireRequested(int block);
+	/// 画布端口右键「从此端口接线…」：block 是实例下标，port 是形式端口名。
+	void portWireRequested(int block, const QString &port);
 
 private:
 	void updateSummary();

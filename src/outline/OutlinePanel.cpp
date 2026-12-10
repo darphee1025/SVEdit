@@ -275,17 +275,24 @@ void OutlinePanel::showContextMenu(const QPoint &pos) {
 	QAction *copySignalPath = nullptr;
 	QAction *add = nullptr;
 	QAction *draw = nullptr;
+	QAction *wireUp = nullptr;
 	if (signalLike) {
 		copySignalPath = menu.addAction(QStringLiteral("复制信号路径"));
 		copySignalPath->setToolTip(QStringLiteral(
 			"复制当前项目层次选择 + 该信号/端口名；无项目时回退模块名 + 信号名"));
 		add = menu.addAction(QStringLiteral("加入模块图"));
 		add->setToolTip(QStringLiteral("把该信号加入当前文件的模块图（必要时自动打开）"));
+		if (kind == QLatin1String("port")) {
+			wireUp = menu.addAction(QStringLiteral("从此端口接线…"));
+			wireUp->setToolTip(QStringLiteral("把 %1 连到另一个模块").arg(name));
+		}
 	} else {
 		draw = menu.addAction(QStringLiteral("绘制模块图"));
 		draw->setToolTip(kind == QLatin1String("unit")
 			? QStringLiteral("绘制本模块 %1 的模块图").arg(name)
 			: QStringLiteral("实例优先按实例展开；找不到层次时回退到模块定义"));
+		wireUp = menu.addAction(QStringLiteral("接线到其他模块…"));
+		wireUp->setToolTip(QStringLiteral("在本模块的模块图里把两个子实例连起来"));
 	}
 	const QAction *chosen = menu.exec(m_tree->viewport()->mapToGlobal(pos));
 	if (chosen && chosen == fixThis)
@@ -296,6 +303,19 @@ void OutlinePanel::showContextMenu(const QPoint &pos) {
 		emit copySignalPathRequested(name, item->data(0, Qt::UserRole).toInt());
 	else if (chosen == add)
 		emit addToDiagramRequested(name, item->data(0, Qt::UserRole).toInt());
+	else if (chosen == wireUp) {
+		// 端口行的模块名要从祖先行取（端口项本身只带端口名）。
+		QString moduleName;
+		for (QTreeWidgetItem *probe = item; probe; probe = probe->parent()) {
+			const QString probeKind = probe->data(0, Qt::UserRole + 1).toString();
+			if (probeKind == QLatin1String("module") || probeKind == QLatin1String("unit")) {
+				moduleName = probe->data(0, Qt::UserRole + 2).toString();
+				break;
+			}
+		}
+		emit wireUpRequested(moduleName.isEmpty() ? name : moduleName,
+			kind == QLatin1String("port") ? name : QString());
+	}
 	else if (chosen == draw) {
 		const QString instanceModule = item->data(0, Qt::UserRole + 3).toString();
 		if (kind == QLatin1String("instance") && !instanceModule.isEmpty())

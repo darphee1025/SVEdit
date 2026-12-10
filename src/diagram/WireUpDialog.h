@@ -1,0 +1,94 @@
+// 接线对话框：在一个模块的模块图里把两个子实例的端口连起来。
+//
+// 三处入口（画布右键 / 大纲 / 项目层次 / 代码）都落到同一个对话框：
+//   * 画布/大纲/层次/代码右键时能确定起点，就预填；
+//   * 定不了起点时（例如在大纲模块名上右键），对话框里让用户自己选源实例。
+// 目标没有该端口时由用户决定新建还是改接同名端口；多跳用「＋ 再接一阶」串起来。
+//
+// 只负责收集用户意图；写回由 WireUpPlan + MainWindow 完成。
+#pragma once
+
+#include "diagram/ModuleGraph.h"
+#include "settings/AppSettings.h"
+
+#include <QDialog>
+#include <QString>
+#include <QVector>
+
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QPushButton;
+
+namespace svedit::diagram {
+
+class WireSchematic;
+
+/// 一次接线请求（对话框的输出）。下标都是 graph.blocks 的下标。
+struct WireUpRequest {
+	int fromBlock = -1;
+	/// 源形式端口名；空 = 在源模块新建端口（模块级接线）。
+	QString fromPort;
+	int toBlock = -1;
+	QString toPort;
+	/// 新建端口用的名字（fromPort 或 toPort 为空时有效）。
+	QString newPortName;
+	/// 模块级接线时新源端口的方向；端口级为空。
+	QString newSourcePortDirection;
+};
+
+class WireUpDialog : public QDialog {
+	Q_OBJECT
+
+public:
+	/// sourceBlock/sourcePort 可以留空（-1 / 空串）：对话框里让用户选起点。
+	WireUpDialog(const ModuleGraph &graph, int sourceBlock, const QString &sourcePort,
+		const AppSettings &settings, QWidget *parent = nullptr);
+
+	/// 已确认的请求列表（单跳时长度为 1）。
+	QVector<WireUpRequest> requests() const { return m_requests; }
+	/// 模块级接线时，用户为新端口选的方向（input / output）；端口级返回空。
+	QString newSourcePortDirection() const;
+	/// 测试用：等价于点「预览并应用」的校验+接受流程。
+	void confirmForTest();
+	/// 测试用：方向下拉当前值。
+	QString newSourcePortDirectionForTest() const { return newSourcePortDirection(); }
+
+private:
+	void rebuildSourcePorts();
+	/// 目标实例下拉：永远排除当前源实例（否则会选到自己）。
+	void rebuildTargetInstances();
+	void rebuildTargetPorts();
+	void updateSchematic();
+	void updateWarning();
+	void appendHop();
+	bool validate(QString *message) const;
+	WireUpRequest currentRequest() const;
+	QString sourceDirection() const;
+	QString targetDirection(const QString &port) const;
+	QString newPortNameText() const;
+	int sourceBlockIndex() const;
+	QString sourcePortName() const;
+
+	const ModuleGraph &m_graph;
+	AppSettings m_settings;
+	int m_pinnedSourceBlock = -1;
+	QString m_pinnedSourcePort;
+	QVector<WireUpRequest> m_requests;
+
+	WireSchematic *m_schematic = nullptr;
+	QLabel *m_sourceLabel = nullptr;
+	QComboBox *m_source = nullptr;
+	QListWidget *m_sourcePorts = nullptr;
+	QComboBox *m_target = nullptr;
+	QListWidget *m_ports = nullptr;
+	QLineEdit *m_newPortName = nullptr;
+	QComboBox *m_newPortDirection = nullptr;
+	QLabel *m_warning = nullptr;
+	QListWidget *m_hops = nullptr;
+	QPushButton *m_addHop = nullptr;
+	QLabel *m_summary = nullptr;
+};
+
+} // namespace svedit::diagram

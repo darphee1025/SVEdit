@@ -569,6 +569,51 @@ private slots:
 		QCOMPARE(leftovers, 0);
 	}
 
+	// BlockInfo.file 记录的是**父模块文件**（实例所在处），不是子模块定义文件。
+	// 接线写回时必须自己解析子模块定义文件，否则会把父文件当成子模块定义去解析。
+	void blockFileIsParentFileNotChildDefinition() {
+		const QString text = QStringLiteral(
+			"module top(input logic clk);\n"
+			"  m_a u_a (.clk(clk));\n"
+			"  m_b u_b (.clk(clk));\n"
+			"endmodule\n");
+		const project::ProjectIndex index;
+		const ModuleGraph graph = buildModuleGraph(QStringLiteral("top"),
+			QStringLiteral("/proj/top.sv"), 0, index, text);
+		QVERIFY(!graph.blocks.isEmpty());
+		for (const BlockInfo &block : graph.blocks)
+			QCOMPARE(block.file, QStringLiteral("/proj/top.sv"));
+	}
+
+	// 束要带端口名：画布端口方块靠它反查「这个方块是哪个端口」。
+	void bundleCarriesPortNames() {
+		ModuleGraph graph;
+		graph.moduleName = QStringLiteral("top");
+		graph.blocks.resize(2);
+		graph.blocks[0].instanceName = QStringLiteral("u_a");
+		graph.blocks[1].instanceName = QStringLiteral("u_b");
+		ConnectionInfo produce;
+		produce.block = 0;
+		produce.port = QStringLiteral("dout");
+		produce.net = QStringLiteral("n1");
+		produce.parentSignal = QStringLiteral("n1");
+		produce.childOutput = true;
+		graph.connections.append(produce);
+		ConnectionInfo consume;
+		consume.block = 1;
+		consume.port = QStringLiteral("din");
+		consume.net = QStringLiteral("n1");
+		consume.parentSignal = QStringLiteral("n1");
+		consume.childInput = true;
+		graph.connections.append(consume);
+		const QVector<BundleInfo> bundles = buildBundles(graph, {}, {}, nullptr, {}, 1);
+		QCOMPARE(bundles.size(), 1);
+		QVERIFY2(bundles.first().fromPorts.contains(QStringLiteral("dout")),
+			"源端端口名应随束带出");
+		QVERIFY2(bundles.first().toPorts.contains(QStringLiteral("din")),
+			"目标端端口名应随束带出");
+	}
+
 	// 子模块单元来自项目索引时，隐式判定仍要用同一份文本解析出的文档：
 	// `default_nettype none 生效时不能再报隐式线网。
 	void diagramImplicitNetsHonourCurrentTextContext() {

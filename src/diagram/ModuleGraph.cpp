@@ -433,6 +433,9 @@ namespace {
 struct NetEnds {
 	QSet<int> producers;
 	QSet<int> consumers;
+	/// 每个 (块, 端口) 端：网络在该块上的形式端口名，供画布端口方块反查。
+	QHash<int, QString> producerPort;
+	QHash<int, QString> consumerPort;
 	bool broken = false;
 };
 
@@ -488,18 +491,26 @@ QVector<BundleInfo> buildBundles(const ModuleGraph &graph, const QSet<QString> &
 			entry.producers.insert(connection.block);
 		if (connection.childInput)
 			entry.consumers.insert(connection.block);
+		if (connection.childOutput && !connection.port.isEmpty())
+			entry.producerPort.insert(connection.block, connection.port);
+		if (connection.childInput && !connection.port.isEmpty())
+			entry.consumerPort.insert(connection.block, connection.port);
 	}
 
 	QMap<QString, BundleInfo> bundles;
 	QSet<QString> individual;
 	const auto addNet = [&bundles](BundleKind kind, int fromBlock, int toBlock,
-		const QString &net) {
+		const QString &net, const QString &fromPort, const QString &toPort) {
 		BundleInfo &bundle = bundles[bundleKey(kind, fromBlock, toBlock)];
 		bundle.kind = kind;
 		bundle.fromBlock = fromBlock;
 		bundle.toBlock = toBlock;
 		if (!bundle.nets.contains(net))
 			bundle.nets.append(net);
+		if (!fromPort.isEmpty())
+			bundle.fromPorts.append(fromPort);
+		if (!toPort.isEmpty())
+			bundle.toPorts.append(toPort);
 	};
 
 	for (auto it = ends.cbegin(); it != ends.cend(); ++it) {
@@ -514,7 +525,8 @@ QVector<BundleInfo> buildBundles(const ModuleGraph &graph, const QSet<QString> &
 			for (int to : entry.consumers) {
 				if (to < 0)
 					continue;
-				addNet(BundleKind::TopInputToBlock, -1, to, net);
+				addNet(BundleKind::TopInputToBlock, -1, to, net, QString(),
+					entry.consumerPort.value(to));
 				placed = true;
 			}
 		}
@@ -522,11 +534,13 @@ QVector<BundleInfo> buildBundles(const ModuleGraph &graph, const QSet<QString> &
 			for (int to : entry.consumers) {
 				if (from == to)
 					continue;
-				addNet(BundleKind::ModuleToModule, from, to, net);
+				addNet(BundleKind::ModuleToModule, from, to, net,
+					entry.producerPort.value(from), entry.consumerPort.value(to));
 				placed = true;
 			}
 			if (topOutputs.contains(net)) {
-				addNet(BundleKind::BlockToTopOutput, from, -1, net);
+				addNet(BundleKind::BlockToTopOutput, from, -1, net,
+					entry.producerPort.value(from), QString());
 				placed = true;
 			}
 		}

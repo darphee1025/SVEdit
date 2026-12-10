@@ -6524,6 +6524,9 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 	QAction *drawDiagram = menu.addAction(QStringLiteral("绘制模块图"));
 	drawDiagram->setEnabled(!symbol.isEmpty());
 	drawDiagram->setToolTip(QStringLiteral("绘制光标处模块/实例对应的模块图"));
+	QAction *wireUp = menu.addAction(QStringLiteral("接线到其他模块…"));
+	wireUp->setEnabled(!symbol.isEmpty());
+	wireUp->setToolTip(QStringLiteral("把光标处的端口/实例接到另一个模块"));
 	if (!symbol.isEmpty() && position >= 0 && !macro)
 		emit signalPathContextMenuRequested(&menu, symbol, position);
 	if (!symbol.isEmpty() && position >= 0)
@@ -6617,6 +6620,8 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 		emit moduleDiagramRequested(symbol, start);
 	else if (chosen == drawDiagram)
 		emit drawModuleDiagramRequested(symbol, start);
+	else if (chosen == wireUp)
+		emit wireUpRequested(symbol, start);
 	else if (chosen == undo)
 		send(SCI_UNDO);
 	else if (chosen == redo)

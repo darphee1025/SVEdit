@@ -73,6 +73,9 @@ signals:
 	/// 大纲右键“绘制模块图”：实例先按实例展开，缺层次时回退模块定义。
 	void drawModuleDiagramRequested(const QString &moduleName, const QString &contextPath,
 		bool fromInstance);
+	/// 大纲右键「接线到其他模块…」/「从此端口接线…」：在模块图里把端口连到另一个模块。
+	/// moduleName 是当前模块；portName 非空表示从该端口出发（空 = 模块级）。
+	void wireUpRequested(const QString &moduleName, const QString &portName);
 	/// 双击子模块：要求打开该模块定义（与项目层次双击一致）。
 	void instanceDefinitionRequested(const QString &moduleName, int line);
 	/// 「隐式」分组右键：补 wire 声明。netName 非空只修那一处，空表示本文件全部。

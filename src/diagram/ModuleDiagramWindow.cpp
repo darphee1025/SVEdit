@@ -382,6 +382,9 @@ public:
 	std::function<void(const BundleInfo &, const QPoint &)> bundleActivated;
 	std::function<void(int block, const QSet<QString> &autoPorts, const QPoint &)>
 		portsActivated;
+	/// 接线请求：模块级（在模块块上右键）与端口级（在端口方块上右键）。
+	std::function<void(int block, const QPoint &)> moduleWireRequested;
+	std::function<void(int block, const QString &port, const QPoint &)> portWireRequested;
 	/// 布局完成后的状态提示（如“精修：未找到更优解”）。
 	std::function<void(const QString &)> statusNote;
 
@@ -540,6 +543,37 @@ public:
 				return layout.block;
 		}
 		return -1;
+	}
+
+	/// 端口方块命中：方块 6px，给 5px 半径的容差（缩放到 100% 时手指可点）。
+	/// 命中返回方块下标；多个方块重叠时取最近的。
+	int portSquareAt(const QPointF &point) const {
+		int best = -1;
+		qreal bestDistance = 25.0; // 容差半径 5px²
+		for (int i = 0; i < m_elkSquares.size(); ++i) {
+			const QPointF delta = m_elkSquares.at(i) - point;
+			const qreal d = delta.x() * delta.x() + delta.y() * delta.y();
+			if (d < bestDistance) {
+				bestDistance = d;
+				best = i;
+			}
+		}
+		return best;
+	}
+
+	/// 方块所属模块下的端口名：由束的方向（from/to）与方块所在块共同决定。
+	QString portNameAt(int square) const {
+		if (square < 0 || square >= m_squareOwners.size())
+			return QString();
+		const SquareOwner &owner = m_squareOwners.at(square);
+		if (owner.edge < 0 || owner.edge >= m_bundles.size() || owner.block < 0)
+			return QString();
+		const BundleInfo &bundle = m_bundles.at(owner.edge).info;
+		if (bundle.fromBlock == owner.block && !bundle.fromPorts.isEmpty())
+			return bundle.fromPorts.first();
+		if (bundle.toBlock == owner.block && !bundle.toPorts.isEmpty())
+			return bundle.toPorts.first();
+		return QString();
 	}
 
 	QSize scaledCanvasSize() const {
@@ -716,6 +750,39 @@ protected:
 
 	void contextMenuEvent(QContextMenuEvent *event) override {
 		const QPointF point = event->pos() / m_zoom;
+		// 端口方块优先：右键落在端口方块上时给「从此端口接线…」，不落到整块的菜单。
+		if (const int square = portSquareAt(point); square >= 0) {
+			const SquareOwner &owner = m_squareOwners.at(square);
+			const QString portName = portNameAt(square);
+			if (owner.block >= 0 && owner.block < m_graph.blocks.size()
+				&& !portName.isEmpty()) {
+				const BlockInfo &block = m_graph.blocks.at(owner.block);
+				QMenu portMenu(this);
+				QAction *wireFrom = portMenu.addAction(
+					QStringLiteral("从此端口接线…"));
+				wireFrom->setToolTip(QStringLiteral("把 %1.%2 连到另一个模块")
+					.arg(block.instanceName, portName));
+				portMenu.addSeparator();
+				QAction *ports = nullptr;
+				if (!block.ports.isEmpty())
+					ports = portMenu.addAction(QStringLiteral("查看端口清单"));
+				QAction *jump = portMenu.addAction(QStringLiteral("跳转到例化代码"));
+				const QAction *chosen = portMenu.exec(event->globalPos());
+				if (chosen == wireFrom && portWireRequested)
+					portWireRequested(owner.block, portName, event->globalPos());
+				else if (ports && chosen == ports && portsActivated) {
+					QSet<QString> autoKeys;
+					const QString prefix = block.instanceName + QLatin1Char('|');
+					for (const QString &key : m_autoPortKeys) {
+						if (key.startsWith(prefix))
+							autoKeys.insert(key);
+					}
+					portsActivated(owner.block, autoKeys, event->globalPos());
+				} else if (chosen == jump && locationActivated)
+					locationActivated(block.file, block.line);
+				return;
+			}
+		}
 		const int block = blockAt(point);
 		if (block < 0)
 			return;
@@ -726,11 +793,17 @@ protected:
 			ports = menu.addAction(QStringLiteral("查看端口清单"));
 		QAction *jump = menu.addAction(QStringLiteral("跳转到例化代码"));
 		QAction *draw = menu.addAction(QStringLiteral("绘制此模块的模块图"));
+		menu.addSeparator();
+		QAction *wireUp = menu.addAction(QStringLiteral("接线到其他模块…"));
+		wireUp->setToolTip(QStringLiteral("为 %1 增加端口并连到另一个模块")
+			.arg(hit.module));
 		const QAction *chosen = menu.exec(event->globalPos());
 		if (chosen == jump && locationActivated)
 			locationActivated(hit.file, hit.line);
 		else if (chosen == draw && blockActivated)
 			blockActivated(hit.module, hit.file, hit.line);
+		else if (chosen == wireUp && moduleWireRequested)
+			moduleWireRequested(hit.block, event->globalPos());
 		else if (ports && chosen == ports && portsActivated) {
 			QSet<QString> autoKeys;
 			const QString prefix = m_graph.blocks.at(hit.block).instanceName
@@ -803,6 +876,7 @@ private:
 		m_elkMode = false;
 		m_elkBars.clear();
 		m_elkSquares.clear();
+		m_squareOwners.clear();
 		m_blocks.clear();
 		m_blocks.resize(count);
 		m_bundles.clear();
@@ -963,6 +1037,7 @@ private:
 		m_hitBlocks.clear();
 		m_elkBars.clear();
 		m_elkSquares.clear();
+		m_squareOwners.clear();
 
 		QSet<int> visibleBlocks;
 		for (const BundleInfo &bundle : bundles) {
@@ -1263,8 +1338,12 @@ private:
 			m_elkBars.append(translated);
 		}
 		m_elkSquares.clear();
-		for (const diagram::ElkStyleSquare &sq : style.squares)
+		m_squareOwners.clear();
+		m_squareOwners.clear();
+		for (const diagram::ElkStyleSquare &sq : style.squares) {
 			m_elkSquares.append(sq.center + origin);
+			m_squareOwners.append(SquareOwner{sq.edgeIndex, sq.block});
+		}
 
 		m_canvasSize = QSize(std::max(760, int(bounds.width()) + 60),
 			std::max(420, int(bounds.height()) + 120));
@@ -1536,6 +1615,12 @@ private:
 	bool m_elkMode = false;
 	QVector<ElkStyleBar> m_elkBars;
 	QVector<QPointF> m_elkSquares;
+	/// 每个端口方块在 m_elkSquares 里的下标 → (束下标, 块下标)；用于右键「从此端口接线」。
+	struct SquareOwner {
+		int edge = -1;
+		int block = -1;
+	};
+	QVector<SquareOwner> m_squareOwners;
 	QSize m_canvasSize{760, 420};
 	qreal m_zoom = 1.0;
 	bool m_fitMode = true;
@@ -2823,6 +2908,12 @@ ModuleDiagramWindow::ModuleDiagramWindow(const ModuleGraph &graph, const AppSett
 	};
 	m_canvas->blockActivated = [this](const QString &module, const QString &file, int line) {
 		emit moduleActivated(module, file, line);
+	};
+	m_canvas->moduleWireRequested = [this](int block, const QPoint &) {
+		emit moduleWireRequested(block);
+	};
+	m_canvas->portWireRequested = [this](int block, const QString &port, const QPoint &) {
+		emit portWireRequested(block, port);
 	};
 	m_canvas->portsActivated = [this](int block, const QSet<QString> &autoPorts,
 		const QPoint &pos) {
