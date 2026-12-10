@@ -16,6 +16,7 @@
 #include <QVector>
 
 class QComboBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -85,6 +86,7 @@ private:
 	QListWidget *m_ports = nullptr;
 	QLineEdit *m_newPortName = nullptr;
 	QComboBox *m_newPortDirection = nullptr;
+	QFormLayout *m_sourceLayout = nullptr;
 	QLabel *m_warning = nullptr;
 	QListWidget *m_hops = nullptr;
 	QPushButton *m_addHop = nullptr;

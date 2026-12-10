@@ -178,6 +178,27 @@ private slots:
 			QStringLiteral("dout"));
 	}
 
+	// 「新端口方向」只管源端新建的端口：源端口已存在时整行收起，别留个点了没用的下拉
+	// （实窗里它原来挂在「目标」组，看着像在设目标端新端口的方向，实际被忽略）。
+	void newPortDirectionRowOnlyForNewSourcePort() {
+		const ModuleGraph graph = sampleGraph();
+
+		WireUpDialog newSource(graph, 0, QString(), settings());
+		auto *direction = newSource.findChild<QComboBox *>(
+			QStringLiteral("wireNewPortDirection"));
+		QVERIFY(direction);
+		QVERIFY2(direction->isVisibleTo(&newSource),
+			"源端口是「＋ 新建端口」时必须能选方向");
+		QCOMPARE(direction->currentData().toString(), QStringLiteral("output"));
+
+		WireUpDialog existingPort(graph, 0, QStringLiteral("dout"), settings());
+		auto *hidden = existingPort.findChild<QComboBox *>(
+			QStringLiteral("wireNewPortDirection"));
+		QVERIFY(hidden);
+		QVERIFY2(!hidden->isVisibleTo(&existingPort),
+			"源端口已存在时不应出现「新端口方向」");
+	}
+
 	// 截图（SVEDIT_WIREUP_PNG 指定路径时才写），供人工核对
 	void renderScreenshot() {
 		const QString path = qEnvironmentVariable("SVEDIT_WIREUP_PNG");

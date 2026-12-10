@@ -1510,26 +1510,44 @@ private:
 			painter.drawPolygon(head);
 		}
 		painter.setOpacity(1.0);
-		// 图例（右上角顶带；蓝条=输入、绿条=输出、紫方块=连接点）
-		const qreal lx = m_canvasSize.width() - 166;
+		// 图例（右上角顶带；蓝条=输入、绿条=输出、紫方块=连接点）。
+		// 行高与外框都按字体度量算：Qt5（基线容器/目标机）的中文字体行高比 Qt6 大，
+		// 写死 22px 行距会让三行字互相压住（实窗 2026-12-11 抓到）。
+		painter.setFont(ui);
+		const QFontMetricsF legendMetrics(ui);
+		const QStringList legendLabels{QStringLiteral("输入"), QStringLiteral("输出"),
+			QStringLiteral("连接点")};
+		qreal legendLabelWidth = 0;
+		for (const QString &label : legendLabels)
+			legendLabelWidth = std::max(legendLabelWidth,
+				legendMetrics.horizontalAdvance(label));
+		const qreal legendRowHeight = std::max<qreal>(18.0, legendMetrics.height() + 4.0);
+		const qreal legendBoxWidth = 48 + legendLabelWidth;
+		const qreal legendBoxHeight = legendRowHeight * 3 + 8;
+		const qreal lx = m_canvasSize.width() - legendBoxWidth - 20;
 		const qreal ly = 18;
 		painter.setPen(QPen(m_colors.border, 1));
 		painter.setBrush(withAlpha(m_colors.panel, 235));
-		painter.drawRoundedRect(QRectF(lx - 10, ly - 8, 156, 64), 6, 6);
+		painter.drawRoundedRect(QRectF(lx - 10, ly - 8, legendBoxWidth, legendBoxHeight),
+			6, 6);
+		const qreal legendBarOffset = (legendRowHeight - 8.0) / 2.0;
 		painter.setPen(QPen(inputBusColor, 1.4));
 		painter.setBrush(inputBarFill);
-		painter.drawRoundedRect(QRectF(lx, ly, 28, 8), 3, 3);
+		painter.drawRoundedRect(QRectF(lx, ly + legendBarOffset, 28, 8), 3, 3);
 		painter.setPen(QPen(outputBusColor, 1.4));
 		painter.setBrush(outputBarFill);
-		painter.drawRoundedRect(QRectF(lx, ly + 22, 28, 8), 3, 3);
+		painter.drawRoundedRect(QRectF(lx, ly + legendRowHeight + legendBarOffset, 28, 8),
+			3, 3);
 		painter.setPen(QPen(diagram::elkStyleSquareEdge(), 0.8));
 		painter.setBrush(diagram::elkStyleSquareColor());
-		painter.drawRect(QRectF(lx + 11, ly + 41, 6, 6));
-		painter.setFont(ui);
+		painter.drawRect(QRectF(lx + 11, ly + legendRowHeight * 2 + (legendRowHeight - 6) / 2.0,
+			6, 6));
 		painter.setPen(m_colors.text);
-		painter.drawText(QPointF(lx + 38, ly + 9), QStringLiteral("输入"));
-		painter.drawText(QPointF(lx + 38, ly + 31), QStringLiteral("输出"));
-		painter.drawText(QPointF(lx + 38, ly + 49), QStringLiteral("连接点"));
+		for (int row = 0; row < legendLabels.size(); ++row) {
+			painter.drawText(QPointF(lx + 38, ly + legendRowHeight * row
+				+ (legendRowHeight + legendMetrics.ascent() - legendMetrics.descent()) / 2.0),
+				legendLabels.at(row));
+		}
 		// 悬停高亮
 		if (m_hoverBundle >= 0 && m_hoverBundle < m_bundles.size()) {
 			const BundleLayout &bundle = m_bundles.at(m_hoverBundle);

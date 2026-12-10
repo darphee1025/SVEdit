@@ -119,6 +119,18 @@ WireUpDialog::WireUpDialog(const ModuleGraph &graph, int sourceBlock,
 	m_sourcePorts->setMinimumHeight(72);
 	m_sourcePorts->setMaximumHeight(110);
 	sourceLayout->addRow(QStringLiteral("源端口"), m_sourcePorts);
+	// 新端口方向只对**源端新建端口**有意义（目标端的方向由源端推导：输出→输入）。
+	// 放在「起点」组里，且只在源端口选了「＋ 新建端口」时才出现；源端口已存在时不适用。
+	m_newPortDirection = new QComboBox(sourceBox);
+	m_newPortDirection->setObjectName(QStringLiteral("wireNewPortDirection"));
+	m_newPortDirection->addItem(QStringLiteral("输出（把本模块信号送出去）"),
+		QStringLiteral("output"));
+	m_newPortDirection->addItem(QStringLiteral("输入（把外部信号接进来）"),
+		QStringLiteral("input"));
+	m_newPortDirection->setToolTip(QStringLiteral(
+		"源端新建端口的方向；目标端自动取相反方向"));
+	sourceLayout->addRow(QStringLiteral("新端口方向"), m_newPortDirection);
+	m_sourceLayout = sourceLayout;
 	layout->addWidget(sourceBox);
 
 	// ---- 目标 ----
@@ -138,13 +150,6 @@ WireUpDialog::WireUpDialog(const ModuleGraph &graph, int sourceBlock,
 	m_newPortName->setObjectName(QStringLiteral("wireNewPortName"));
 	m_newPortName->setPlaceholderText(QStringLiteral("新建端口名（留空 = 用源端口名）"));
 	targetLayout->addRow(QStringLiteral("新端口名"), m_newPortName);
-	m_newPortDirection = new QComboBox(targetBox);
-	m_newPortDirection->setObjectName(QStringLiteral("wireNewPortDirection"));
-	m_newPortDirection->addItem(QStringLiteral("输出（把本模块信号送出去）"),
-		QStringLiteral("output"));
-	m_newPortDirection->addItem(QStringLiteral("输入（把外部信号接进来）"),
-		QStringLiteral("input"));
-	targetLayout->addRow(QStringLiteral("新端口方向"), m_newPortDirection);
 	m_warning = new QLabel(targetBox);
 	m_warning->setObjectName(QStringLiteral("wireWarning"));
 	m_warning->setWordWrap(true);
@@ -387,6 +392,15 @@ void WireUpDialog::updateSchematic() {
 void WireUpDialog::updateWarning() {
 	if (!m_warning)
 		return;
+	// 源端口已存在时不存在「新端口方向」这个问题：整行收起来，别留一个点了没用的下拉。
+	if (m_newPortDirection) {
+		const bool newSourcePort = m_source ? sourcePortName().isEmpty() : false;
+		if (QWidget *label = m_sourceLayout
+			? m_sourceLayout->labelForField(m_newPortDirection) : nullptr) {
+			label->setVisible(newSourcePort);
+		}
+		m_newPortDirection->setVisible(newSourcePort);
+	}
 	const WireUpRequest request = currentRequest();
 	const QString sourceDir = sourceDirection();
 	QString targetDir = request.toPort.isEmpty() ? QString() : targetDirection(request.toPort);
