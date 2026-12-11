@@ -13,6 +13,7 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -237,8 +238,20 @@ WireUpDialog::WireUpDialog(const WireUpScope &scope, int sourceBlock,
 			updateSchematic();
 			updateWarning();
 		});
+	m_filterTimer = new QTimer(this);
+	m_filterTimer->setSingleShot(true);
+	m_filterTimer->setInterval(150);
+	connect(m_filterTimer, &QTimer::timeout, this, [this] {
+		filterTargetTree(m_targetSearch ? m_targetSearch->text() : QString());
+	});
 	connect(m_targetSearch, &QLineEdit::textChanged, this, [this](const QString &needle) {
-		filterTargetTree(needle);
+		if (m_filterTimer)
+			m_filterTimer->start();
+		else
+			filterTargetTree(needle);
+	});
+	connect(m_target, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *item) {
+		loadTargetChildren(item);
 	});
 	connect(m_addHop, &QPushButton::clicked, this, &WireUpDialog::appendHop);
 	connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
@@ -328,10 +341,9 @@ QString WireUpDialog::newSourcePortDirection() const {
 }
 
 QString WireUpDialog::targetDirection(const QString &port) const {
-	const int blockIndex = targetIndex();
-	if (blockIndex < 0 || blockIndex >= m_scope.instances.size())
+	WireUpInstance instance;
+	if (!targetInstance(&instance))
 		return QString();
-	const WireUpInstance &instance = m_scope.instances.at(blockIndex);
 	const int index = portIndexInInstance(instance, port);
 	return index >= 0 ? instance.ports.at(index).direction : QString();
 }
@@ -369,7 +381,16 @@ void WireUpDialog::rebuildTargetInstances() {
 			: new QTreeWidgetItem(m_target, QStringList{label});
 		item->setData(0, Qt::UserRole, i);
 		item->setData(0, Qt::UserRole + 1, instance.path);
+		item->setData(0, Qt::UserRole + 2, false);
 		byPath.insert(instance.pathText(), item);
+		// 还没展开到这一层：挂一个占位子行，展开时再解析（大设计懒加载）。
+		if (m_scope.hasLazyChildren && !instance.recursionStop
+			&& instance.depth() >= m_scope.loadedDepth
+			&& !m_scope.childrenOf(instance).isEmpty()) {
+			auto *placeholder = new QTreeWidgetItem(item,
+				QStringList{QStringLiteral("展开以加载下一层…")});
+			placeholder->setData(0, Qt::UserRole, -1);
+		}
 		if (!previous.isEmpty() && instance.path == previous)
 			wanted = item;
 	}
@@ -385,7 +406,8 @@ int WireUpDialog::targetNodeCount() const {
 		return 0;
 	int count = 0;
 	std::function<void(QTreeWidgetItem *)> countNode = [&](QTreeWidgetItem *item) {
-		++count;
+		if (item->data(0, Qt::UserRole).toInt() >= 0)
+			++count;
 		for (int i = 0; i < item->childCount(); ++i)
 			countNode(item->child(i));
 	};
@@ -401,14 +423,21 @@ void WireUpDialog::filterTargetTree(const QString &needle) {
 	// 空关键字：全部显示。实例多时只展开到第一层，避免一开窗就铺开成千上万行；
 	// 顶部计数告诉用户总数，滚动或搜索都能到。
 	int matches = 0;
+
 	std::function<bool(QTreeWidgetItem *)> apply = [&](QTreeWidgetItem *item) {
 		bool selfMatch = true;
 		if (!trimmed.isEmpty()) {
 			const QStringList path = item->data(0, Qt::UserRole + 1).toStringList();
 			const WireUpInstance *instance = nullptr;
+			WireUpInstance resolved;
 			const int index = item->data(0, Qt::UserRole).toInt();
-			if (index >= 0 && index < m_scope.instances.size())
+			if (index >= 0 && index < m_scope.instances.size()) {
 				instance = &m_scope.instances.at(index);
+			} else if (item->data(0, Qt::UserRole + 1).isValid()
+				&& m_scope.resolvePath(item->data(0, Qt::UserRole + 1).toStringList(),
+					&resolved)) {
+				instance = &resolved;
+			}
 			selfMatch = item->text(0).contains(trimmed, Qt::CaseInsensitive)
 				|| path.join(QLatin1Char('.')).contains(trimmed, Qt::CaseInsensitive)
 				|| (instance
@@ -421,8 +450,8 @@ void WireUpDialog::filterTargetTree(const QString &needle) {
 		item->setHidden(!visibleHere);
 		if (visibleHere && selfMatch && !trimmed.isEmpty())
 			++matches;
-		if (visibleHere && (!trimmed.isEmpty() || childMatch))
-			item->setExpanded(true);
+		if (visibleHere && !trimmed.isEmpty() && !selfMatch)
+			item->setExpanded(true); // 只是为了让命中的子孙露出来，不触发加载
 		return visibleHere;
 	};
 	if (trimmed.isEmpty()) {
@@ -430,7 +459,10 @@ void WireUpDialog::filterTargetTree(const QString &needle) {
 		std::function<void(QTreeWidgetItem *, int)> expand = [&](QTreeWidgetItem *item,
 			int depth) {
 			item->setHidden(false);
-			item->setExpanded(expandAll ? true : depth == 0);
+			// 带占位行的节点不自动展开：展开会触发懒加载，等于把整棵树拉进来。
+			const bool placeholder
+				= item->childCount() > 0 && item->child(0)->data(0, Qt::UserRole).toInt() < 0;
+			item->setExpanded(placeholder ? false : (expandAll || depth == 0));
 			for (int i = 0; i < item->childCount(); ++i)
 				expand(item->child(i), depth + 1);
 		};
@@ -440,11 +472,104 @@ void WireUpDialog::filterTargetTree(const QString &needle) {
 		for (int i = 0; i < m_target->topLevelItemCount(); ++i)
 			apply(m_target->topLevelItem(i));
 	}
-	if (m_targetCount) {
-		m_targetCount->setText(trimmed.isEmpty()
-			? QStringLiteral("共 %1 个实例").arg(targetNodeCount())
-			: QStringLiteral("匹配 %1 / %2 个实例").arg(matches).arg(targetNodeCount()));
+	// 已加载的部分没命中、但还有更深没展开：补加载一层再算一次（总数封顶，避免搜一次拉爆）。
+	constexpr int kAutoLoadBudget = 2000;
+	bool relabeled = false;
+	if (!trimmed.isEmpty() && matches == 0 && !m_filtering && m_scope.hasLazyChildren
+		&& targetNodeCount() < kAutoLoadBudget) {
+		if (loadNextLevel()) {
+			m_filtering = true;
+			filterTargetTree(trimmed);
+			m_filtering = false;
+			relabeled = true; // 内层已经按加载后的树更新过计数与可见性
+		}
 	}
+	if (m_targetCount && !relabeled) {
+		const int total = targetNodeCount();
+		QString text;
+		if (trimmed.isEmpty()) {
+			text = m_scope.hasLazyChildren
+				? QStringLiteral("已加载 %1 个实例（展开节点加载更深）").arg(total)
+				: QStringLiteral("共 %1 个实例").arg(total);
+		} else if (matches == 0 && m_scope.hasLazyChildren) {
+			text = QStringLiteral("已加载的 %1 个里没有匹配（展开节点加载更深）").arg(total);
+		} else {
+			text = m_scope.hasLazyChildren
+				? QStringLiteral("匹配 %1 / 已加载 %2 个实例").arg(matches).arg(total)
+				: QStringLiteral("匹配 %1 / %2 个实例").arg(matches).arg(total);
+		}
+		m_targetCount->setText(text);
+	}
+}
+
+void WireUpDialog::loadTargetChildren(QTreeWidgetItem *item) {
+	if (!item || !m_target || !m_scope.hasLazyChildren)
+		return;
+	if (item->data(0, Qt::UserRole + 2).toBool())
+		return; // 已加载过
+	const QStringList path = item->data(0, Qt::UserRole + 1).toStringList();
+	if (path.isEmpty())
+		return;
+	item->setData(0, Qt::UserRole + 2, true);
+	// 去掉占位行
+	while (item->childCount() > 0) {
+		QTreeWidgetItem *child = item->takeChild(0);
+		delete child;
+	}
+	WireUpInstance instance;
+	if (m_scope.indexForPath(path) >= 0)
+		instance = m_scope.instances.at(m_scope.indexForPath(path));
+	else if (!m_scope.resolvePath(path, &instance))
+		return;
+	const QVector<WireUpInstance> children = m_scope.childrenOf(instance);
+	for (const WireUpInstance &child : children) {
+		auto *node = new QTreeWidgetItem(item, QStringList{
+			QStringLiteral("%1（%2）").arg(child.instanceName, child.moduleName)});
+		node->setData(0, Qt::UserRole, m_scope.indexForPath(child.path));
+		node->setData(0, Qt::UserRole + 1, child.path);
+		node->setData(0, Qt::UserRole + 2, false);
+		if (!child.recursionStop && !m_scope.childrenOf(child).isEmpty()) {
+			auto *placeholder = new QTreeWidgetItem(node,
+				QStringList{QStringLiteral("展开以加载下一层…")});
+			placeholder->setData(0, Qt::UserRole, -1);
+		}
+	}
+	item->setExpanded(true);
+}
+
+bool WireUpDialog::targetInstance(WireUpInstance *out) const {
+	const QStringList path = targetPath();
+	if (path.isEmpty())
+		return false;
+	const int index = m_scope.indexForPath(path);
+	if (index >= 0) {
+		if (out)
+			*out = m_scope.instances.at(index);
+		return true;
+	}
+	return m_scope.resolvePath(path, out);
+}
+
+bool WireUpDialog::loadNextLevel() {
+	if (!m_target || !m_scope.hasLazyChildren)
+		return false;
+	bool loadedAny = false;
+	QVector<QTreeWidgetItem *> pending;
+	std::function<void(QTreeWidgetItem *)> collect = [&](QTreeWidgetItem *item) {
+		if (item->childCount() > 0 && item->child(0)->data(0, Qt::UserRole).toInt() < 0)
+			pending.append(item);
+		for (int i = 0; i < item->childCount(); ++i)
+			collect(item->child(i));
+	};
+	for (int i = 0; i < m_target->topLevelItemCount(); ++i)
+		collect(m_target->topLevelItem(i));
+	for (QTreeWidgetItem *item : pending) {
+		// 占位行换成一个真实子项时 childCount 可能不变（1 → 1），所以按"是否真的加载过"判断。
+		loadTargetChildren(item);
+		if (item->data(0, Qt::UserRole + 2).toBool())
+			loadedAny = true;
+	}
+	return loadedAny;
 }
 
 int WireUpDialog::targetIndex() const {
@@ -463,10 +588,9 @@ QStringList WireUpDialog::targetPath() const {
 
 void WireUpDialog::rebuildTargetPorts() {
 	m_ports->clear();
-	const int blockIndex = targetIndex();
-	if (blockIndex < 0 || blockIndex >= m_scope.instances.size())
+	WireUpInstance instance;
+	if (!targetInstance(&instance))
 		return;
-	const WireUpInstance &instance = m_scope.instances.at(blockIndex);
 	const QString wanted = newPortNameText();
 	auto *createItem = new QListWidgetItem(
 		QStringLiteral("＋ 新建输入端口 %1").arg(wanted));

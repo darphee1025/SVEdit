@@ -1,6 +1,12 @@
 // 接线对话框：目标列表、新建/同名选项、请求内容与方向选择。纯控件级，用 offscreen 平台。
 #include "diagram/WireUpDialog.h"
 
+#include "project/ProjectIndex.h"
+
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+
 #include <QComboBox>
 #include <QImage>
 #include <QLabel>
@@ -233,15 +239,120 @@ private slots:
 		// u_a 当源：目标树里有 u_b、u_c、u_c.u_d 三个
 		QVERIFY(count->text().contains(QStringLiteral("3")));
 
+		// 搜索有 150ms 防抖：等它真的过滤完
 		search->setText(QStringLiteral("m_d"));
+		QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItem(0)->isHidden(), 2000);
 		QVERIFY2(!tree->topLevelItem(1)->isHidden(), "命中项所在的祖先要保留");
 		QVERIFY2(!tree->topLevelItem(1)->child(0)->isHidden(), "命中的孙级节点要显示");
-		QVERIFY2(tree->topLevelItem(0)->isHidden(), "没命中的兄弟要收起");
 		QVERIFY(count->text().contains(QStringLiteral("1")));
 
 		search->clear();
-		QVERIFY(!tree->topLevelItem(0)->isHidden());
-		QVERIFY(!tree->topLevelItem(1)->isHidden());
+		QTRY_VERIFY_WITH_TIMEOUT(!tree->topLevelItem(0)->isHidden()
+			&& !tree->topLevelItem(1)->isHidden(), 2000);
+	}
+
+	// 大设计：先只给第一层，展开节点时按需加载下一层（懒加载）
+	void lazyChildrenLoadOnExpand() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		auto write = [](const QString &path, const QString &text) {
+			QFile file(path);
+			if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+				return false;
+			return file.write(text.toUtf8()) >= 0;
+		};
+		const QString topFile = QDir(dir.path()).filePath(QStringLiteral("top.sv"));
+		const QString cFile = QDir(dir.path()).filePath(QStringLiteral("c.sv"));
+		const QString dFile = QDir(dir.path()).filePath(QStringLiteral("d.sv"));
+		const QString aFile = QDir(dir.path()).filePath(QStringLiteral("a.sv"));
+		QVERIFY(write(aFile, QStringLiteral(
+			"module m_a(input logic clk);\nendmodule\n")));
+		QVERIFY(write(topFile, QStringLiteral(
+			"module top(input logic clk);\n"
+			"  m_a u_a (.clk(clk));\n  m_c u_c (.clk(clk));\nendmodule\n")));
+		QVERIFY(write(cFile, QStringLiteral(
+			"module m_c(input logic clk);\n"
+			"  m_d u_d (.clk(clk));\n  m_d u_e (.clk(clk));\nendmodule\n")));
+		QVERIFY(write(dFile, QStringLiteral(
+			"module m_d(input logic clk, input logic flag);\nendmodule\n")));
+
+		project::ResolvedProject resolved;
+		resolved.config.baseDir = dir.path();
+		resolved.config.workspaceRoot = dir.path();
+		resolved.config.tops = QStringList{QStringLiteral("top")};
+		resolved.files = QStringList{topFile, aFile, cFile, dFile};
+		project::ProjectIndex index;
+		QVERIFY(index.build(resolved));
+
+		// 预算 1：只展开第一层，第二层交给懒加载
+		const WireUpScope scope = buildWireUpScope(QStringLiteral("top"), index,
+			QString(), QString(), 1);
+		QVERIFY(scope.isValid());
+		QVERIFY(scope.hasLazyChildren);
+		QCOMPARE(scope.instances.size(), 2); // 只有第一层（u_a、u_c）
+
+		WireUpDialog dialog(scope, 0, QString(), settings());
+		auto *tree = dialog.findChild<QTreeWidget *>(QStringLiteral("wireTargetTree"));
+		QVERIFY(tree);
+		// 源 u_a 被排除，只剩 u_c；它此刻带着占位子行，展开后换成真正的两个子实例
+		QCOMPARE(tree->topLevelItemCount(), 1);
+		QTreeWidgetItem *node = tree->topLevelItem(0);
+		QVERIFY(node->text(0).contains(QStringLiteral("u_c")));
+		QCOMPARE(node->childCount(), 1);
+		node->setExpanded(true);
+		QTRY_COMPARE(node->childCount(), 2);
+		QVERIFY(node->child(0)->text(0).contains(QStringLiteral("u_d")));
+	}
+
+	// 懒加载 + 搜索：已加载的部分没命中时，自动补加载一层再找
+	void searchLoadsOneMoreLevelWhenNothingMatches() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		auto write = [](const QString &path, const QString &text) {
+			QFile file(path);
+			if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+				return false;
+			return file.write(text.toUtf8()) >= 0;
+		};
+		const QString topFile = QDir(dir.path()).filePath(QStringLiteral("top.sv"));
+		const QString aFile = QDir(dir.path()).filePath(QStringLiteral("a.sv"));
+		const QString cFile = QDir(dir.path()).filePath(QStringLiteral("c.sv"));
+		const QString dFile = QDir(dir.path()).filePath(QStringLiteral("d.sv"));
+		QVERIFY(write(aFile, QStringLiteral("module m_a(input logic clk);\nendmodule\n")));
+		QVERIFY(write(topFile, QStringLiteral(
+			"module top(input logic clk);\n"
+			"  m_a u_a (.clk(clk));\n  m_c u_c (.clk(clk));\nendmodule\n")));
+		QVERIFY(write(cFile, QStringLiteral(
+			"module m_c(input logic clk);\n  m_d u_deep (.clk(clk));\nendmodule\n")));
+		QVERIFY(write(dFile, QStringLiteral(
+			"module m_d(input logic clk, input logic flag);\nendmodule\n")));
+
+		project::ResolvedProject resolved;
+		resolved.config.baseDir = dir.path();
+		resolved.config.workspaceRoot = dir.path();
+		resolved.config.tops = QStringList{QStringLiteral("top")};
+		resolved.files = QStringList{topFile, aFile, cFile, dFile};
+		project::ProjectIndex index;
+		QVERIFY(index.build(resolved));
+
+		const WireUpScope scope = buildWireUpScope(QStringLiteral("top"), index,
+			QString(), QString(), 1);
+		QVERIFY(scope.hasLazyChildren);
+		WireUpDialog dialog(scope, 0, QString(), settings());
+		auto *tree = dialog.findChild<QTreeWidget *>(QStringLiteral("wireTargetTree"));
+		auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("wireTargetSearch"));
+		QVERIFY(tree && search);
+		QTreeWidgetItem *node = tree->topLevelItem(0);
+		QVERIFY(node->text(0).contains(QStringLiteral("u_c")));
+
+		// u_deep 还没加载；搜索命中不了，过滤器会补加载一层把它带出来
+		search->setText(QStringLiteral("u_deep"));
+		// 一开始只有一个占位子行；等过滤器补加载后，子项才是真的 u_deep
+		QTRY_VERIFY_WITH_TIMEOUT(node->childCount() == 1
+			&& node->child(0)->text(0).contains(QStringLiteral("u_deep")), 3000);
+		QVERIFY(!node->isHidden());
+		QVERIFY(!node->child(0)->isHidden());
+		QVERIFY(node->child(0)->text(0).contains(QStringLiteral("u_deep")));
 	}
 
 	// 截图（SVEDIT_WIREUP_PNG 指定路径时才写），供人工核对

@@ -6,8 +6,6 @@
 #include <QFileInfo>
 #include <QHash>
 
-#include <functional>
-
 namespace svedit::diagram {
 namespace {
 
@@ -40,41 +38,96 @@ const hdl::HdlUnit *findUnit(const hdl::HdlDocument &document, const QString &mo
 	return nullptr;
 }
 
-/// 一个文件只解析一次：同一父模块下多个实例常常指向同一个子模块定义。
-class FileParser {
-public:
-	explicit FileParser(const QString &currentFile, const QString &currentText)
-		: m_currentFile(currentFile), m_currentText(currentText) {}
+QVector<WireUpPort> portsOf(const hdl::HdlUnit &unit) {
+	QVector<WireUpPort> ports;
+	for (const hdl::HdlPort &port : unit.ports) {
+		WireUpPort out;
+		out.name = port.name;
+		out.direction = port.direction;
+		out.width = port.width;
+		ports.append(out);
+	}
+	return ports;
+}
+
+} // namespace
+
+/// 解析上下文：索引、当前编辑器原文与按文件的解析缓存（懒加载也复用这一份）。
+struct WireUpScopeContext {
+	const project::ProjectIndex *index = nullptr;
+	QString currentFile;
+	QString currentText;
+	mutable QHash<QString, QString> texts;
+	mutable QHash<QString, hdl::HdlDocument> documents;
 
 	/// 文件原文；当前文件优先用编辑器内容（未保存的改动也算数）。
-	QString text(const QString &path) {
-		if (!path.isEmpty() && samePath(path, m_currentFile) && !m_currentText.isNull())
-			return m_currentText;
-		if (m_texts.contains(path))
-			return m_texts.value(path);
+	QString text(const QString &path) const {
+		if (!path.isEmpty() && samePath(path, currentFile) && !currentText.isNull())
+			return currentText;
+		if (texts.contains(path))
+			return texts.value(path);
 		const QString loaded = readText(path);
-		m_texts.insert(path, loaded);
+		texts.insert(path, loaded);
 		return loaded;
 	}
 
-	const hdl::HdlUnit *unit(const QString &path, const QString &moduleName) {
+	const hdl::HdlUnit *unit(const QString &path, const QString &moduleName) const {
 		if (path.isEmpty() || moduleName.isEmpty())
 			return nullptr;
-		if (!m_documents.contains(path)) {
+		if (!documents.contains(path)) {
 			const QString source = text(path);
 			if (source.isNull())
 				return nullptr;
-			m_documents.insert(path, hdl::parseHdl(source));
+			documents.insert(path, hdl::parseHdl(source));
 		}
-		return findUnit(m_documents.value(path), moduleName);
+		return findUnit(documents.value(path), moduleName);
 	}
 
-private:
-	QString m_currentFile;
-	QString m_currentText;
-	QHash<QString, QString> m_texts;
-	QHash<QString, hdl::HdlDocument> m_documents;
+	/// 模块定义文件：索引优先，当前文件兜底。
+	QString definitionFileOf(const QString &moduleName) const {
+		QString selected;
+		QString fallback;
+		if (index) {
+			for (const project::ProjectIndex::Definition &definition
+				: index->definitions(moduleName)) {
+				if (definition.file.isEmpty())
+					continue;
+				if (!currentFile.isEmpty() && samePath(definition.file, currentFile)) {
+					selected = definition.file;
+					break;
+				}
+				if (fallback.isEmpty())
+					fallback = definition.file;
+			}
+		}
+		if (selected.isEmpty())
+			selected = fallback;
+		if (selected.isEmpty() && !currentFile.isEmpty() && !currentText.isNull()) {
+			const hdl::HdlDocument document = hdl::parseHdl(currentText);
+			if (findUnit(document, moduleName))
+				selected = currentFile;
+		}
+		return selected;
+	}
 };
+
+namespace {
+
+/// 把 hdl 实例转成我们的结构（不含子实例）。
+WireUpInstance makeInstance(const WireUpScopeContext &context, const hdl::HdlInstance &instance,
+	const QStringList &path, const QStringList &parentChain) {
+	WireUpInstance item;
+	item.path = path;
+	item.moduleChain = parentChain;
+	item.moduleChain.append(instance.moduleName);
+	item.instanceName = instance.instanceName;
+	item.moduleName = instance.moduleName;
+	item.instanceLine = instance.line;
+	item.definitionFile = context.definitionFileOf(instance.moduleName);
+	if (const hdl::HdlUnit *unit = context.unit(item.definitionFile, instance.moduleName))
+		item.ports = portsOf(*unit);
+	return item;
+}
 
 } // namespace
 
@@ -100,14 +153,83 @@ int WireUpScope::indexForParentOf(const WireUpInstance &instance) const {
 	return indexForPath(instance.parentPath());
 }
 
+QVector<WireUpInstance> WireUpScope::childrenOf(const WireUpInstance &instance) const {
+	QVector<WireUpInstance> result;
+	if (!context)
+		return result;
+	const hdl::HdlUnit *unit = context->unit(instance.definitionFile, instance.moduleName);
+	if (!unit)
+		return result;
+	for (const hdl::HdlInstance &child : unit->instances) {
+		WireUpInstance item = makeInstance(*context, child, instance.path
+			+ QStringList{child.instanceName}, instance.moduleChain);
+		if (instance.moduleChain.contains(child.moduleName)) {
+			// 递归例化：这个实例本身可以选作目标，但再往下展开就是重复同一段结构。
+			item.recursionStop = true;
+			recursionStops.append(item.pathText());
+		}
+		result.append(item);
+	}
+	return result;
+}
+
+bool WireUpScope::resolvePath(const QStringList &path, WireUpInstance *out) const {
+	if (path.isEmpty())
+		return false;
+	const int loaded = indexForPath(path);
+	if (loaded >= 0) {
+		if (out)
+			*out = instances.at(loaded);
+		return true;
+	}
+	if (!context || !isValid())
+		return false;
+	const hdl::HdlUnit *unit = context->unit(parentFile, parentModule);
+	if (!unit)
+		return false;
+	QStringList prefix;
+	QStringList currentChain{parentModule};
+	for (int level = 0; level < path.size(); ++level) {
+		const hdl::HdlInstance *found = nullptr;
+		for (const hdl::HdlInstance &candidate : unit->instances) {
+			if (candidate.instanceName == path.at(level)) {
+				found = &candidate;
+				break;
+			}
+		}
+		if (!found)
+			return false;
+		prefix.append(path.at(level));
+		const QStringList parentChain = (level == 0)
+			? QStringList{parentModule} : QStringList();
+		WireUpInstance item = makeInstance(*context, *found, prefix,
+			level == 0 ? parentChain : currentChain);
+		currentChain = item.moduleChain;
+		if (level + 1 == path.size()) {
+			if (out)
+				*out = item;
+			return true;
+		}
+		unit = context->unit(item.definitionFile, item.moduleName);
+		if (!unit)
+			return false;
+	}
+	return false;
+}
+
 WireUpScope buildWireUpScope(const QString &parentModule,
-	const project::ProjectIndex &index, const QString &currentFile, const QString &currentText) {
+	const project::ProjectIndex &index, const QString &currentFile, const QString &currentText,
+	int eagerBudget) {
 	WireUpScope scope;
 	scope.parentModule = parentModule;
 	if (parentModule.isEmpty())
 		return scope;
 
-	FileParser parser(currentFile, currentText);
+	auto context = std::make_shared<WireUpScopeContext>();
+	context->index = &index;
+	context->currentFile = currentFile;
+	context->currentText = currentText;
+	scope.context = context;
 
 	// ---- 父模块定义文件：索引优先，当前文件里同名模块兜底 ----
 	QString fallbackFile;
@@ -123,8 +245,7 @@ WireUpScope buildWireUpScope(const QString &parentModule,
 	}
 	if (scope.parentFile.isEmpty())
 		scope.parentFile = fallbackFile;
-	if (scope.parentFile.isEmpty() && !currentFile.isEmpty()
-		&& !currentText.isEmpty()) {
+	if (scope.parentFile.isEmpty() && !currentFile.isEmpty() && !currentText.isEmpty()) {
 		const hdl::HdlDocument document = hdl::parseHdl(currentText);
 		if (findUnit(document, parentModule))
 			scope.parentFile = currentFile;
@@ -134,79 +255,77 @@ WireUpScope buildWireUpScope(const QString &parentModule,
 		return scope;
 	}
 
-	const hdl::HdlUnit *parent = parser.unit(scope.parentFile, parentModule);
+	const hdl::HdlUnit *parent = context->unit(scope.parentFile, parentModule);
 	if (!parent) {
 		scope.warnings.append(QStringLiteral("%1 里解析不到模块 %2")
 			.arg(QFileInfo(scope.parentFile).fileName(), parentModule));
 		return scope;
 	}
 
-	// 子模块定义文件：写端口表要写进定义处，不是父文件。索引优先，当前文件兜底。
-	const auto definitionFileOf = [&](const QString &moduleName) {
-		QString selected;
-		QString fallback;
-		for (const project::ProjectIndex::Definition &definition
-			: index.definitions(moduleName)) {
-			if (definition.file.isEmpty())
-				continue;
-			if (!currentFile.isEmpty() && samePath(definition.file, currentFile)) {
-				selected = definition.file;
+	// ---- 第 1 层：直接子实例，总是全部展开 ----
+	for (const hdl::HdlInstance &instance : parent->instances) {
+		WireUpInstance item = makeInstance(*context, instance,
+			QStringList{instance.instanceName}, QStringList{parentModule});
+		if (item.ports.isEmpty() && !item.definitionFile.isEmpty()) {
+			scope.warnings.append(QStringLiteral("实例 %1 的模块 %2 没有解析到端口")
+				.arg(item.pathText(), instance.moduleName));
+		} else if (item.definitionFile.isEmpty()) {
+			scope.warnings.append(QStringLiteral("实例 %1 的模块 %2 没有找到定义，端口未知")
+				.arg(item.pathText(), instance.moduleName));
+		}
+		scope.instances.append(item);
+	}
+	scope.loadedDepth = scope.instances.isEmpty() ? 0 : 1;
+
+	// ---- 更深层：按层展开，整层放得下才放（超预算就交给懒加载） ----
+	if (eagerBudget > scope.instances.size()) {
+		int depth = 1;
+		while (depth < 32) {
+			QVector<WireUpInstance> next;
+			bool anyChild = false;
+			const int count = scope.instances.size();
+			for (int i = 0; i < count; ++i) {
+				const WireUpInstance node = scope.instances.at(i);
+				if (node.depth() != depth || node.recursionStop)
+					continue;
+				const QVector<WireUpInstance> children = scope.childrenOf(node);
+				if (children.isEmpty())
+					continue;
+				anyChild = true;
+				next.append(children);
+			}
+			if (!anyChild)
+				break;
+			if (scope.instances.size() + next.size() > eagerBudget) {
+				scope.hasLazyChildren = true;
 				break;
 			}
-			if (fallback.isEmpty())
-				fallback = definition.file;
+			scope.instances.append(next);
+			++depth;
+			scope.loadedDepth = depth;
 		}
-		if (selected.isEmpty())
-			selected = fallback;
-		if (selected.isEmpty() && !currentFile.isEmpty() && !currentText.isNull()) {
-			const hdl::HdlDocument document = hdl::parseHdl(currentText);
-			if (findUnit(document, moduleName))
-				selected = currentFile;
-		}
-		return selected;
-	};
-
-	// 沿层次往下展开：目标可以挑任意层级，所以**不按深度或数量剪枝**——
-	// 只靠「同一模块名已在当前链路里」这一条止损：递归例化（模块里例化自己）否则会无限嵌套。
-	// 排序保持深度优先，界面上按层缩进即可直接读。
-	std::function<void(const hdl::HdlUnit &, const QStringList &, const QStringList &)> expand =
-		[&](const hdl::HdlUnit &unit, const QStringList &prefix, const QStringList &chain) {
-			for (const hdl::HdlInstance &instance : unit.instances) {
-				WireUpInstance item;
-				item.path = prefix;
-				item.path.append(instance.instanceName);
-				item.instanceName = instance.instanceName;
-				item.moduleName = instance.moduleName;
-				item.instanceLine = instance.line;
-				item.definitionFile = definitionFileOf(instance.moduleName);
-
-				const hdl::HdlUnit *child = parser.unit(item.definitionFile, item.moduleName);
-				if (child) {
-					for (const hdl::HdlPort &port : child->ports) {
-						WireUpPort out;
-						out.name = port.name;
-						out.direction = port.direction;
-						out.width = port.width;
-						item.ports.append(out);
-					}
-				} else {
-					scope.warnings.append(QStringLiteral("实例 %1 的模块 %2 没有找到定义，端口未知")
-						.arg(item.pathText(), instance.moduleName));
-				}
-				scope.instances.append(item);
-				if (!child)
+		if (!scope.hasLazyChildren) {
+			// 预算够、但还可能有子实例没展开（例如预算刚好放得下最后一层）
+			for (const WireUpInstance &node : scope.instances) {
+				if (node.depth() != scope.loadedDepth || node.recursionStop)
 					continue;
-				if (chain.contains(instance.moduleName)) {
-					// 递归例化：再往下展开就是同一段结构重复，到此为止（保留这个实例本身）。
-					scope.recursionStops.append(item.pathText());
-					continue;
+				if (!scope.childrenOf(node).isEmpty()) {
+					scope.hasLazyChildren = true;
+					break;
 				}
-				QStringList nextChain = chain;
-				nextChain.append(instance.moduleName);
-				expand(*child, item.path, nextChain);
 			}
-		};
-	expand(*parent, QStringList(), QStringList{parentModule});
+		}
+	} else {
+		// 第 1 层就超预算：更深的一律懒加载
+		for (const WireUpInstance &node : scope.instances) {
+			if (node.recursionStop)
+				continue;
+			if (!scope.childrenOf(node).isEmpty()) {
+				scope.hasLazyChildren = true;
+				break;
+			}
+		}
+	}
 	return scope;
 }
 

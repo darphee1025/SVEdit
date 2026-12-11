@@ -361,6 +361,47 @@ private slots:
 		QCOMPARE(scope.instances.at(scope.indexForPath(deepest)).depth(), levels - 1);
 	}
 
+	// 大设计懒加载：超预算就只展开完第一层，更深的按需解析（resolvePath / childrenOf）
+	void bigDesignLoadsFirstLevelOnly() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		QString topText = QStringLiteral("module top(input logic clk);\n");
+		for (int i = 0; i < 10; ++i)
+			topText += QStringLiteral("  m_x u_x%1 (.clk(clk));\n").arg(i);
+		topText += QStringLiteral("endmodule\n");
+		const QString topFile = QDir(dir.path()).filePath(QStringLiteral("top.sv"));
+		QVERIFY(writeFile(topFile, topText));
+
+		QString xText = QStringLiteral("module m_x(input logic clk);\n");
+		for (int i = 0; i < 50; ++i)
+			xText += QStringLiteral("  m_y u_y%1 (.clk(clk));\n").arg(i);
+		xText += QStringLiteral("endmodule\n");
+		const QString xFile = QDir(dir.path()).filePath(QStringLiteral("x.sv"));
+		QVERIFY(writeFile(xFile, xText));
+		const QString yFile = QDir(dir.path()).filePath(QStringLiteral("y.sv"));
+		QVERIFY(writeFile(yFile, QStringLiteral(
+			"module m_y(input logic clk, input logic d);\nendmodule\n")));
+
+		const project::ProjectIndex index = buildIndex(dir.path(), {topFile, xFile, yFile});
+		const WireUpScope scope = buildWireUpScope(QStringLiteral("top"), index,
+			QString(), QString());
+		QVERIFY(scope.isValid());
+		// 10 个第一层；第二层有 500 个，超预算 300，所以停在第 1 层
+		QCOMPARE(scope.instances.size(), 10);
+		QCOMPARE(scope.loadedDepth, 1);
+		QVERIFY(scope.hasLazyChildren);
+
+		// 没预先展开的深层也能按路径解析出来（目标照样可选、可接线）
+		WireUpInstance deep;
+		QVERIFY(scope.resolvePath({QStringLiteral("u_x3"), QStringLiteral("u_y7")}, &deep));
+		QCOMPARE(deep.moduleName, QStringLiteral("m_y"));
+		QCOMPARE(deep.depth(), 2);
+		QCOMPARE(deep.ports.size(), 2);
+		// 按需取某一层的子实例
+		const WireUpInstance first = scope.instances.first();
+		QCOMPARE(scope.childrenOf(first).size(), 50);
+	}
+
 	// 递归例化：模块里例化自己，靠模块名链路止损，不能无限展开
 	void recursiveInstantiationStops() {
 		QTemporaryDir dir;

@@ -22,6 +22,8 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QTreeWidget;
+class QTreeWidgetItem;
+class QTimer;
 class QPushButton;
 
 namespace svedit::diagram {
@@ -79,8 +81,16 @@ private:
 	int targetIndex() const;
 	/// 按关键字过滤目标树：命中路径或模块名的节点保留（祖先一起保留）。
 	void filterTargetTree(const QString &needle);
-	/// 统计目标树里的实例数（含各层）。
+	/// 统计目标树里的实例数（含已加载的各层，占位行不计）。
 	int targetNodeCount() const;
+	/// 目标树里被展开时按需加载下一层（大设计懒加载）。
+	void loadTargetChildren(QTreeWidgetItem *item);
+	/// 把所有「还没加载」的节点各加载一层；有加载返回 true。
+	bool loadNextLevel();
+	/// 搜索防抖：输入停下再过滤（避免每敲一个键就做一次全树扫描/加载）。
+	void armFilter(const QString &needle);
+	/// 取目标实例（先查已展开列表，没展开就按路径解析）。
+	bool targetInstance(WireUpInstance *out) const;
 	QStringList targetPath() const;
 
 	const WireUpScope &m_scope;
@@ -96,6 +106,8 @@ private:
 	QTreeWidget *m_target = nullptr;
 	QLineEdit *m_targetSearch = nullptr;
 	QLabel *m_targetCount = nullptr;
+	QTimer *m_filterTimer = nullptr;
+	bool m_filtering = false;
 	QListWidget *m_ports = nullptr;
 	QLineEdit *m_newPortName = nullptr;
 	QComboBox *m_newPortDirection = nullptr;

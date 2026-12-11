@@ -355,14 +355,13 @@ QVector<WireHop> buildWireHops(const WireUpScope &scope, const QString &fromInst
 	const int sourceIndex = scope.instanceIndex(fromInstance);
 	if (sourceIndex < 0)
 		return fail(QStringLiteral("%1 里找不到实例 %2").arg(scope.parentModule, fromInstance));
-	const int targetIndex = scope.indexForPath(toPath);
-	if (targetIndex < 0)
+	WireUpInstance target;
+	if (!scope.resolvePath(toPath, &target))
 		return fail(QStringLiteral("层次里找不到 %1").arg(toPath.join(QLatin1Char('.'))));
 	if (toPath.size() == 1 && toPath.first() == fromInstance)
 		return fail(QStringLiteral("起点与目标不能是同一个实例"));
 
-	const WireUpInstance &source = scope.instances.at(sourceIndex);
-	const WireUpInstance &target = scope.instances.at(targetIndex);
+	const WireUpInstance source = scope.instances.at(sourceIndex);
 	// 深一层的端口名：目标端新端口用调用方给的名字（空 = 沿用源端口名）。
 	const QString leafPortName = toPort.isEmpty()
 		? (newPortName.trimmed().isEmpty() ? fromPort : newPortName.trimmed())
@@ -401,10 +400,9 @@ QVector<WireHop> buildWireHops(const WireUpScope &scope, const QString &fromInst
 	QString previousPort = fromPort;
 	for (int level = 0; level < toPath.size(); ++level) {
 		const QStringList nodePath = toPath.mid(0, level + 1);
-		const int nodeIndex = scope.indexForPath(nodePath);
-		if (nodeIndex < 0)
+		WireUpInstance node;
+		if (!scope.resolvePath(nodePath, &node))
 			return fail(QStringLiteral("层次里找不到 %1").arg(nodePath.join(QLatin1Char('.'))));
-		const WireUpInstance &node = scope.instances.at(nodeIndex);
 		const bool last = (level + 1 == toPath.size());
 
 		WireHop hop;
@@ -415,11 +413,10 @@ QVector<WireHop> buildWireHops(const WireUpScope &scope, const QString &fromInst
 			hop.fromModule = source.moduleName;
 			hop.fromModuleFile = source.definitionFile;
 		} else {
-			const int parentIndex = scope.indexForParentOf(node);
-			if (parentIndex < 0)
+			WireUpInstance above;
+			if (!scope.resolvePath(node.parentPath(), &above))
 				return fail(QStringLiteral("层次里找不到 %1 的父实例")
 					.arg(node.pathText()));
-			const WireUpInstance &above = scope.instances.at(parentIndex);
 			hop.parentFile = above.definitionFile;
 			hop.parentModule = above.moduleName;
 			hop.fromInstance = QString();
