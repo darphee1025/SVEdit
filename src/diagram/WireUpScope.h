@@ -1,0 +1,46 @@
+// 接线所需的结构数据：一个父模块 + 它的子实例 + 每个实例所属模块的端口表。
+//
+// 数据只来自**项目索引 + HDL 解析**（层次树与大纲用的就是这一份），不来自模块图窗口：
+// 模块图是视图，接线不该为了拿几句端口信息先开一个页签、再把用户从编辑器切走。
+#pragma once
+
+#include "project/ProjectIndex.h"
+
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+namespace svedit::diagram {
+
+struct WireUpPort {
+	QString name;
+	QString direction; ///< input / output / inout / interface
+	QString width;     ///< 例如 "[7:0]"；未写为空
+};
+
+struct WireUpInstance {
+	QString instanceName;
+	QString moduleName;
+	/// 子模块定义文件：新建端口要写进这里；解析不到时为空。
+	QString definitionFile;
+	int instanceLine = 0;
+	QVector<WireUpPort> ports;
+};
+
+struct WireUpScope {
+	QString parentModule;
+	/// 父模块定义文件：`wire` 与两侧连接都写在它里面。
+	QString parentFile;
+	QVector<WireUpInstance> instances;
+	QStringList warnings;
+
+	bool isValid() const { return !parentModule.isEmpty() && !parentFile.isEmpty(); }
+	int instanceIndex(const QString &instanceName) const;
+};
+
+/// 收集一个模块的接线范围。
+/// currentFile/currentText 传入当前编辑器内容：未保存或尚未进索引的文件也要能接线。
+WireUpScope buildWireUpScope(const QString &parentModule,
+	const project::ProjectIndex &index, const QString &currentFile, const QString &currentText);
+
+} // namespace svedit::diagram

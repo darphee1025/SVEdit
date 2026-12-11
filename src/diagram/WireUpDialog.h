@@ -1,14 +1,15 @@
-// 接线对话框：在一个模块的模块图里把两个子实例的端口连起来。
+// 接线对话框：在一个模块里把两个子实例的端口连起来。
 //
-// 三处入口（画布右键 / 大纲 / 项目层次 / 代码）都落到同一个对话框：
+// 四处入口（画布右键 / 大纲 / 项目层次 / 代码）都落到同一个对话框：
 //   * 画布/大纲/层次/代码右键时能确定起点，就预填；
-//   * 定不了起点时（例如在大纲模块名上右键），对话框里让用户自己选源实例。
+//   * 定不了起点时（例如在大纲模块名上右键），对话框里让用户自己选源实例；
+//   * 数据来自 WireUpScope（项目索引 + HDL 解析），不依赖模块图窗口是否打开。
 // 目标没有该端口时由用户决定新建还是改接同名端口；多跳用「＋ 再接一阶」串起来。
 //
 // 只负责收集用户意图；写回由 WireUpPlan + MainWindow 完成。
 #pragma once
 
-#include "diagram/ModuleGraph.h"
+#include "diagram/WireUpScope.h"
 #include "settings/AppSettings.h"
 
 #include <QDialog>
@@ -26,7 +27,7 @@ namespace svedit::diagram {
 
 class WireSchematic;
 
-/// 一次接线请求（对话框的输出）。下标都是 graph.blocks 的下标。
+/// 一次接线请求（对话框的输出）。下标都是 WireUpScope::instances 的下标。
 struct WireUpRequest {
 	int fromBlock = -1;
 	/// 源形式端口名；空 = 在源模块新建端口（模块级接线）。
@@ -44,7 +45,7 @@ class WireUpDialog : public QDialog {
 
 public:
 	/// sourceBlock/sourcePort 可以留空（-1 / 空串）：对话框里让用户选起点。
-	WireUpDialog(const ModuleGraph &graph, int sourceBlock, const QString &sourcePort,
+	WireUpDialog(const WireUpScope &scope, int sourceBlock, const QString &sourcePort,
 		const AppSettings &settings, QWidget *parent = nullptr);
 
 	/// 已确认的请求列表（单跳时长度为 1）。
@@ -72,7 +73,7 @@ private:
 	int sourceBlockIndex() const;
 	QString sourcePortName() const;
 
-	const ModuleGraph &m_graph;
+	const WireUpScope &m_scope;
 	AppSettings m_settings;
 	int m_pinnedSourceBlock = -1;
 	QString m_pinnedSourcePort;

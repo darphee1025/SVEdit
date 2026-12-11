@@ -32,9 +32,9 @@ QString directionLabel(const QString &direction) {
 	return QStringLiteral("未知");
 }
 
-int portIndexInBlock(const BlockInfo &block, const QString &name) {
-	for (int i = 0; i < block.ports.size(); ++i) {
-		if (block.ports.at(i).name == name)
+int portIndexInInstance(const WireUpInstance &instance, const QString &name) {
+	for (int i = 0; i < instance.ports.size(); ++i) {
+		if (instance.ports.at(i).name == name)
 			return i;
 	}
 	return -1;
@@ -42,12 +42,12 @@ int portIndexInBlock(const BlockInfo &block, const QString &name) {
 
 } // namespace
 
-WireUpDialog::WireUpDialog(const ModuleGraph &graph, int sourceBlock,
+WireUpDialog::WireUpDialog(const WireUpScope &scope, int sourceBlock,
 	const QString &sourcePort, const AppSettings &settings, QWidget *parent)
-	: QDialog(parent), m_graph(graph), m_settings(settings),
+	: QDialog(parent), m_scope(scope), m_settings(settings),
 	  m_pinnedSourceBlock(sourceBlock), m_pinnedSourcePort(sourcePort) {
 	setObjectName(QStringLiteral("wireUpDialog"));
-	setWindowTitle(QStringLiteral("接线 · %1").arg(graph.moduleName));
+	setWindowTitle(QStringLiteral("接线 · %1").arg(scope.parentModule));
 	setModal(true);
 
 	const Theme &theme = themeById(settings.theme);
@@ -87,7 +87,7 @@ WireUpDialog::WireUpDialog(const ModuleGraph &graph, int sourceBlock,
 	layout->addWidget(m_sourceLabel);
 
 	// ---- 示意区 ----
-	auto *schematicBox = new QGroupBox(QStringLiteral("模块图示意"), this);
+	auto *schematicBox = new QGroupBox(QStringLiteral("接线示意"), this);
 	auto *schematicLayout = new QVBoxLayout(schematicBox);
 	schematicLayout->setContentsMargins(8, 6, 8, 6);
 	m_schematic = new WireSchematic(schematicBox);
@@ -103,9 +103,10 @@ WireUpDialog::WireUpDialog(const ModuleGraph &graph, int sourceBlock,
 	sourceLayout->setSpacing(6);
 	m_source = new QComboBox(sourceBox);
 	m_source->setObjectName(QStringLiteral("wireSourceInstance"));
-	for (int i = 0; i < m_graph.blocks.size(); ++i) {
-		const BlockInfo &block = m_graph.blocks.at(i);
-		m_source->addItem(QStringLiteral("%1（%2）").arg(block.instanceName, block.moduleName), i);
+	for (int i = 0; i < m_scope.instances.size(); ++i) {
+		const WireUpInstance &instance = m_scope.instances.at(i);
+		m_source->addItem(QStringLiteral("%1（%2）")
+			.arg(instance.instanceName, instance.moduleName), i);
 	}
 	if (m_pinnedSourceBlock >= 0) {
 		const int index = m_source->findData(m_pinnedSourceBlock);
@@ -247,15 +248,15 @@ QString WireUpDialog::sourcePortName() const {
 void WireUpDialog::rebuildSourcePorts() {
 	m_sourcePorts->clear();
 	const int blockIndex = sourceBlockIndex();
-	if (blockIndex < 0 || blockIndex >= m_graph.blocks.size())
+	if (blockIndex < 0 || blockIndex >= m_scope.instances.size())
 		return;
-	const BlockInfo &block = m_graph.blocks.at(blockIndex);
+	const WireUpInstance &instance = m_scope.instances.at(blockIndex);
 	// 第一项：模块级（新建端口）
 	auto *createItem = new QListWidgetItem(QStringLiteral("＋ 新建端口（模块级接线）"));
 	createItem->setData(Qt::UserRole, QString());
 	m_sourcePorts->addItem(createItem);
 	int selectRow = 0;
-	for (const PortInfo &port : block.ports) {
+	for (const WireUpPort &port : instance.ports) {
 		QString text = QStringLiteral("%1 · %2").arg(port.name, directionLabel(port.direction));
 		if (!port.width.isEmpty())
 			text += QStringLiteral(" %1").arg(port.width);
@@ -268,27 +269,26 @@ void WireUpDialog::rebuildSourcePorts() {
 	m_sourcePorts->setCurrentRow(selectRow);
 	m_sourcePorts->setEnabled(m_pinnedSourcePort.isEmpty());
 	if (!m_pinnedSourcePort.isEmpty()) {
+		const int pinned = portIndexInInstance(instance, m_pinnedSourcePort);
 		m_sourceLabel->setText(QStringLiteral("<b>%1</b> · <b>%2</b> · %3")
-			.arg(block.instanceName, m_pinnedSourcePort,
-				directionLabel(portIndexInBlock(block, m_pinnedSourcePort) >= 0
-					? block.ports.at(portIndexInBlock(block, m_pinnedSourcePort)).direction
-					: QString())));
+			.arg(instance.instanceName, m_pinnedSourcePort,
+				directionLabel(pinned >= 0 ? instance.ports.at(pinned).direction : QString())));
 	} else {
 		m_sourceLabel->setText(QStringLiteral("<b>%1</b> 内选择两个子实例的端口")
-			.arg(m_graph.moduleName));
+			.arg(m_scope.parentModule));
 	}
 }
 
 QString WireUpDialog::sourceDirection() const {
 	const int blockIndex = sourceBlockIndex();
-	if (blockIndex < 0 || blockIndex >= m_graph.blocks.size())
+	if (blockIndex < 0 || blockIndex >= m_scope.instances.size())
 		return QString();
 	const QString portName = sourcePortName();
 	if (portName.isEmpty())
 		return m_newPortDirection->currentData().toString();
-	const BlockInfo &block = m_graph.blocks.at(blockIndex);
-	const int index = portIndexInBlock(block, portName);
-	return index >= 0 ? block.ports.at(index).direction : QString();
+	const WireUpInstance &instance = m_scope.instances.at(blockIndex);
+	const int index = portIndexInInstance(instance, portName);
+	return index >= 0 ? instance.ports.at(index).direction : QString();
 }
 
 QString WireUpDialog::newSourcePortDirection() const {
@@ -299,11 +299,11 @@ QString WireUpDialog::newSourcePortDirection() const {
 
 QString WireUpDialog::targetDirection(const QString &port) const {
 	const int blockIndex = m_target->currentData().toInt();
-	if (blockIndex < 0 || blockIndex >= m_graph.blocks.size())
+	if (blockIndex < 0 || blockIndex >= m_scope.instances.size())
 		return QString();
-	const BlockInfo &block = m_graph.blocks.at(blockIndex);
-	const int index = portIndexInBlock(block, port);
-	return index >= 0 ? block.ports.at(index).direction : QString();
+	const WireUpInstance &instance = m_scope.instances.at(blockIndex);
+	const int index = portIndexInInstance(instance, port);
+	return index >= 0 ? instance.ports.at(index).direction : QString();
 }
 
 QString WireUpDialog::newPortNameText() const {
@@ -320,12 +320,12 @@ void WireUpDialog::rebuildTargetInstances() {
 	{
 		const QSignalBlocker blocker(m_target);
 		m_target->clear();
-		for (int i = 0; i < m_graph.blocks.size(); ++i) {
+		for (int i = 0; i < m_scope.instances.size(); ++i) {
 			if (i == sourceIndex)
 				continue;
-			const BlockInfo &block = m_graph.blocks.at(i);
+			const WireUpInstance &instance = m_scope.instances.at(i);
 			m_target->addItem(QStringLiteral("%1（%2）")
-				.arg(block.instanceName, block.moduleName), i);
+				.arg(instance.instanceName, instance.moduleName), i);
 		}
 		const int restored = m_target->findData(previous);
 		if (restored >= 0)
@@ -336,15 +336,15 @@ void WireUpDialog::rebuildTargetInstances() {
 void WireUpDialog::rebuildTargetPorts() {
 	m_ports->clear();
 	const int blockIndex = m_target->currentData().toInt();
-	if (blockIndex < 0 || blockIndex >= m_graph.blocks.size())
+	if (blockIndex < 0 || blockIndex >= m_scope.instances.size())
 		return;
-	const BlockInfo &block = m_graph.blocks.at(blockIndex);
+	const WireUpInstance &instance = m_scope.instances.at(blockIndex);
 	const QString wanted = newPortNameText();
 	auto *createItem = new QListWidgetItem(
 		QStringLiteral("＋ 新建输入端口 %1").arg(wanted));
 	createItem->setData(Qt::UserRole, QString());
 	m_ports->addItem(createItem);
-	for (const PortInfo &port : block.ports) {
+	for (const WireUpPort &port : instance.ports) {
 		const bool sameName = !wanted.isEmpty() && port.name == wanted;
 		QString text = QStringLiteral("%1 · %2").arg(port.name, directionLabel(port.direction));
 		if (!port.width.isEmpty())
@@ -378,9 +378,9 @@ void WireUpDialog::updateSchematic() {
 		return;
 	const WireUpRequest request = currentRequest();
 	const auto endpointName = [this](int block) {
-		if (block < 0 || block >= m_graph.blocks.size())
+		if (block < 0 || block >= m_scope.instances.size())
 			return QStringLiteral("?");
-		const BlockInfo &info = m_graph.blocks.at(block);
+		const WireUpInstance &info = m_scope.instances.at(block);
 		return info.instanceName.isEmpty() ? info.moduleName : info.instanceName;
 	};
 	SchematicModel model;
@@ -442,8 +442,8 @@ void WireUpDialog::appendHop() {
 	}
 	m_requests.append(currentRequest());
 	const WireUpRequest &last = m_requests.last();
-	const QString targetName = last.toBlock >= 0 && last.toBlock < m_graph.blocks.size()
-		? m_graph.blocks.at(last.toBlock).instanceName : QString();
+	const QString targetName = last.toBlock >= 0 && last.toBlock < m_scope.instances.size()
+		? m_scope.instances.at(last.toBlock).instanceName : QString();
 	m_hops->addItem(QStringLiteral("%1 → %2.%3")
 		.arg(last.fromPort.isEmpty() ? QStringLiteral("（新端口）") : last.fromPort,
 			targetName,

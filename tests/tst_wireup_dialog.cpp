@@ -1,5 +1,4 @@
 // 接线对话框：目标列表、新建/同名选项、请求内容与方向选择。纯控件级，用 offscreen 平台。
-#include "diagram/ModuleGraph.h"
 #include "diagram/WireUpDialog.h"
 
 #include <QComboBox>
@@ -15,43 +14,43 @@ using namespace svedit::diagram;
 
 namespace {
 
-ModuleGraph sampleGraph() {
-	ModuleGraph graph;
-	graph.moduleName = QStringLiteral("top");
-	graph.file = QStringLiteral("/tmp/top.sv");
+WireUpScope sampleScope() {
+	WireUpScope scope;
+	scope.parentModule = QStringLiteral("top");
+	scope.parentFile = QStringLiteral("/tmp/top.sv");
 
-	BlockInfo a;
+	WireUpInstance a;
 	a.instanceName = QStringLiteral("u_a");
 	a.moduleName = QStringLiteral("m_a");
-	a.file = QStringLiteral("/tmp/a.sv");
-	PortInfo aOut;
+	a.definitionFile = QStringLiteral("/tmp/a.sv");
+	WireUpPort aOut;
 	aOut.name = QStringLiteral("dout");
 	aOut.direction = QStringLiteral("output");
 	aOut.width = QStringLiteral("[7:0]");
 	a.ports.append(aOut);
-	graph.blocks.append(a);
+	scope.instances.append(a);
 
-	BlockInfo b;
+	WireUpInstance b;
 	b.instanceName = QStringLiteral("u_b");
 	b.moduleName = QStringLiteral("m_b");
-	b.file = QStringLiteral("/tmp/b.sv");
-	PortInfo bIn;
+	b.definitionFile = QStringLiteral("/tmp/b.sv");
+	WireUpPort bIn;
 	bIn.name = QStringLiteral("din");
 	bIn.direction = QStringLiteral("input");
 	b.ports.append(bIn);
-	PortInfo bSame;
+	WireUpPort bSame;
 	bSame.name = QStringLiteral("dout");
 	bSame.direction = QStringLiteral("input");
 	b.ports.append(bSame);
-	graph.blocks.append(b);
+	scope.instances.append(b);
 
-	BlockInfo c;
+	WireUpInstance c;
 	c.instanceName = QStringLiteral("u_c");
 	c.moduleName = QStringLiteral("m_c");
-	c.file = QStringLiteral("/tmp/c.sv");
-	graph.blocks.append(c);
+	c.definitionFile = QStringLiteral("/tmp/c.sv");
+	scope.instances.append(c);
 
-	return graph;
+	return scope;
 }
 
 AppSettings settings() {
@@ -67,8 +66,8 @@ class TestWireUpDialog : public QObject {
 private slots:
 	// 目标下拉列出除源以外的全部实例
 	void targetListsOtherBlocks() {
-		const ModuleGraph graph = sampleGraph();
-		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		const WireUpScope scope = sampleScope();
+		WireUpDialog dialog(scope, 0, QStringLiteral("dout"), settings());
 		auto *combo = dialog.findChild<QComboBox *>(QStringLiteral("wireTargetInstance"));
 		QVERIFY(combo);
 		QCOMPARE(combo->count(), 2);
@@ -76,8 +75,8 @@ private slots:
 
 	// 端口列表第一行是「新建」，其后是已有端口，并标出同名
 	void portListStartsWithCreateAndMarksSameName() {
-		const ModuleGraph graph = sampleGraph();
-		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		const WireUpScope scope = sampleScope();
+		WireUpDialog dialog(scope, 0, QStringLiteral("dout"), settings());
 		auto *list = dialog.findChild<QListWidget *>(QStringLiteral("wireTargetPorts"));
 		QVERIFY(list);
 		QCOMPARE(list->count(), 3); // 新建 + din + dout
@@ -92,8 +91,8 @@ private slots:
 
 	// 选「新建」时 toPort 为空、带新端口名；选已有端口时 toPort 就是它
 	void requestReflectsSelection() {
-		const ModuleGraph graph = sampleGraph();
-		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		const WireUpScope scope = sampleScope();
+		WireUpDialog dialog(scope, 0, QStringLiteral("dout"), settings());
 		auto *list = dialog.findChild<QListWidget *>(QStringLiteral("wireTargetPorts"));
 		QVERIFY(list);
 		list->setCurrentRow(0);
@@ -106,8 +105,8 @@ private slots:
 
 	// 已有端口：toPort 等于所选端口名，newPortName 为空
 	void existingPortRequest() {
-		const ModuleGraph graph = sampleGraph();
-		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		const WireUpScope scope = sampleScope();
+		WireUpDialog dialog(scope, 0, QStringLiteral("dout"), settings());
 		auto *list = dialog.findChild<QListWidget *>(QStringLiteral("wireTargetPorts"));
 		QVERIFY(list);
 		// 找到 din 那一行
@@ -127,8 +126,8 @@ private slots:
 
 	// 模块级接线：出现方向下拉，默认输出侧
 	void moduleLevelHasDirectionChoice() {
-		const ModuleGraph graph = sampleGraph();
-		WireUpDialog dialog(graph, 0, QString(), settings());
+		const WireUpScope scope = sampleScope();
+		WireUpDialog dialog(scope, 0, QString(), settings());
 		QCOMPARE(dialog.newSourcePortDirectionForTest(), QStringLiteral("output"));
 		dialog.confirmForTest();
 		const QVector<WireUpRequest> requests = dialog.requests();
@@ -139,8 +138,8 @@ private slots:
 
 	// 未预填起点（大纲模块名/代码模块名入口）：源实例可选，选完能得到请求
 	void unpinnedSourceLetsUserPick() {
-		const ModuleGraph graph = sampleGraph();
-		WireUpDialog dialog(graph, -1, QString(), settings());
+		const WireUpScope scope = sampleScope();
+		WireUpDialog dialog(scope, -1, QString(), settings());
 		auto *source = dialog.findChild<QComboBox *>(QStringLiteral("wireSourceInstance"));
 		auto *sourcePorts = dialog.findChild<QListWidget *>(QStringLiteral("wireSourcePorts"));
 		QVERIFY(source);
@@ -166,8 +165,8 @@ private slots:
 
 	// 预填起点时源实例锁定，源端口列表禁用（画布/层次右键入口）
 	void pinnedSourceIsLocked() {
-		const ModuleGraph graph = sampleGraph();
-		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		const WireUpScope scope = sampleScope();
+		WireUpDialog dialog(scope, 0, QStringLiteral("dout"), settings());
 		auto *source = dialog.findChild<QComboBox *>(QStringLiteral("wireSourceInstance"));
 		auto *sourcePorts = dialog.findChild<QListWidget *>(QStringLiteral("wireSourcePorts"));
 		QVERIFY(source);
@@ -181,9 +180,9 @@ private slots:
 	// 「新端口方向」只管源端新建的端口：源端口已存在时整行收起，别留个点了没用的下拉
 	// （实窗里它原来挂在「目标」组，看着像在设目标端新端口的方向，实际被忽略）。
 	void newPortDirectionRowOnlyForNewSourcePort() {
-		const ModuleGraph graph = sampleGraph();
+		const WireUpScope scope = sampleScope();
 
-		WireUpDialog newSource(graph, 0, QString(), settings());
+		WireUpDialog newSource(scope, 0, QString(), settings());
 		auto *direction = newSource.findChild<QComboBox *>(
 			QStringLiteral("wireNewPortDirection"));
 		QVERIFY(direction);
@@ -191,7 +190,7 @@ private slots:
 			"源端口是「＋ 新建端口」时必须能选方向");
 		QCOMPARE(direction->currentData().toString(), QStringLiteral("output"));
 
-		WireUpDialog existingPort(graph, 0, QStringLiteral("dout"), settings());
+		WireUpDialog existingPort(scope, 0, QStringLiteral("dout"), settings());
 		auto *hidden = existingPort.findChild<QComboBox *>(
 			QStringLiteral("wireNewPortDirection"));
 		QVERIFY(hidden);
@@ -204,8 +203,8 @@ private slots:
 		const QString path = qEnvironmentVariable("SVEDIT_WIREUP_PNG");
 		if (path.isEmpty())
 			QSKIP("未指定 SVEDIT_WIREUP_PNG");
-		const ModuleGraph graph = sampleGraph();
-		WireUpDialog dialog(graph, 0, QStringLiteral("dout"), settings());
+		const WireUpScope scope = sampleScope();
+		WireUpDialog dialog(scope, 0, QStringLiteral("dout"), settings());
 		dialog.show();
 		QTest::qWait(120);
 		auto *label = dialog.findChild<QLabel *>(QStringLiteral("wireSource"));

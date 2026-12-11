@@ -6,6 +6,7 @@
 #include <QElapsedTimer>
 #include "app/CompareRules.h"
 #include "diagram/WireUpPlan.h"
+#include "diagram/WireUpScope.h"
 #include "analysis/SignalJump.h"
 #include "analysis/SignalNavigation.h"
 #include "analysis/SignalTrace.h"
@@ -295,15 +296,16 @@ private slots:
 	void drawModuleDiagramForSymbol(const QString &symbol, int position);
 	void openModuleDiagramInGroup(const QString &moduleName, const QString &definitionFile,
 		int definitionLine, const QString &contextPath, bool fromInstance, QTabWidget *group);
-	/// 跨模块接线：在模块图上右键后弹出接线对话框，确认后走「预览并应用」。
+	/// 跨模块接线：按结构数据（项目索引 + HDL 解析）弹出接线对话框，
+	/// 确认后走「预览并应用」。不依赖模块图窗口，也不为它开页签。
 	/// sourcePort 为空表示模块级接线（先在源模块加端口）。
-	void showWireUpDialog(diagram::ModuleDiagramWindow *window, int block,
+	void showWireUpDialog(const diagram::WireUpScope &scope, int block,
 		const QString &sourcePort);
+	/// 当前编辑器里的原文，供接线取文本（未保存的内容也要算数）。
+	diagram::WireUpScope wireUpScopeFor(const QString &parentModule);
 	/// 把接线计划应用到编辑器（每个文件一次撤销）；成功返回 true。
 	bool applyWirePlan(const QVector<diagram::WireEdit> &edits);
-	/// 取（必要时打开）指定模块的模块图窗口；失败返回 nullptr。
-	diagram::ModuleDiagramWindow *ensureModuleDiagramWindow(const QString &moduleName);
-	/// 在 parentModule 的模块图里把这个实例（以及可选端口）当起点接线。
+	/// 在 parentModule 里把这个实例（以及可选端口）当起点接线。
 	void showWireUpForInstance(const QString &parentModule, const QString &instanceName,
 		const QString &portName = QString());
 	/// 模块自身端口接线：找它的父层实例，转成「在父模块里接这个实例」。

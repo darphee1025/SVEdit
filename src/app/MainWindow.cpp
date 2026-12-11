@@ -7268,11 +7268,22 @@ void MainWindow::openModuleDiagramInGroup(const QString &moduleName, const QStri
 		targetGroup = m_tabs;
 	const QPointer<QTabWidget> groupPointer = targetGroup;
 	m_moduleDiagrams.insert(key, window);
+	// 画布只负责回答「点的是哪个实例」；数据仍旧走项目索引 + 解析。
 	connect(window, &diagram::ModuleDiagramWindow::moduleWireRequested, this,
-		[this, window](int block) { showWireUpDialog(window, block, QString()); });
+		[this, window](int block) {
+			const diagram::ModuleGraph &graph = window->moduleGraph();
+			if (block < 0 || block >= graph.blocks.size())
+				return;
+			showWireUpForInstance(window->moduleName(),
+				graph.blocks.at(block).instanceName);
+		});
 	connect(window, &diagram::ModuleDiagramWindow::portWireRequested, this,
 		[this, window](int block, const QString &port) {
-			showWireUpDialog(window, block, port);
+			const diagram::ModuleGraph &graph = window->moduleGraph();
+			if (block < 0 || block >= graph.blocks.size())
+				return;
+			showWireUpForInstance(window->moduleName(),
+				graph.blocks.at(block).instanceName, port);
 		});
 	connect(window, &diagram::ModuleDiagramWindow::locationActivated, this,
 		[this](const QString &file, int line) { jumpToLocation(file, line); });
@@ -7336,40 +7347,32 @@ void MainWindow::openModuleDiagramInGroup(const QString &moduleName, const QStri
 		onNotice(graph.warnings.first());
 }
 
-diagram::ModuleDiagramWindow *MainWindow::ensureModuleDiagramWindow(const QString &moduleName) {
-	if (moduleName.isEmpty())
-		return nullptr;
-	openModuleDiagramForModule(moduleName, moduleName, false);
-	// openModuleDiagramForModule 会复用已打开的页签；按模块名找回指针。
-	for (auto it = m_moduleDiagrams.begin(); it != m_moduleDiagrams.end(); ++it) {
-		if (!it.value())
-			continue;
-		if (it.value()->moduleName() == moduleName)
-			return it.value().data();
-	}
-	return nullptr;
+diagram::WireUpScope MainWindow::wireUpScopeFor(const QString &parentModule) {
+	// 数据只用项目索引 + HDL 解析：层次树、大纲、模块图都从同一份索引来，
+	// 接线不该反过来依赖某个视图窗口。当前编辑器的原文一并传进去，
+	// 这样未保存的改动（比如刚加了端口还没存）也能参与判断。
+	EditorView *editor = currentEditor();
+	DocumentService *document = currentDocument();
+	const QString currentFile = document ? document->filePath() : QString();
+	const QString currentText = editor ? analysisText(editor->documentText()) : QString();
+	return diagram::buildWireUpScope(parentModule, m_projectIndex, currentFile, currentText);
 }
 
 void MainWindow::showWireUpForInstance(const QString &parentModule,
 	const QString &instanceName, const QString &portName) {
-	diagram::ModuleDiagramWindow *window = ensureModuleDiagramWindow(parentModule);
-	if (!window) {
-		onNotice(QStringLiteral("未找到模块 %1 的模块图").arg(parentModule));
+	const diagram::WireUpScope scope = wireUpScopeFor(parentModule);
+	if (!scope.isValid()) {
+		onNotice(scope.warnings.isEmpty()
+			? QStringLiteral("找不到模块 %1 的定义").arg(parentModule)
+			: scope.warnings.first());
 		return;
 	}
-	const diagram::ModuleGraph &graph = window->moduleGraph();
-	int block = -1;
-	for (int i = 0; i < graph.blocks.size(); ++i) {
-		if (graph.blocks.at(i).instanceName == instanceName) {
-			block = i;
-			break;
-		}
-	}
+	const int block = scope.instanceIndex(instanceName);
 	if (block < 0) {
 		onNotice(QStringLiteral("%1 里找不到实例 %2").arg(parentModule, instanceName));
 		return;
 	}
-	showWireUpDialog(window, block, portName);
+	showWireUpDialog(scope, block, portName);
 }
 
 void MainWindow::showWireUpForModule(const QString &moduleName, const QString &portName) {
@@ -7398,29 +7401,28 @@ void MainWindow::showWireUpForModule(const QString &moduleName, const QString &p
 			break;
 	}
 	if (parentModule.isEmpty() || parentInstance.isEmpty()) {
-		// 没有父实例：退化为在**本模块自己的图**里接线（起点由对话框选）。
-		diagram::ModuleDiagramWindow *window = ensureModuleDiagramWindow(moduleName);
-		if (!window) {
-			onNotice(QStringLiteral("未找到模块 %1 的模块图").arg(moduleName));
+		// 没有父实例：退化为在**本模块自己内部**接线（起点由对话框选）。
+		const diagram::WireUpScope scope = wireUpScopeFor(moduleName);
+		if (!scope.isValid()) {
+			onNotice(scope.warnings.isEmpty()
+				? QStringLiteral("找不到模块 %1 的定义").arg(moduleName)
+				: scope.warnings.first());
 			return;
 		}
-		onNotice(QStringLiteral("%1 在项目层次里没有父实例，改为在它自己的图里接线")
+		onNotice(QStringLiteral("%1 在项目层次里没有父实例，改为在它自己的模块内部接线")
 			.arg(moduleName));
-		showWireUpDialog(window, -1, portName);
+		showWireUpDialog(scope, -1, portName);
 		return;
 	}
 	showWireUpForInstance(parentModule, parentInstance, portName);
 }
 
-void MainWindow::showWireUpDialog(diagram::ModuleDiagramWindow *window, int block,
+void MainWindow::showWireUpDialog(const diagram::WireUpScope &scope, int block,
 	const QString &sourcePort) {
-	if (!window)
-		return;
-	const diagram::ModuleGraph &graph = window->moduleGraph();
 	// block < 0 是合法状态：入口定不了起点（大纲模块行、代码模块名），由对话框里选。
-	if (block >= graph.blocks.size())
+	if (block >= scope.instances.size())
 		return;
-	diagram::WireUpDialog dialog(graph, block, sourcePort, m_settings, this);
+	diagram::WireUpDialog dialog(scope, block, sourcePort, m_settings, this);
 	if (dialog.exec() != QDialog::Accepted)
 		return;
 	const QVector<diagram::WireUpRequest> requests = dialog.requests();
@@ -7450,51 +7452,24 @@ void MainWindow::showWireUpDialog(diagram::ModuleDiagramWindow *window, int bloc
 		return text;
 	};
 
-	// 子模块的**定义文件**要自己解析：BlockInfo.file 是父模块文件（实例所在处），
-	// 不是子模块定义所在处。用项目索引取，回退到当前文件解析。
-	const QString currentFilePath = currentDocument() ? currentDocument()->filePath() : QString();
-	const auto definitionFileFor = [this, &currentFilePath](const QString &moduleName) {
-		QString fallback;
-		for (const project::ProjectIndex::Definition &definition
-			: m_projectIndex.definitions(moduleName)) {
-			if (definition.file.isEmpty())
-				continue;
-			if (!currentFilePath.isEmpty()
-				&& canonicalPath(definition.file) == canonicalPath(currentFilePath))
-				return definition.file;
-			if (fallback.isEmpty())
-				fallback = definition.file;
-		}
-		if (!fallback.isEmpty())
-			return fallback;
-		// 当前文件尚未进索引：就地解析当前文本。
-		if (EditorView *editor = currentEditor()) {
-			const hdl::HdlDocument parsed = hdl::parseHdl(analysisText(editor->documentText()));
-			for (const hdl::HdlUnit &unit : parsed.units) {
-				if (unit.name == moduleName)
-					return currentFilePath;
-			}
-		}
-		return QString();
-	};
-
+	// 定义文件与父文件路径都在建 scope 时按项目索引定了（不再从模块图窗口借）。
 	QVector<diagram::WireHop> hops;
 	for (const diagram::WireUpRequest &request : requests) {
-		if (request.fromBlock < 0 || request.fromBlock >= graph.blocks.size()
-			|| request.toBlock < 0 || request.toBlock >= graph.blocks.size())
+		if (request.fromBlock < 0 || request.fromBlock >= scope.instances.size()
+			|| request.toBlock < 0 || request.toBlock >= scope.instances.size())
 			continue;
-		const diagram::BlockInfo &from = graph.blocks.at(request.fromBlock);
-		const diagram::BlockInfo &to = graph.blocks.at(request.toBlock);
+		const diagram::WireUpInstance &from = scope.instances.at(request.fromBlock);
+		const diagram::WireUpInstance &to = scope.instances.at(request.toBlock);
 		diagram::WireHop hop;
-		hop.parentFile = window->file();
-		hop.parentModule = graph.moduleName;
+		hop.parentFile = scope.parentFile;
+		hop.parentModule = scope.parentModule;
 		hop.fromInstance = from.instanceName;
 		hop.fromModule = from.moduleName;
-		hop.fromModuleFile = definitionFileFor(from.moduleName);
+		hop.fromModuleFile = from.definitionFile;
 		hop.fromPort = request.fromPort;
 		hop.toInstance = to.instanceName;
 		hop.toModule = to.moduleName;
-		hop.toModuleFile = definitionFileFor(to.moduleName);
+		hop.toModuleFile = to.definitionFile;
 		hop.toPort = request.toPort;
 		if (hop.fromPort.isEmpty()) {
 			hop.newFromPort.name = request.newPortName;
@@ -7559,7 +7534,11 @@ void MainWindow::showWireUpDialog(diagram::ModuleDiagramWindow *window, int bloc
 	if (applyWirePlan(plan.edits)) {
 		onNotice(QStringLiteral("接线完成：改了 %1 个文件 %2 处（可 Ctrl+Z 撤销）")
 			.arg(plan.touchedFiles.size()).arg(plan.edits.size()));
-		window->requestRegenerate();
+		// 这个模块的图若正好开着，让它按新的端口/连接重画；没开就不必为它开一个。
+		for (auto it = m_moduleDiagrams.begin(); it != m_moduleDiagrams.end(); ++it) {
+			if (it.value() && it.value()->moduleName() == scope.parentModule)
+				it.value()->requestRegenerate();
+		}
 	}
 }
 
