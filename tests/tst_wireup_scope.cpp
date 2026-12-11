@@ -1,4 +1,5 @@
 // 接线数据源：WireUpScope 只从项目索引 + HDL 解析取数，不需要模块图窗口。
+#include "diagram/WireUpPlan.h"
 #include "diagram/WireUpScope.h"
 #include "project/ProjectIndex.h"
 
@@ -122,6 +123,212 @@ private slots:
 		QCOMPARE(scope.instances.size(), 1);
 		QVERIFY(scope.instances.first().ports.isEmpty());
 		QVERIFY2(!scope.warnings.isEmpty(), "解析不到模块定义时要留一条告警");
+	}
+
+	// 后代实例：路径、深度、各自模块的端口与定义文件都要齐，目标才能挑任意层级
+	void descendantsCarryPathAndPorts() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString topFile = QDir(dir.path()).filePath(QStringLiteral("top.sv"));
+		const QString cFile = QDir(dir.path()).filePath(QStringLiteral("c.sv"));
+		const QString dFile = QDir(dir.path()).filePath(QStringLiteral("d.sv"));
+		QVERIFY(writeFile(topFile, QStringLiteral(
+			"module top(input logic clk);\n  m_c u_c (.clk(clk));\nendmodule\n")));
+		QVERIFY(writeFile(cFile, QStringLiteral(
+			"module m_c(input logic clk, input logic x);\n"
+			"  m_d u_d (.clk(clk), .flag (x));\nendmodule\n")));
+		QVERIFY(writeFile(dFile, QStringLiteral(
+			"module m_d(input logic clk, input logic flag);\nendmodule\n")));
+
+		const project::ProjectIndex index = buildIndex(dir.path(), {topFile, cFile, dFile});
+		const WireUpScope scope = buildWireUpScope(QStringLiteral("top"), index,
+			QString(), QString());
+		QVERIFY(scope.isValid());
+		QCOMPARE(scope.instances.size(), 2); // u_c + 它的子实例 u_d
+
+		const int c = scope.indexForPath({QStringLiteral("u_c")});
+		QVERIFY(c >= 0);
+		QVERIFY(scope.instances.at(c).direct());
+		QVERIFY(scope.instances.at(c).definitionFile.endsWith(QStringLiteral("c.sv")));
+
+		const int d = scope.indexForPath({QStringLiteral("u_c"), QStringLiteral("u_d")});
+		QVERIFY(d >= 0);
+		QVERIFY(!scope.instances.at(d).direct());
+		QCOMPARE(scope.instances.at(d).depth(), 2);
+		QCOMPARE(scope.instances.at(d).pathText(), QStringLiteral("u_c.u_d"));
+		QCOMPARE(scope.instances.at(d).moduleName, QStringLiteral("m_d"));
+		QVERIFY(scope.instances.at(d).definitionFile.endsWith(QStringLiteral("d.sv")));
+		QCOMPARE(scope.instances.at(d).ports.size(), 2);
+		QCOMPARE(scope.instances.at(d).ports.at(1).name, QStringLiteral("flag"));
+		// 源实例只能选直接子实例
+		QCOMPARE(scope.instanceIndex(QStringLiteral("u_d")), -1);
+	}
+
+	// 跨层展开：目标深两层 → 两跳，中间模块拿到一个端口，最后一跳落在目标端口上
+	void crossLevelHopsThreadThroughIntermediateModule() {
+		WireUpScope scope;
+		scope.parentModule = QStringLiteral("top");
+		scope.parentFile = QStringLiteral("/tmp/top.sv");
+
+		WireUpInstance a;
+		a.path = QStringList{QStringLiteral("u_a")};
+		a.instanceName = QStringLiteral("u_a");
+		a.moduleName = QStringLiteral("m_a");
+		a.definitionFile = QStringLiteral("/tmp/a.sv");
+		a.ports.append(WireUpPort{QStringLiteral("dout"), QStringLiteral("output"), QString()});
+		scope.instances.append(a);
+
+		WireUpInstance c;
+		c.path = QStringList{QStringLiteral("u_c")};
+		c.instanceName = QStringLiteral("u_c");
+		c.moduleName = QStringLiteral("m_c");
+		c.definitionFile = QStringLiteral("/tmp/c.sv");
+		scope.instances.append(c);
+
+		WireUpInstance d;
+		d.path = QStringList{QStringLiteral("u_c"), QStringLiteral("u_d")};
+		d.instanceName = QStringLiteral("u_d");
+		d.moduleName = QStringLiteral("m_d");
+		d.definitionFile = QStringLiteral("/tmp/d.sv");
+		d.ports.append(WireUpPort{QStringLiteral("flag"), QStringLiteral("input"), QString()});
+		scope.instances.append(d);
+
+		QString error;
+		const QVector<WireHop> hops = buildWireHops(scope, QStringLiteral("u_a"),
+			QStringLiteral("dout"), {QStringLiteral("u_c"), QStringLiteral("u_d")},
+			QStringLiteral("flag"), QString(), QString(), &error);
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		QCOMPARE(hops.size(), 2);
+
+		// 第一跳：父模块 top 里，u_a.dout → u_c 上新建的端口
+		QCOMPARE(hops.at(0).parentModule, QStringLiteral("top"));
+		QCOMPARE(hops.at(0).fromInstance, QStringLiteral("u_a"));
+		QCOMPARE(hops.at(0).toInstance, QStringLiteral("u_c"));
+		QVERIFY(hops.at(0).toPort.isEmpty());
+		QCOMPARE(hops.at(0).newToPort.name, QStringLiteral("flag"));
+		QCOMPARE(hops.at(0).newToPort.direction, QStringLiteral("input"));
+
+		// 第二跳：父模块变成 m_c，源端是 m_c 自己的端口（fromInstance 为空）
+		QCOMPARE(hops.at(1).parentModule, QStringLiteral("m_c"));
+		QVERIFY(hops.at(1).parentFile.endsWith(QStringLiteral("c.sv")));
+		QVERIFY(hops.at(1).fromInstance.isEmpty());
+		QCOMPARE(hops.at(1).fromPort, QStringLiteral("flag"));
+		QCOMPARE(hops.at(1).toInstance, QStringLiteral("u_d"));
+		QCOMPARE(hops.at(1).toPort, QStringLiteral("flag"));
+	}
+
+	// 同层目标仍然是一跳；同一个实例当目标要报错
+	void sameLevelStaysOneHopAndSelfIsRejected() {
+		WireUpScope scope;
+		scope.parentModule = QStringLiteral("top");
+		scope.parentFile = QStringLiteral("/tmp/top.sv");
+		for (const QString &name : {QStringLiteral("u_a"), QStringLiteral("u_b")}) {
+			WireUpInstance item;
+			item.path = QStringList{name};
+			item.instanceName = name;
+			item.moduleName = QStringLiteral("m_%1").arg(name.right(1));
+			item.definitionFile = QStringLiteral("/tmp/%1.sv").arg(name);
+			item.ports.append(WireUpPort{QStringLiteral("dout"), QStringLiteral("output"), QString()});
+			item.ports.append(WireUpPort{QStringLiteral("din"), QStringLiteral("input"), QString()});
+			scope.instances.append(item);
+		}
+
+		QString error;
+		const QVector<WireHop> single = buildWireHops(scope, QStringLiteral("u_a"),
+			QStringLiteral("dout"), {QStringLiteral("u_b")}, QStringLiteral("din"),
+			QString(), QString(), &error);
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		QCOMPARE(single.size(), 1);
+		QCOMPARE(single.first().toPort, QStringLiteral("din"));
+		QCOMPARE(single.first().parentModule, QStringLiteral("top"));
+
+		const QVector<WireHop> self = buildWireHops(scope, QStringLiteral("u_a"),
+			QStringLiteral("dout"), {QStringLiteral("u_a")}, QStringLiteral("din"),
+			QString(), QString(), &error);
+		QVERIFY(self.isEmpty());
+		QVERIFY(!error.isEmpty());
+	}
+
+	// 端到端：跨层 hop 真的能落成文本——中间模块加端口 + 两侧各一条连接
+	void crossLevelChainProducesEditsInEveryFile() {
+		WireUpScope scope;
+		scope.parentModule = QStringLiteral("top");
+		scope.parentFile = QStringLiteral("top.sv");
+
+		WireUpInstance a;
+		a.path = QStringList{QStringLiteral("u_a")};
+		a.instanceName = QStringLiteral("u_a");
+		a.moduleName = QStringLiteral("m_a");
+		a.definitionFile = QStringLiteral("a.sv");
+		a.ports.append(WireUpPort{QStringLiteral("dout"), QStringLiteral("output"), QString()});
+		scope.instances.append(a);
+
+		WireUpInstance c;
+		c.path = QStringList{QStringLiteral("u_c")};
+		c.instanceName = QStringLiteral("u_c");
+		c.moduleName = QStringLiteral("m_c");
+		c.definitionFile = QStringLiteral("c.sv");
+		scope.instances.append(c);
+
+		WireUpInstance d;
+		d.path = QStringList{QStringLiteral("u_c"), QStringLiteral("u_d")};
+		d.instanceName = QStringLiteral("u_d");
+		d.moduleName = QStringLiteral("m_d");
+		d.definitionFile = QStringLiteral("d.sv");
+		d.ports.append(WireUpPort{QStringLiteral("flag"), QStringLiteral("input"), QString()});
+		scope.instances.append(d);
+
+		QHash<QString, QString> texts;
+		// 源端口刻意还没连：已连的端口接线器只警告不重复添加（改线是另一件事）。
+		texts.insert(QStringLiteral("top.sv"), QStringLiteral(
+			"module top(input logic clk);\n"
+			"  m_a u_a (.clk(clk));\n"
+			"  m_c u_c (.clk(clk));\n"
+			"endmodule\n"));
+		texts.insert(QStringLiteral("a.sv"), QStringLiteral(
+			"module m_a(input logic clk, output logic dout);\nendmodule\n"));
+		texts.insert(QStringLiteral("c.sv"), QStringLiteral(
+			"module m_c(input logic clk);\n"
+			"  m_d u_d (.clk(clk));\nendmodule\n"));
+		texts.insert(QStringLiteral("d.sv"), QStringLiteral(
+			"module m_d(input logic clk, input logic flag);\nendmodule\n"));
+
+		QString error;
+		const QVector<WireHop> hops = buildWireHops(scope, QStringLiteral("u_a"),
+			QStringLiteral("dout"), {QStringLiteral("u_c"), QStringLiteral("u_d")},
+			QStringLiteral("flag"), QString(), QString(), &error);
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		const WirePlan plan = buildWirePlan(hops, texts);
+		QVERIFY2(plan.errors.isEmpty(), qPrintable(plan.errors.join(QStringLiteral("; "))));
+
+		// 每个文件都要改：top（wire + 两条连接）、c（端口表 + wire + 连接）、
+		// a.sv / d.sv 只是被引用，不该被改。
+		QVERIFY(plan.touchedFiles.contains(QStringLiteral("top.sv")));
+		QVERIFY(plan.touchedFiles.contains(QStringLiteral("c.sv")));
+		QVERIFY(!plan.touchedFiles.contains(QStringLiteral("a.sv")));
+		QVERIFY(!plan.touchedFiles.contains(QStringLiteral("d.sv")));
+
+		bool parentWire = false;
+		bool parentFrom = false;
+		bool parentTo = false;
+		bool middlePort = false;
+		bool middleWire = false;
+		bool middleConnect = false;
+		for (const WireEdit &edit : plan.edits) {
+			if (edit.file == QStringLiteral("top.sv")) {
+				parentWire = parentWire || edit.text.contains(QStringLiteral("wire flag;"));
+				parentFrom = parentFrom || edit.text.contains(QStringLiteral(".dout (flag)"));
+				parentTo = parentTo || edit.text.contains(QStringLiteral(".flag (flag)"));
+			} else if (edit.file == QStringLiteral("c.sv")) {
+				middlePort = middlePort || edit.text.contains(QStringLiteral("input logic flag"));
+				middleWire = middleWire || edit.text.contains(QStringLiteral("wire flag;"));
+				middleConnect = middleConnect
+					|| edit.text.contains(QStringLiteral(".flag (flag)"));
+			}
+		}
+		QVERIFY2(parentWire && parentFrom && parentTo, "父层要 wire + 两条连接");
+		QVERIFY2(middlePort, "中间模块要加输入端口");
+		QVERIFY2(middleWire && middleConnect, "中间模块体内要有 wire 与连接");
 	}
 
 	// 父模块都找不到：范围无效，并给出告警而不是返回一个空壳

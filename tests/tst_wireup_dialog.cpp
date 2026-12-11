@@ -7,6 +7,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QTreeWidget>
 #include <QtTest>
 
 using namespace svedit;
@@ -20,6 +21,7 @@ WireUpScope sampleScope() {
 	scope.parentFile = QStringLiteral("/tmp/top.sv");
 
 	WireUpInstance a;
+	a.path = QStringList{QStringLiteral("u_a")};
 	a.instanceName = QStringLiteral("u_a");
 	a.moduleName = QStringLiteral("m_a");
 	a.definitionFile = QStringLiteral("/tmp/a.sv");
@@ -31,6 +33,7 @@ WireUpScope sampleScope() {
 	scope.instances.append(a);
 
 	WireUpInstance b;
+	b.path = QStringList{QStringLiteral("u_b")};
 	b.instanceName = QStringLiteral("u_b");
 	b.moduleName = QStringLiteral("m_b");
 	b.definitionFile = QStringLiteral("/tmp/b.sv");
@@ -45,10 +48,23 @@ WireUpScope sampleScope() {
 	scope.instances.append(b);
 
 	WireUpInstance c;
+	c.path = QStringList{QStringLiteral("u_c")};
 	c.instanceName = QStringLiteral("u_c");
 	c.moduleName = QStringLiteral("m_c");
 	c.definitionFile = QStringLiteral("/tmp/c.sv");
 	scope.instances.append(c);
+
+	// 孙级：u_c 里还例化了 m_d 的 u_d —— 目标要能选到这一层
+	WireUpInstance d;
+	d.path = QStringList{QStringLiteral("u_c"), QStringLiteral("u_d")};
+	d.instanceName = QStringLiteral("u_d");
+	d.moduleName = QStringLiteral("m_d");
+	d.definitionFile = QStringLiteral("/tmp/d.sv");
+	WireUpPort dIn;
+	dIn.name = QStringLiteral("flag");
+	dIn.direction = QStringLiteral("input");
+	d.ports.append(dIn);
+	scope.instances.append(d);
 
 	return scope;
 }
@@ -68,9 +84,14 @@ private slots:
 	void targetListsOtherBlocks() {
 		const WireUpScope scope = sampleScope();
 		WireUpDialog dialog(scope, 0, QStringLiteral("dout"), settings());
-		auto *combo = dialog.findChild<QComboBox *>(QStringLiteral("wireTargetInstance"));
-		QVERIFY(combo);
-		QCOMPARE(combo->count(), 2);
+		auto *tree = dialog.findChild<QTreeWidget *>(QStringLiteral("wireTargetTree"));
+		QVERIFY(tree);
+		// 顶层只剩 u_b / u_c（源 u_a 被排除），u_c 下面挂着孙级 u_d
+		QCOMPARE(tree->topLevelItemCount(), 2);
+		QTreeWidgetItem *uC = tree->topLevelItem(1);
+		QCOMPARE(uC->text(0), QStringLiteral("u_c（m_c）"));
+		QVERIFY2(uC->childCount() == 1, "孙级实例要出现在树里");
+		QCOMPARE(uC->child(0)->text(0), QStringLiteral("u_d（m_d）"));
 	}
 
 	// 端口列表第一行是「新建」，其后是已有端口，并标出同名
@@ -109,6 +130,9 @@ private slots:
 		WireUpDialog dialog(scope, 0, QStringLiteral("dout"), settings());
 		auto *list = dialog.findChild<QListWidget *>(QStringLiteral("wireTargetPorts"));
 		QVERIFY(list);
+		auto *tree = dialog.findChild<QTreeWidget *>(QStringLiteral("wireTargetTree"));
+		QVERIFY(tree);
+		tree->setCurrentItem(tree->topLevelItem(0)); // u_b
 		// 找到 din 那一行
 		int row = -1;
 		for (int i = 1; i < list->count(); ++i) {

@@ -7453,38 +7453,35 @@ void MainWindow::showWireUpDialog(const diagram::WireUpScope &scope, int block,
 	};
 
 	// 定义文件与父文件路径都在建 scope 时按项目索引定了（不再从模块图窗口借）。
+	// 目标可以比源深若干层：buildWireHops 会把它展开成逐层穿过的 hop 链。
 	QVector<diagram::WireHop> hops;
+	QStringList hopErrors;
 	for (const diagram::WireUpRequest &request : requests) {
-		if (request.fromBlock < 0 || request.fromBlock >= scope.instances.size()
-			|| request.toBlock < 0 || request.toBlock >= scope.instances.size())
+		if (request.fromBlock < 0 || request.fromBlock >= scope.instances.size())
 			continue;
-		const diagram::WireUpInstance &from = scope.instances.at(request.fromBlock);
-		const diagram::WireUpInstance &to = scope.instances.at(request.toBlock);
-		diagram::WireHop hop;
-		hop.parentFile = scope.parentFile;
-		hop.parentModule = scope.parentModule;
-		hop.fromInstance = from.instanceName;
-		hop.fromModule = from.moduleName;
-		hop.fromModuleFile = from.definitionFile;
-		hop.fromPort = request.fromPort;
-		hop.toInstance = to.instanceName;
-		hop.toModule = to.moduleName;
-		hop.toModuleFile = to.definitionFile;
-		hop.toPort = request.toPort;
-		if (hop.fromPort.isEmpty()) {
-			hop.newFromPort.name = request.newPortName;
-			hop.newFromPort.direction = request.newSourcePortDirection.isEmpty()
-				? QStringLiteral("output") : request.newSourcePortDirection;
+		QString error;
+		const QVector<diagram::WireHop> chain = diagram::buildWireHops(scope,
+			scope.instances.at(request.fromBlock).instanceName, request.fromPort,
+			request.toPath, request.toPort, request.newPortName,
+			request.newSourcePortDirection, &error);
+		if (chain.isEmpty()) {
+			if (!error.isEmpty())
+				hopErrors.append(error);
+			continue;
 		}
-		if (hop.toPort.isEmpty())
-			hop.newToPort.name = request.newPortName;
-		hops.append(hop);
-		// 三份原文都要取：父文件、源模块定义、目标模块定义。
-		// 之前漏了这一步，planHop 会以「缺少父文件内容」直接失败。
-		for (const QString &path : {hop.parentFile, hop.fromModuleFile, hop.toModuleFile}) {
-			if (!path.isEmpty())
-				textFor(path);
+		for (const diagram::WireHop &hop : chain) {
+			hops.append(hop);
+			// 每一跳的三份原文都要取：父文件、源模块定义、目标模块定义。
+			for (const QString &path : {hop.parentFile, hop.fromModuleFile, hop.toModuleFile}) {
+				if (!path.isEmpty())
+					textFor(path);
+			}
 		}
+	}
+	if (!hopErrors.isEmpty()) {
+		QMessageBox::warning(this, QStringLiteral("无法接线"),
+			hopErrors.join(QLatin1Char('\n')));
+		return;
 	}
 	if (hops.isEmpty()) {
 		onNotice(QStringLiteral("没有可应用的接线"));

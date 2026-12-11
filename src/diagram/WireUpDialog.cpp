@@ -13,6 +13,7 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -103,8 +104,11 @@ WireUpDialog::WireUpDialog(const WireUpScope &scope, int sourceBlock,
 	sourceLayout->setSpacing(6);
 	m_source = new QComboBox(sourceBox);
 	m_source->setObjectName(QStringLiteral("wireSourceInstance"));
+	// 源实例只能是父模块的直接子实例：一条 wire 挂在父模块里，起点得是它的实例。
 	for (int i = 0; i < m_scope.instances.size(); ++i) {
 		const WireUpInstance &instance = m_scope.instances.at(i);
+		if (!instance.direct())
+			continue;
 		m_source->addItem(QStringLiteral("%1（%2）")
 			.arg(instance.instanceName, instance.moduleName), i);
 	}
@@ -139,8 +143,16 @@ WireUpDialog::WireUpDialog(const WireUpScope &scope, int sourceBlock,
 	auto *targetLayout = new QFormLayout(targetBox);
 	targetLayout->setContentsMargins(8, 6, 8, 6);
 	targetLayout->setSpacing(6);
-	m_target = new QComboBox(targetBox);
-	m_target->setObjectName(QStringLiteral("wireTargetInstance"));
+	// 目标可以从任意层级挑：父模块下面的整棵子树都列出来，缩进表示深度。
+	m_target = new QTreeWidget(targetBox);
+	m_target->setObjectName(QStringLiteral("wireTargetTree"));
+	m_target->setHeaderHidden(true);
+	m_target->setRootIsDecorated(true);
+	m_target->setSelectionMode(QAbstractItemView::SingleSelection);
+	m_target->setMinimumHeight(96);
+	m_target->setMaximumHeight(160);
+	m_target->setToolTip(QStringLiteral(
+		"可以选任意层级的实例；穿过中间模块时会自动为它加一个端口"));
 	targetLayout->addRow(QStringLiteral("目标实例"), m_target);
 	m_ports = new QListWidget(targetBox);
 	m_ports->setObjectName(QStringLiteral("wireTargetPorts"));
@@ -192,7 +204,7 @@ WireUpDialog::WireUpDialog(const WireUpScope &scope, int sourceBlock,
 		updateSchematic();
 		updateWarning();
 	});
-	connect(m_target, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] {
+	connect(m_target, &QTreeWidget::currentItemChanged, this, [this] {
 		rebuildTargetPorts();
 		updateSchematic();
 		updateWarning();
@@ -274,7 +286,7 @@ void WireUpDialog::rebuildSourcePorts() {
 			.arg(instance.instanceName, m_pinnedSourcePort,
 				directionLabel(pinned >= 0 ? instance.ports.at(pinned).direction : QString())));
 	} else {
-		m_sourceLabel->setText(QStringLiteral("<b>%1</b> 内选择两个子实例的端口")
+		m_sourceLabel->setText(QStringLiteral("<b>%1</b> 内选择起点与目标端口")
 			.arg(m_scope.parentModule));
 	}
 }
@@ -298,7 +310,7 @@ QString WireUpDialog::newSourcePortDirection() const {
 }
 
 QString WireUpDialog::targetDirection(const QString &port) const {
-	const int blockIndex = m_target->currentData().toInt();
+	const int blockIndex = targetIndex();
 	if (blockIndex < 0 || blockIndex >= m_scope.instances.size())
 		return QString();
 	const WireUpInstance &instance = m_scope.instances.at(blockIndex);
@@ -316,26 +328,57 @@ QString WireUpDialog::newPortNameText() const {
 
 void WireUpDialog::rebuildTargetInstances() {
 	const int sourceIndex = sourceBlockIndex();
-	const int previous = m_target->currentData().toInt();
-	{
-		const QSignalBlocker blocker(m_target);
-		m_target->clear();
-		for (int i = 0; i < m_scope.instances.size(); ++i) {
-			if (i == sourceIndex)
-				continue;
-			const WireUpInstance &instance = m_scope.instances.at(i);
-			m_target->addItem(QStringLiteral("%1（%2）")
-				.arg(instance.instanceName, instance.moduleName), i);
-		}
-		const int restored = m_target->findData(previous);
-		if (restored >= 0)
-			m_target->setCurrentIndex(restored);
+	const QStringList previous = targetPath();
+	m_target->clear();
+	const QStringList sourcePath
+		= (sourceIndex >= 0 && sourceIndex < m_scope.instances.size())
+		? m_scope.instances.at(sourceIndex).path : QStringList();
+	QHash<QString, QTreeWidgetItem *> byPath;
+	QTreeWidgetItem *wanted = nullptr;
+	for (int i = 0; i < m_scope.instances.size(); ++i) {
+		const WireUpInstance &instance = m_scope.instances.at(i);
+		// 源实例连它整个子树都不能当目标：一条 wire 只能连父模块的两个不同分支。
+		if (!sourcePath.isEmpty()
+			&& instance.path.mid(0, sourcePath.size()) == sourcePath)
+			continue;
+		const QString label = QStringLiteral("%1（%2）")
+			.arg(instance.instanceName, instance.moduleName);
+		QTreeWidgetItem *parent = instance.depth() > 1
+			? byPath.value(instance.parentPath().join(QLatin1Char('.')), nullptr)
+			: nullptr;
+		QTreeWidgetItem *item = parent
+			? new QTreeWidgetItem(parent, QStringList{label})
+			: new QTreeWidgetItem(m_target, QStringList{label});
+		item->setData(0, Qt::UserRole, i);
+		item->setData(0, Qt::UserRole + 1, instance.path);
+		byPath.insert(instance.pathText(), item);
+		if (!previous.isEmpty() && instance.path == previous)
+			wanted = item;
 	}
+	m_target->expandAll();
+	if (wanted)
+		m_target->setCurrentItem(wanted);
+	else if (m_target->topLevelItemCount() > 0)
+		m_target->setCurrentItem(m_target->topLevelItem(0));
+}
+
+int WireUpDialog::targetIndex() const {
+	if (!m_target)
+		return -1;
+	const QTreeWidgetItem *item = m_target->currentItem();
+	return item ? item->data(0, Qt::UserRole).toInt() : -1;
+}
+
+QStringList WireUpDialog::targetPath() const {
+	if (!m_target)
+		return QStringList();
+	const QTreeWidgetItem *item = m_target->currentItem();
+	return item ? item->data(0, Qt::UserRole + 1).toStringList() : QStringList();
 }
 
 void WireUpDialog::rebuildTargetPorts() {
 	m_ports->clear();
-	const int blockIndex = m_target->currentData().toInt();
+	const int blockIndex = targetIndex();
 	if (blockIndex < 0 || blockIndex >= m_scope.instances.size())
 		return;
 	const WireUpInstance &instance = m_scope.instances.at(blockIndex);
@@ -364,7 +407,8 @@ WireUpRequest WireUpDialog::currentRequest() const {
 	WireUpRequest request;
 	request.fromBlock = sourceBlockIndex();
 	request.fromPort = sourcePortName();
-	request.toBlock = m_target->currentData().toInt();
+	request.toBlock = targetIndex();
+	request.toPath = targetPath();
 	if (m_ports->currentItem())
 		request.toPort = m_ports->currentItem()->data(Qt::UserRole).toString();
 	if (request.toPort.isEmpty() || request.fromPort.isEmpty())
@@ -446,7 +490,7 @@ void WireUpDialog::appendHop() {
 		? m_scope.instances.at(last.toBlock).instanceName : QString();
 	m_hops->addItem(QStringLiteral("%1 → %2.%3")
 		.arg(last.fromPort.isEmpty() ? QStringLiteral("（新端口）") : last.fromPort,
-			targetName,
+			last.toPath.isEmpty() ? targetName : last.toPath.join(QLatin1Char('.')),
 			last.toPort.isEmpty() ? last.newPortName : last.toPort));
 	m_summary->setText(QStringLiteral("已加入 %1 阶；再点「预览并应用」提交")
 		.arg(m_requests.size()));

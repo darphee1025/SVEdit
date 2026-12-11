@@ -19,12 +19,20 @@ struct WireUpPort {
 };
 
 struct WireUpInstance {
-	QString instanceName;
+	/// 从父模块往下的实例名路径；直接子实例的长度为 1。
+	QStringList path;
+	QString instanceName;   ///< path.last()
 	QString moduleName;
 	/// 子模块定义文件：新建端口要写进这里；解析不到时为空。
 	QString definitionFile;
 	int instanceLine = 0;
 	QVector<WireUpPort> ports;
+
+	int depth() const { return path.size(); }
+	bool direct() const { return path.size() == 1; }
+	QString pathText() const { return path.join(QLatin1Char('.')); }
+	/// 上一层实例（depth 1 时为空）。
+	QStringList parentPath() const { return path.mid(0, path.size() - 1); }
 };
 
 struct WireUpScope {
@@ -35,7 +43,12 @@ struct WireUpScope {
 	QStringList warnings;
 
 	bool isValid() const { return !parentModule.isEmpty() && !parentFile.isEmpty(); }
+	/// 直接子实例里按实例名找（源实例只能选这一层）。
 	int instanceIndex(const QString &instanceName) const;
+	/// 任意层级实例按路径找。
+	int indexForPath(const QStringList &path) const;
+	/// 该路径前缀对应的实例（用于取上一层的模块定义文件）。
+	int indexForParentOf(const WireUpInstance &instance) const;
 };
 
 /// 收集一个模块的接线范围。

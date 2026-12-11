@@ -1,5 +1,7 @@
 #include "diagram/WireUpPlan.h"
 
+#include "diagram/WireUpScope.h"
+
 #include <QFileInfo>
 #include <QRegularExpression>
 
@@ -156,7 +158,8 @@ bool planHop(const WireHop &hop, const QString &parentText, const QString &fromM
 	}
 	const hdl::HdlInstance *fromInstance = findInstance(*parent, hop.fromInstance);
 	const hdl::HdlInstance *toInstance = findInstance(*parent, hop.toInstance);
-	if (!fromInstance) {
+	// fromInstance 为空是跨层接线的中间跳：源端是父模块自己的端口，没有实例可找。
+	if (!hop.fromInstance.isEmpty() && !fromInstance) {
 		plan->errors.append(QStringLiteral("父模块 %1 里找不到实例 %2")
 			.arg(hop.parentModule, hop.fromInstance));
 		return false;
@@ -170,7 +173,27 @@ bool planHop(const WireHop &hop, const QString &parentText, const QString &fromM
 	// ---- 源端端口：已有则用，没有则写进源模块定义 ----
 	hdl::HdlPort fromPort = hop.newFromPort;
 	QString fromPortName = hop.fromPort;
-	if (fromPortName.isEmpty()) {
+	if (hop.fromInstance.isEmpty()) {
+		// 跨层接线的中间跳：源端是**父模块自己的端口**（上一跳刚给它加的），
+		// 不需要在父模块里再连一个实例，只把目标实例接到这个端口上。
+		const int index = portIndexIn(*parent, hop.fromPort);
+		if (index >= 0) {
+			fromPort = parent->ports.at(index);
+		} else {
+			// 上一跳刚给这个模块安排了端口，但文本还没写（同一份原文里看不到）：
+			// 与 toPort 的处理一致，从 pendingPorts 认它。
+			const QString key = hop.parentFile + QLatin1Char('|') + hop.fromPort;
+			if (!plan->pendingPorts.contains(key)) {
+				plan->errors.append(QStringLiteral("模块 %1 没有端口 %2（跨层接线的中间端口未建立）")
+					.arg(hop.parentModule, hop.fromPort));
+				return false;
+			}
+			fromPort = hdl::HdlPort();
+			fromPort.name = hop.fromPort;
+			fromPort.direction = plan->pendingPorts.value(key);
+		}
+		fromPortName = hop.fromPort;
+	} else if (fromPortName.isEmpty()) {
 		if (fromPort.name.isEmpty()) {
 			plan->errors.append(QStringLiteral("缺少源端新端口定义"));
 			return false;
@@ -236,12 +259,14 @@ bool planHop(const WireHop &hop, const QString &parentText, const QString &fromM
 	// ---- 方向校验：两端都必须在模块定义里存在，且方向相反 ----
 	const QString fromDirection = fromPort.direction;
 	const QString toDirection = toPort.direction;
-	if (!fromDirection.isEmpty() && !toDirection.isEmpty()
+	// 模块端口（跨层中间跳）驱动子实例的同向端口是正常写法，不算「两处驱动」。
+	if (!hop.fromInstance.isEmpty() && !fromDirection.isEmpty() && !toDirection.isEmpty()
 		&& fromDirection == toDirection) {
 		plan->warnings.append(QStringLiteral("两侧端口方向相同（都是 %1）："
 			"连接后同一网络被两处驱动或两处悬空，请确认")
 			.arg(fromDirection));
-	} else if (fromDirection == QLatin1String("input")) {
+	} else if (!hop.fromInstance.isEmpty() && fromDirection == QLatin1String("input")) {
+		// 模块端口那条不适用：在它的模块体内它就是驱动方。
 		plan->warnings.append(QStringLiteral("源端口 %1.%2 是 input：接线后由对端驱动它")
 			.arg(hop.fromModule, fromPortName));
 	}
@@ -300,8 +325,9 @@ bool planHop(const WireHop &hop, const QString &parentText, const QString &fromM
 			QStringLiteral("%1 声明 wire").arg(hop.parentModule), 0});
 	}
 
-	if (!addInstanceConnection(parentText, *parent, hop.fromInstance, fromPortName, netName,
-		hop.parentFile, QStringLiteral("%1 增连").arg(hop.fromInstance), plan))
+	if (!hop.fromInstance.isEmpty()
+		&& !addInstanceConnection(parentText, *parent, hop.fromInstance, fromPortName, netName,
+			hop.parentFile, QStringLiteral("%1 增连").arg(hop.fromInstance), plan))
 		return false;
 	if (!addInstanceConnection(parentText, *parent, hop.toInstance, toPortName, netName,
 		hop.parentFile, QStringLiteral("%1 增连").arg(hop.toInstance), plan))
@@ -312,6 +338,122 @@ bool planHop(const WireHop &hop, const QString &parentText, const QString &fromM
 			plan->touchedFiles.append(edit.file);
 	}
 	return true;
+}
+
+QVector<WireHop> buildWireHops(const WireUpScope &scope, const QString &fromInstance,
+	const QString &fromPort, const QStringList &toPath, const QString &toPort,
+	const QString &newPortName, const QString &newSourcePortDirection, QString *error) {
+	const auto fail = [error](const QString &message) {
+		if (error)
+			*error = message;
+		return QVector<WireHop>();
+	};
+	if (!scope.isValid())
+		return fail(QStringLiteral("接线范围无效：找不到模块定义"));
+	if (toPath.isEmpty())
+		return fail(QStringLiteral("没有选择目标实例"));
+	const int sourceIndex = scope.instanceIndex(fromInstance);
+	if (sourceIndex < 0)
+		return fail(QStringLiteral("%1 里找不到实例 %2").arg(scope.parentModule, fromInstance));
+	const int targetIndex = scope.indexForPath(toPath);
+	if (targetIndex < 0)
+		return fail(QStringLiteral("层次里找不到 %1").arg(toPath.join(QLatin1Char('.'))));
+	if (toPath.size() == 1 && toPath.first() == fromInstance)
+		return fail(QStringLiteral("起点与目标不能是同一个实例"));
+
+	const WireUpInstance &source = scope.instances.at(sourceIndex);
+	const WireUpInstance &target = scope.instances.at(targetIndex);
+	// 深一层的端口名：目标端新端口用调用方给的名字（空 = 沿用源端口名）。
+	const QString leafPortName = toPort.isEmpty()
+		? (newPortName.trimmed().isEmpty() ? fromPort : newPortName.trimmed())
+		: toPort;
+	const QString netName = leafPortName.isEmpty() ? fromPort : leafPortName;
+
+	// 信号穿过的中间端口方向沿用**目标端口方向**：往下送就是 input，往回抽就是 output。
+	QString leafDirection;
+	if (!toPort.isEmpty()) {
+		for (const WireUpPort &port : target.ports) {
+			if (port.name == toPort) {
+				leafDirection = port.direction;
+				break;
+			}
+		}
+	}
+	if (leafDirection.isEmpty()) {
+		// 目标端要新建端口：方向由源端反向推导（与同层接线的规则一致）。
+		QString sourceDirection;
+		if (fromPort.isEmpty()) {
+			sourceDirection = newSourcePortDirection.isEmpty()
+				? QStringLiteral("output") : newSourcePortDirection;
+		} else {
+			for (const WireUpPort &port : source.ports) {
+				if (port.name == fromPort) {
+					sourceDirection = port.direction;
+					break;
+				}
+			}
+		}
+		leafDirection = sourceDirection == QLatin1String("input")
+			? QStringLiteral("output") : QStringLiteral("input");
+	}
+
+	QVector<WireHop> hops;
+	QString previousPort = fromPort;
+	for (int level = 0; level < toPath.size(); ++level) {
+		const QStringList nodePath = toPath.mid(0, level + 1);
+		const int nodeIndex = scope.indexForPath(nodePath);
+		if (nodeIndex < 0)
+			return fail(QStringLiteral("层次里找不到 %1").arg(nodePath.join(QLatin1Char('.'))));
+		const WireUpInstance &node = scope.instances.at(nodeIndex);
+		const bool last = (level + 1 == toPath.size());
+
+		WireHop hop;
+		if (level == 0) {
+			hop.parentFile = scope.parentFile;
+			hop.parentModule = scope.parentModule;
+			hop.fromInstance = source.instanceName;
+			hop.fromModule = source.moduleName;
+			hop.fromModuleFile = source.definitionFile;
+		} else {
+			const int parentIndex = scope.indexForParentOf(node);
+			if (parentIndex < 0)
+				return fail(QStringLiteral("层次里找不到 %1 的父实例")
+					.arg(node.pathText()));
+			const WireUpInstance &above = scope.instances.at(parentIndex);
+			hop.parentFile = above.definitionFile;
+			hop.parentModule = above.moduleName;
+			hop.fromInstance = QString();
+			hop.fromModule = above.moduleName;
+			hop.fromModuleFile = above.definitionFile;
+		}
+		hop.fromPort = previousPort;
+		hop.toInstance = node.instanceName;
+		hop.toModule = node.moduleName;
+		hop.toModuleFile = node.definitionFile;
+		hop.netName = netName;
+		if (last) {
+			hop.toPort = toPort;
+			if (toPort.isEmpty()) {
+				hop.newToPort.name = leafPortName;
+				hop.newToPort.direction = leafDirection;
+			}
+		} else {
+			// 中间层：给这个模块加一个端口（名字沿用网名），再在自己体内把它接到下一层。
+			hop.toPort = QString();
+			hop.newToPort.name = netName;
+			hop.newToPort.direction = leafDirection;
+			previousPort = netName;
+		}
+		if (level == 0 && fromPort.isEmpty()) {
+			hop.newFromPort.name = leafPortName;
+			hop.newFromPort.direction = newSourcePortDirection.isEmpty()
+				? QStringLiteral("output") : newSourcePortDirection;
+		}
+		hops.append(hop);
+	}
+	if (error)
+		error->clear();
+	return hops;
 }
 
 WirePlan buildWirePlan(const QVector<WireHop> &hops,

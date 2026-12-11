@@ -18,6 +18,8 @@
 
 namespace svedit::diagram {
 
+class WireUpScope;
+
 /// 一次「起 → 止」接线。
 struct WireHop {
 	// ---- 父模块（两侧实例所在的那个模块）----
@@ -26,7 +28,8 @@ struct WireHop {
 	QString netName;             ///< 连接用的父层网名（空 = 用端口名）
 
 	// ---- 源端实例 ----
-	QString fromInstance;        ///< 父模块里的实例名
+	/// 父模块里的实例名；**空表示源端是父模块自己的端口**（跨层接线的中间跳）。
+	QString fromInstance;
 	QString fromPort;            ///< 该实例上的形式端口名；空表示要新建
 	QString fromModule;          ///< 源实例的模块类型名
 	QString fromModuleFile;      ///< 源模块定义文件（新建端口时写这里）
@@ -73,5 +76,15 @@ bool planHop(const WireHop &hop, const QString &parentText, const QString &fromM
 /// 把多条 hop 合成一份计划：按文件合并，offset 降序排序。
 WirePlan buildWirePlan(const QVector<WireHop> &hops,
 	const QHash<QString, QString> &textByFile);
+
+/// 把「源实例端口 → 任意层级目标端口」展开成逐跳 hop。
+/// 目标深 n 层就产生 n 跳：第 i 跳在 path[0..i-1] 那个模块体里，往 path[i] 上接；
+/// 非最后一跳的 toPort 是**该中间模块新建的端口**，方向沿用目标端口方向（信号穿过的
+/// 每一级都要一个能收发的端口）。
+/// 找不到目标、目标不在 scope 里、或源实例不存在时返回空表并把原因写进 error。
+QVector<WireHop> buildWireHops(const WireUpScope &scope, const QString &fromInstance,
+	const QString &fromPort, const QStringList &toPath, const QString &toPort,
+	const QString &newPortName, const QString &newSourcePortDirection,
+	QString *error = nullptr);
 
 } // namespace svedit::diagram

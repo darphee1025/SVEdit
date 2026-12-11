@@ -21,6 +21,7 @@ class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QTreeWidget;
 class QPushButton;
 
 namespace svedit::diagram {
@@ -34,6 +35,8 @@ struct WireUpRequest {
 	QString fromPort;
 	int toBlock = -1;
 	QString toPort;
+	/// 目标的层次路径（父模块以下）；长度为 1 就是同层兄弟。
+	QStringList toPath;
 	/// 新建端口用的名字（fromPort 或 toPort 为空时有效）。
 	QString newPortName;
 	/// 模块级接线时新源端口的方向；端口级为空。
@@ -72,6 +75,9 @@ private:
 	QString newPortNameText() const;
 	int sourceBlockIndex() const;
 	QString sourcePortName() const;
+	/// 目标树里当前选中的实例下标（scope.instances 的下标）；没选为 -1。
+	int targetIndex() const;
+	QStringList targetPath() const;
 
 	const WireUpScope &m_scope;
 	AppSettings m_settings;
@@ -83,7 +89,7 @@ private:
 	QLabel *m_sourceLabel = nullptr;
 	QComboBox *m_source = nullptr;
 	QListWidget *m_sourcePorts = nullptr;
-	QComboBox *m_target = nullptr;
+	QTreeWidget *m_target = nullptr;
 	QListWidget *m_ports = nullptr;
 	QLineEdit *m_newPortName = nullptr;
 	QComboBox *m_newPortDirection = nullptr;

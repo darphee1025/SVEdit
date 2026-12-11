@@ -6,6 +6,8 @@
 #include <QFileInfo>
 #include <QHash>
 
+#include <functional>
+
 namespace svedit::diagram {
 namespace {
 
@@ -78,10 +80,24 @@ private:
 
 int WireUpScope::instanceIndex(const QString &instanceName) const {
 	for (int i = 0; i < instances.size(); ++i) {
-		if (instances.at(i).instanceName == instanceName)
+		if (instances.at(i).direct() && instances.at(i).instanceName == instanceName)
 			return i;
 	}
 	return -1;
+}
+
+int WireUpScope::indexForPath(const QStringList &path) const {
+	if (path.isEmpty())
+		return -1;
+	for (int i = 0; i < instances.size(); ++i) {
+		if (instances.at(i).path == path)
+			return i;
+	}
+	return -1;
+}
+
+int WireUpScope::indexForParentOf(const WireUpInstance &instance) const {
+	return indexForPath(instance.parentPath());
 }
 
 WireUpScope buildWireUpScope(const QString &parentModule,
@@ -125,47 +141,76 @@ WireUpScope buildWireUpScope(const QString &parentModule,
 		return scope;
 	}
 
-	for (const hdl::HdlInstance &instance : parent->instances) {
-		WireUpInstance item;
-		item.instanceName = instance.instanceName;
-		item.moduleName = instance.moduleName;
-		item.instanceLine = instance.line;
-
-		// 子模块定义文件：写端口表要写进定义处，不是父文件。
+	// 子模块定义文件：写端口表要写进定义处，不是父文件。索引优先，当前文件兜底。
+	const auto definitionFileOf = [&](const QString &moduleName) {
+		QString selected;
 		QString fallback;
 		for (const project::ProjectIndex::Definition &definition
-			: index.definitions(instance.moduleName)) {
+			: index.definitions(moduleName)) {
 			if (definition.file.isEmpty())
 				continue;
 			if (!currentFile.isEmpty() && samePath(definition.file, currentFile)) {
-				item.definitionFile = definition.file;
+				selected = definition.file;
 				break;
 			}
 			if (fallback.isEmpty())
 				fallback = definition.file;
 		}
-		if (item.definitionFile.isEmpty())
-			item.definitionFile = fallback;
-		if (item.definitionFile.isEmpty() && !currentFile.isEmpty()
-			&& !currentText.isNull()) {
+		if (selected.isEmpty())
+			selected = fallback;
+		if (selected.isEmpty() && !currentFile.isEmpty() && !currentText.isNull()) {
 			const hdl::HdlDocument document = hdl::parseHdl(currentText);
-			if (findUnit(document, instance.moduleName))
-				item.definitionFile = currentFile;
+			if (findUnit(document, moduleName))
+				selected = currentFile;
 		}
+		return selected;
+	};
 
-		if (const hdl::HdlUnit *unit = parser.unit(item.definitionFile, instance.moduleName)) {
-			for (const hdl::HdlPort &port : unit->ports) {
-				WireUpPort out;
-				out.name = port.name;
-				out.direction = port.direction;
-				out.width = port.width;
-				item.ports.append(out);
+	// 沿层次往下展开：目标可以挑任意层级，所以要有后代；深度与节点数都设上限，
+	// 避免超大设计把对话框拖死。剪掉时留一条告警，不静默少列。
+	constexpr int kMaxDepth = 6;
+	constexpr int kMaxNodes = 400;
+	bool truncated = false;
+
+	std::function<void(const hdl::HdlUnit &, const QStringList &)> expand =
+		[&](const hdl::HdlUnit &unit, const QStringList &prefix) {
+			for (const hdl::HdlInstance &instance : unit.instances) {
+				if (scope.instances.size() >= kMaxNodes) {
+					truncated = true;
+					return;
+				}
+				WireUpInstance item;
+				item.path = prefix;
+				item.path.append(instance.instanceName);
+				item.instanceName = instance.instanceName;
+				item.moduleName = instance.moduleName;
+				item.instanceLine = instance.line;
+				item.definitionFile = definitionFileOf(instance.moduleName);
+
+				const hdl::HdlUnit *child = parser.unit(item.definitionFile, item.moduleName);
+				if (child) {
+					for (const hdl::HdlPort &port : child->ports) {
+						WireUpPort out;
+						out.name = port.name;
+						out.direction = port.direction;
+						out.width = port.width;
+						item.ports.append(out);
+					}
+				} else {
+					scope.warnings.append(QStringLiteral("实例 %1 的模块 %2 没有找到定义，端口未知")
+						.arg(item.pathText(), instance.moduleName));
+				}
+				scope.instances.append(item);
+				if (child && item.depth() < kMaxDepth)
+					expand(*child, item.path);
+				if (truncated)
+					return;
 			}
-		} else {
-			scope.warnings.append(QStringLiteral("实例 %1 的模块 %2 没有找到定义，端口未知")
-				.arg(instance.instanceName, instance.moduleName));
-		}
-		scope.instances.append(item);
+		};
+	expand(*parent, QStringList());
+	if (truncated) {
+		scope.warnings.append(QStringLiteral("子实例过多或过深，只展开到 %1 层 / %2 个实例")
+			.arg(kMaxDepth).arg(kMaxNodes));
 	}
 	return scope;
 }
