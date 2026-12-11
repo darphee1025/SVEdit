@@ -24,6 +24,7 @@
 #include "hdl/HdlKeywordSets.h"
 #include "input/CandidatePopup.h"
 #include "input/ImeRouting.h"
+#include "lint/BuiltinLint.h"
 #include "resources/BundledFont.h"
 #include "resources/SystemFonts.h"
 
@@ -211,6 +212,21 @@ DumpPalette dumpPalette(const EditorThemeColors &colors)
 	palette.oddBack = blendColour(colors.background, QColor(0x8b, 0x5c, 0xf6),
 		dark ? 0.24 : 0.09);
 	return palette;
+}
+
+/// UTF-8 首字节对应的序列长度；续字节或非法首字节按 1 算，保证不会越界。
+int utf8SequenceLength(char lead)
+{
+	const unsigned char byte = static_cast<unsigned char>(lead);
+	if (byte < 0x80)
+		return 1;
+	if ((byte & 0xE0) == 0xC0)
+		return 2;
+	if ((byte & 0xF0) == 0xE0)
+		return 3;
+	if ((byte & 0xF8) == 0xF0)
+		return 4;
+	return 1;
 }
 
 } // namespace
@@ -2626,6 +2642,7 @@ QVector<issues::Issue> EditorView::diagnosticIssues() {
 		found.append(item);
 	}
 	found += m_syntaxIssues;
+	found += m_charsetIssues;
 	found += m_hdlIssues;
 	found += m_preprocessIssues;
 	if (m_markImplicitNets) {
@@ -2649,6 +2666,7 @@ QSet<QString> EditorView::diagnosticOrigins() const {
 	if (lang::isHdl(m_languageKey) && m_semanticAnalyzed) {
 		origins.insert(QStringLiteral("hdl"));
 		origins.insert(QStringLiteral("preprocess"));
+		origins.insert(QStringLiteral("charset"));
 	}
 	if (lang::isHdl(m_languageKey) && m_semanticAnalyzed && m_markImplicitNets)
 		origins.insert(QStringLiteral("implicit"));
@@ -2999,6 +3017,7 @@ void EditorView::highlightDeclaredNames(const QByteArray *rawBytes) {
 	}
 	m_implicitNets.clear();
 	m_syntaxIssues.clear();
+	m_charsetIssues.clear();
 	m_semanticAnalyzed = false;
 	for (int offset = 0; offset < kBeginEndColorCount; ++offset) {
 		const int indicator = kBeginEndIndicatorBase + offset;
@@ -3025,7 +3044,9 @@ void EditorView::highlightDeclaredNames(const QByteArray *rawBytes) {
 	}
 
 	// 语义分析统一用项目预处理后的影子文本（MainWindow 推送）；没有项目/影子过期时退回原文。
-	const QString text = effectiveAnalysisText(QString::fromUtf8(bytes));
+	// rawText 另外供非英文字符扫描的抑制指令定位用（按原文，不受影子替换影响）。
+	const QString rawText = QString::fromUtf8(bytes);
+	const QString text = effectiveAnalysisText(rawText);
 	const auto analyzedDocument = analysisDocument(text);
 	const hdl::HdlDocument &document = *analyzedDocument;
 	m_pendingHdlIssues.clear();
@@ -3145,11 +3166,15 @@ void EditorView::highlightDeclaredNames(const QByteArray *rawBytes) {
 		if (bytes.at(offset) == '\n')
 			rawLineStarts.append(offset + 1);
 	}
-	// 语法错误（未闭合字符串/块注释、括号错配）与括号配色同一次扫描，位置按原文行号报出。
-	auto syntaxIssueAt = [this, &rawLineStarts](int position, const QString &message) {
+	auto lineIndexAt = [&rawLineStarts](int position) {
 		const auto it = std::upper_bound(rawLineStarts.cbegin(), rawLineStarts.cend(),
 			std::max(0, position));
-		const int line = std::max(0, static_cast<int>(it - rawLineStarts.cbegin()) - 1);
+		return std::max(0, static_cast<int>(it - rawLineStarts.cbegin()) - 1);
+	};
+	// 语法错误（未闭合字符串/块注释、括号错配）与括号配色同一次扫描，位置按原文行号报出。
+	auto syntaxIssueAt = [this, &rawLineStarts, &lineIndexAt](int position,
+		const QString &message) {
+		const int line = lineIndexAt(position);
 		issues::Issue issue;
 		issue.file = filePath();
 		issue.line = line;
@@ -3254,6 +3279,13 @@ void EditorView::highlightDeclaredNames(const QByteArray *rawBytes) {
 		send(SCI_INDICATORFILLRANGE, position, 1);
 	};
 	int nextBeginColor = 0;
+	// 非英文字符：只记代码区（注释/字符串提前 continue 掉），按行聚合成一条告警。
+	struct CharsetHit {
+		int line = -1;
+		int position = -1;
+		int count = 0;
+	};
+	QVector<CharsetHit> charsetHits;
 	bool lineComment = false;
 	bool blockComment = false;
 	bool inString = false;
@@ -3325,6 +3357,19 @@ void EditorView::highlightDeclaredNames(const QByteArray *rawBytes) {
 					.arg(QString(QChar::fromLatin1(ch))));
 			}
 			++i;
+			continue;
+		}
+		if (static_cast<unsigned char>(ch) >= 0x80) {
+			// 代码区里的非 ASCII 字符（注释与字符串已在上面跳过）。
+			// 一个字符算一处；按行聚合，位置记首个字符的字节偏移。
+			const int length = std::max(1, std::min(utf8SequenceLength(ch),
+				int(bytes.size()) - i));
+			const int line = lineIndexAt(i);
+			if (charsetHits.isEmpty() || charsetHits.last().line != line)
+				charsetHits.append(CharsetHit{line, i, 1});
+			else
+				++charsetHits.last().count;
+			i += length;
 			continue;
 		}
 		if (isIdentStart(ch)) {
@@ -3410,6 +3455,64 @@ void EditorView::highlightDeclaredNames(const QByteArray *rawBytes) {
 		syntaxIssueAt(stringStart, QStringLiteral("字符串字面量未闭合"));
 	if (blockComment && blockStart >= 0)
 		syntaxIssueAt(blockStart, QStringLiteral("块注释未闭合"));
+	// 非英文字符告警：抑制口径与内置 Lint 一致（逐行 `// svedit lint_off non-ascii`），
+	// 消息与 Lint 的同名规则逐字相同，Lint 结果合并时才能按「位置 + 消息」去重。
+	if (!charsetHits.isEmpty()) {
+		struct CharsetDirective {
+			int line = 0;
+			QString text;
+		};
+		QVector<CharsetDirective> charsetDirectives;
+		int scanned = 0;
+		int directiveLine = 0;
+		int from = 0;
+		while (true) {
+			const int at = rawText.indexOf(QStringLiteral("svedit lint"), from,
+				Qt::CaseInsensitive);
+			if (at < 0)
+				break;
+			from = at + 1;
+			for (int index = scanned; index < at; ++index) {
+				if (rawText.at(index) == QLatin1Char('\n'))
+					++directiveLine;
+			}
+			scanned = at;
+			const int lineStart = rawText.lastIndexOf(QLatin1Char('\n'), at) + 1;
+			int lineEnd = rawText.indexOf(QLatin1Char('\n'), at);
+			if (lineEnd < 0)
+				lineEnd = rawText.size();
+			const QString lineText = rawText.mid(lineStart, lineEnd - lineStart);
+			// 与内置 Lint 一致：指令只在行内第一个 // 之后的注释里生效。
+			const int slash = lineText.indexOf(QStringLiteral("//"));
+			if (slash < 0 || lineStart + slash >= at)
+				continue;
+			charsetDirectives.append(CharsetDirective{directiveLine, lineText});
+		}
+		lint::Suppression suppression;
+		int directiveIndex = 0;
+		for (const CharsetHit &hit : charsetHits) {
+			while (directiveIndex < charsetDirectives.size()
+				&& charsetDirectives.at(directiveIndex).line <= hit.line) {
+				suppression.applyLine(charsetDirectives.at(directiveIndex).text);
+				++directiveIndex;
+			}
+			if (suppression.suppressed(lint::nonAsciiRuleId()))
+				continue;
+			const int length = std::max(1, std::min(utf8SequenceLength(bytes.at(hit.position)),
+				int(bytes.size()) - hit.position));
+			issues::Issue issue;
+			issue.file = filePath();
+			issue.line = hit.line;
+			issue.column = std::max(0, hit.position - rawLineStarts.at(hit.line));
+			issue.severity = issues::Severity::Warning;
+			issue.origin = QStringLiteral("charset");
+			issue.message = lint::nonAsciiMessage(
+				QString::fromUtf8(bytes.constData() + hit.position, length), hit.count)
+				+ lint::ruleSuffix(lint::nonAsciiRuleId());
+			issue.code = QStringLiteral("charset.non-ascii");
+			m_charsetIssues.append(issue);
+		}
+	}
 	m_semanticAnalyzed = true;
 	emit diagnosticsChanged();
 	// 行内提示与竖条同步刷新（overlay 只在有内容时才创建显示）。

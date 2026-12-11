@@ -95,6 +95,16 @@ constexpr int kIgnoredBarMarker = 19;
 // （0=改动脉条[对比视图关闭、宽度 0]、1=行号、2=差异色条、3=折叠）。
 constexpr int kDiffBarMargin = 2;
 constexpr int kDiffTokenIndicator = 14;
+// 单页（合并）视图：删除行（红）与新增行（绿）同屏，token 差异需要两种指示器。
+// 6 此前未被任何语言/面板占用（0/1 是 Scintilla 的历史指示器、7 隐式线网、8 Container、
+// 9 例程名、14 已被双栏对比的 token 差异占用）。
+constexpr int kUnifiedAddedIndicator = 6;
+// 单页视图的页边距（EditorView 只用 0–3）：4=旧/新行号（Scintilla 的文本页边距按行共用
+// 同一段文字，两列数字只能拼在一格里），5=加减号（符号页边距，marker 8/9；25–31 是折叠）。
+constexpr int kUnifiedNumberMargin = 4;
+constexpr int kUnifiedSignMargin = 5;
+constexpr int kUnifiedMinusMarker = 8;
+constexpr int kUnifiedPlusMarker = 9;
 // 对比视图必须保持「显示行 == 文档行」：同步滚动按文档行做差异映射，
 // 一旦某侧折叠，SCI_GETFIRSTVISIBLELINE 会返回显示行，映射全错。只读快照
 // 里的折叠本来也没有意义，直接把折叠栏宽度收成 0（margin 3，见 EditorView）。
@@ -197,6 +207,17 @@ CompareView::CompareView(QWidget *parent)
 	m_orientation = new QComboBox(this);
 	m_orientation->addItem(QStringLiteral("左右分栏"));
 	m_orientation->addItem(QStringLiteral("上下分栏"));
+	m_orientation->addItem(QStringLiteral("单页（合并）"));
+	// 下拉按最长一项钉宽：Qt5 在高 DPI 的 Xft.dpi 下界面字体更宽，默认宽度会把
+	// 「单页（合并）」裁成「单页（合…」（与「共 N 处不同」同一类裁字问题）。
+	// 用 sizeHint（AdjustToContents 会算最长的项并按当前样式加上箭头与内边距），
+	// 自己按文字宽加常数会在 Qt6/高 DPI 下少留箭头那一截。
+	m_orientation->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	// sizeHint 只够「文字 + 箭头」的净宽，样式还留了一圈内边距：再加 16 才不裁字。
+	m_orientation->setMinimumWidth(m_orientation->sizeHint().width() + 16);
+	m_orientation->setToolTip(QStringLiteral(
+		"左右/上下分栏：两侧各一页；单页（合并）：同一页里用 -/+ 行显示差异，"
+		"旧/新行号各一列"));
 	topBar->addWidget(m_orientation);
 	m_syncScroll = new QCheckBox(QStringLiteral("同步滚动"), this);
 	m_syncScroll->setObjectName(QStringLiteral("compareSyncVertical"));
@@ -286,6 +307,8 @@ CompareView::CompareView(QWidget *parent)
 
 	auto *leftPanel = makePanel(&m_leftHeader, &m_left);
 	auto *rightPanel = makePanel(&m_rightHeader, &m_right);
+	m_leftPanel = leftPanel;
+	m_rightPanel = rightPanel;
 	m_splitter->addWidget(leftPanel);
 	m_splitter->addWidget(rightPanel);
 	layout->addWidget(m_splitter, 1);
@@ -336,6 +359,8 @@ void CompareView::setSettings(const AppSettings &settings) {
 	m_settings = settings;
 	applyEditorSettings(m_left, m_leftPath);
 	applyEditorSettings(m_right, m_rightPath);
+	if (m_unified)
+		applyEditorSettings(m_unified, m_leftPath);
 }
 
 void CompareView::applyEditorSettings(EditorView *editor, const QString &path) {
@@ -357,6 +382,11 @@ void CompareView::applyEditorSettings(EditorView *editor, const QString &path) {
 	editor->setChangeHistoryEnabled(false);
 	// 折叠会让显示行与文档行分叉，同步滚动的差异映射随之失效（见 kFoldMargin 注释）。
 	editor->send(SCI_SETMARGINWIDTHN, kFoldMargin, 0);
+	if (m_unified && editor == m_unified) {
+		// 单页合并视图自带旧/新行号两列（页边距 4/5）与加减号列（6），
+		// EditorView 的行号列（页边距 1）让位。
+		editor->setLineNumbersVisible(false);
+	}
 	if (!path.isEmpty()) {
 		const QMap<QString, QString> suffixes = m_settings.languageSuffixes.isEmpty()
 			? lang::defaultSuffixMap() : m_settings.languageSuffixes;
@@ -409,10 +439,15 @@ bool CompareView::setFiles(const QString &leftPath, const QString &rightPath) {
 	setWindowTitle(QStringLiteral("文件对比 — %1 ↔ %2")
 		.arg(QFileInfo(m_leftPath).fileName(), QFileInfo(m_rightPath).fileName()));
 	updateCommentStyle();
+	updateUnifiedHeader();
 	markDifferences();
 	m_left->send(SCI_SETFIRSTVISIBLELINE, 0);
 	m_right->send(SCI_SETFIRSTVISIBLELINE, 0);
-	m_left->setFocus();
+	// 单页模式下左右两栏是隐藏的，焦点要落在合并视图上（否则键盘输入无去处）。
+	if (unifiedActive() && m_unified)
+		m_unified->setFocus();
+	else
+		m_left->setFocus();
 	return true;
 }
 
@@ -434,10 +469,15 @@ void CompareView::setContents(const QString &leftLabel, const QString &leftText,
 	m_rightHeader->setToolTip(rightLabel);
 	setWindowTitle(QStringLiteral("文件对比 — %1 ↔ %2").arg(leftLabel, rightLabel));
 	updateCommentStyle();
+	updateUnifiedHeader();
 	markDifferences();
 	m_left->send(SCI_SETFIRSTVISIBLELINE, 0);
 	m_right->send(SCI_SETFIRSTVISIBLELINE, 0);
-	m_left->setFocus();
+	// 单页模式下左右两栏是隐藏的，焦点要落在合并视图上（否则键盘输入无去处）。
+	if (unifiedActive() && m_unified)
+		m_unified->setFocus();
+	else
+		m_left->setFocus();
 }
 
 void CompareView::setRules(const CompareRules &rules) {
@@ -469,13 +509,20 @@ void CompareView::updateCommentStyle() {
 void CompareView::markDifferences() {
 	const int leftMarker = kDiffLeftMarker;
 	const int rightMarker = kDiffRightMarker;
-	for (EditorView *editor : {m_left, m_right}) {
+	QVector<EditorView *> panels{m_left, m_right};
+	if (m_unified)
+		panels.append(m_unified);
+	for (EditorView *editor : panels) {
+		if (!editor)
+			continue;
 		for (int marker : {kIgnoredBarMarker, leftMarker, rightMarker, kDiffLeftBarMarker,
 				 kDiffRightBarMarker})
 			editor->send(SCI_MARKERDELETEALL, marker);
-		editor->send(SCI_SETINDICATORCURRENT, kDiffTokenIndicator, 0);
-		editor->send(SCI_INDICATORCLEARRANGE, 0,
-			static_cast<int>(editor->send(SCI_GETTEXTLENGTH)));
+		for (int indicator : {kDiffTokenIndicator, kUnifiedAddedIndicator}) {
+			editor->send(SCI_SETINDICATORCURRENT, indicator, 0);
+			editor->send(SCI_INDICATORCLEARRANGE, 0,
+				static_cast<int>(editor->send(SCI_GETTEXTLENGTH)));
+		}
 	}
 
 	const bool dark = themeById(m_settings.theme).editor.background.lightness() < 128;
@@ -491,7 +538,9 @@ void CompareView::markDifferences() {
 	// 「已忽略」灰条：明显弱于红/绿实色条，只说明「这里有注释差异但没计入」。
 	const QColor ignoredBar = dark ? QColor(QStringLiteral("#5f6672"))
 		: QColor(QStringLiteral("#b9bdc6"));
-	for (EditorView *editor : {m_left, m_right}) {
+	for (EditorView *editor : panels) {
+		if (!editor)
+			continue;
 		for (int marker : {leftMarker, rightMarker}) {
 			editor->send(SCI_MARKERDEFINE, marker, SC_MARK_BACKGROUND);
 			editor->send(SCI_MARKERSETBACK, marker,
@@ -521,13 +570,21 @@ void CompareView::markDifferences() {
 		editor->send(SCI_MARKERSETFORE, kIgnoredBarMarker, colour(ignoredBar));
 		editor->send(SCI_MARKERSETBACK, kIgnoredBarMarker, colour(ignoredBar));
 		// D：token 级指示器使用半透明直框，并强制绘制在文字下方。
+		// 单页合并视图里删除行与新增行同屏：14 画删除（红），6 画新增（绿）。
+		const QColor tokenColour = (editor == m_right) ? rightBar : leftBar;
 		editor->send(SCI_INDICSETSTYLE, kDiffTokenIndicator, INDIC_STRAIGHTBOX);
-		editor->send(SCI_INDICSETFORE, kDiffTokenIndicator,
-			colour(editor == m_left ? leftBar : rightBar));
+		editor->send(SCI_INDICSETFORE, kDiffTokenIndicator, colour(tokenColour));
 		editor->send(SCI_INDICSETALPHA, kDiffTokenIndicator, 71);
 		editor->send(SCI_INDICSETOUTLINEALPHA, kDiffTokenIndicator, 0);
 		editor->send(SCI_INDICSETUNDER, kDiffTokenIndicator, 1);
 		editor->send(SCI_SETINDICATORCURRENT, kDiffTokenIndicator, 0);
+		if (editor == m_unified) {
+			editor->send(SCI_INDICSETSTYLE, kUnifiedAddedIndicator, INDIC_STRAIGHTBOX);
+			editor->send(SCI_INDICSETFORE, kUnifiedAddedIndicator, colour(rightBar));
+			editor->send(SCI_INDICSETALPHA, kUnifiedAddedIndicator, 71);
+			editor->send(SCI_INDICSETOUTLINEALPHA, kUnifiedAddedIndicator, 0);
+			editor->send(SCI_INDICSETUNDER, kUnifiedAddedIndicator, 1);
+		}
 	}
 
 	analysis::DiffOptions diffOptions;
@@ -566,6 +623,8 @@ void CompareView::markDifferences() {
 	markChangedTokens();
 	updateHunkNavigation();
 	updateDiffGutter();
+	if (unifiedActive())
+		rebuildUnified(result);
 
 	const bool ignoreWhitespace = diffOptions.ignoreWhitespace;
 	// 被「注释」选项放过的差异不计入处数，只在汇总里报个数，免得以为漏掉了。
@@ -696,6 +755,257 @@ void CompareView::markChangedTokens() {
 	}
 }
 
+bool CompareView::unifiedActive() const {
+	return m_orientation && m_orientation->currentIndex() == 2 && m_unified;
+}
+
+void CompareView::updateUnifiedHeader() {
+	if (!m_unifiedHeader)
+		return;
+	const QString left = m_leftHeader ? m_leftHeader->text() : QString();
+	const QString right = m_rightHeader ? m_rightHeader->text() : QString();
+	m_unifiedHeader->setText(QStringLiteral("单页合并 — %1 ↔ %2").arg(left, right));
+	m_unifiedHeader->setToolTip(QStringLiteral("%1\n%2")
+		.arg(m_leftHeader ? m_leftHeader->toolTip() : QString(),
+			m_rightHeader ? m_rightHeader->toolTip() : QString()));
+}
+
+void CompareView::ensureUnifiedPanel() {
+	if (m_unifiedPanel)
+		return;
+	auto *panel = new QWidget(m_splitter);
+	auto *panelLayout = new QVBoxLayout(panel);
+	panelLayout->setContentsMargins(0, 0, 0, 0);
+	panelLayout->setSpacing(2);
+	m_unifiedHeader = new QLabel(panel);
+	m_unifiedHeader->setObjectName(QStringLiteral("compareUnifiedHeader"));
+	m_unifiedHeader->setFrameShape(QFrame::StyledPanel);
+	m_unifiedHeader->setContentsMargins(6, 3, 6, 3);
+	m_unifiedHeader->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	m_unifiedHeader->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	panelLayout->addWidget(m_unifiedHeader);
+	m_unified = new EditorView(panel);
+	m_unified->setObjectName(QStringLiteral("compareUnifiedEditor"));
+	panelLayout->addWidget(m_unified, 1);
+	m_splitter->addWidget(panel);
+	m_unifiedPanel = panel;
+	applyEditorSettings(m_unified, m_leftPath);
+	m_unified->send(SCI_SETREADONLY, 1);
+	connect(m_unified, &ScintillaEditBase::verticalScrolled, this,
+		[this](int) { updateDiffGutter(); });
+	updateUnifiedHeader();
+	panel->hide();
+}
+
+void CompareView::configureUnifiedMargins(int oldDigits, int newDigits) {
+	if (!m_unified)
+		return;
+	// 文本页边距按 STYLE_LINENUMBER 的字体绘制；宽度直接问内核（SCI_TEXTWIDTH），
+	// 与字号、DPI 无关地精确（EditorView 的行号列也是这么算的）。
+	auto widthFor = [this](const QByteArray &sample) {
+		return static_cast<int>(m_unified->send(SCI_TEXTWIDTH, STYLE_LINENUMBER,
+			reinterpret_cast<sptr_t>(sample.constData())));
+	};
+	const QByteArray digit = QByteArray(oldDigits, '9') + ' ' + QByteArray(newDigits, '9');
+	const int numberWidth = widthFor(digit) + 10;
+	const int signWidth = widthFor(QByteArrayLiteral("+")) + 9;
+	m_unified->send(SCI_SETMARGINS, 6);
+	m_unified->send(SCI_SETMARGINTYPEN, kUnifiedNumberMargin, SC_MARGIN_RTEXT);
+	m_unified->send(SCI_SETMARGINMASKN, kUnifiedNumberMargin, 0);
+	m_unified->send(SCI_SETMARGINSENSITIVEN, kUnifiedNumberMargin, 0);
+	m_unified->send(SCI_SETMARGINCURSORN, kUnifiedNumberMargin, SC_CURSORARROW);
+	m_unified->send(SCI_SETMARGINWIDTHN, kUnifiedNumberMargin, numberWidth);
+	m_unified->send(SCI_SETMARGINTYPEN, kUnifiedSignMargin, SC_MARGIN_SYMBOL);
+	m_unified->send(SCI_SETMARGINMASKN, kUnifiedSignMargin,
+		(1u << kUnifiedMinusMarker) | (1u << kUnifiedPlusMarker));
+	m_unified->send(SCI_SETMARGINSENSITIVEN, kUnifiedSignMargin, 0);
+	m_unified->send(SCI_SETMARGINCURSORN, kUnifiedSignMargin, SC_CURSORARROW);
+	m_unified->send(SCI_SETMARGINWIDTHN, kUnifiedSignMargin, signWidth);
+}
+
+void CompareView::rebuildUnified(const analysis::LineDiffResult &result) {
+	if (!m_unified)
+		return;
+	const bool dark = themeById(m_settings.theme).editor.background.lightness() < 128;
+	const QColor leftBar = compareSideColor(true, dark);
+	const QColor rightBar = compareSideColor(false, dark);
+	m_unified->send(SCI_MARKERDEFINE, kUnifiedMinusMarker, SC_MARK_MINUS);
+	m_unified->send(SCI_MARKERSETFORE, kUnifiedMinusMarker, colour(leftBar));
+	m_unified->send(SCI_MARKERSETBACK, kUnifiedMinusMarker, colour(leftBar));
+	m_unified->send(SCI_MARKERDEFINE, kUnifiedPlusMarker, SC_MARK_PLUS);
+	m_unified->send(SCI_MARKERSETFORE, kUnifiedPlusMarker, colour(rightBar));
+	m_unified->send(SCI_MARKERSETBACK, kUnifiedPlusMarker, colour(rightBar));
+
+	const QStringList leftLines = m_left->documentText().split(QLatin1Char('\n'));
+	const QStringList rightLines = m_right->documentText().split(QLatin1Char('\n'));
+	int oldDigits = 1;
+	for (int value = std::max(1, int(leftLines.size())); value >= 10; value /= 10)
+		++oldDigits;
+	int newDigits = 1;
+	for (int value = std::max(1, int(rightLines.size())); value >= 10; value /= 10)
+		++newDigits;
+	oldDigits = std::max(2, oldDigits);
+	newDigits = std::max(2, newDigits);
+
+	QStringList rows;
+	QVector<QString> numberTexts;
+	QVector<int> signs; // 0=上下文 1=删除 2=新增 3=@@ 头
+	QVector<bool> ignoredRows;
+	m_unifiedHunkRow = QVector<int>(result.hunks.size(), -1);
+	auto pushRow = [&](const QString &text, const QString &oldText, const QString &newText,
+		int sign, bool ignored) {
+		rows.append(text);
+		numberTexts.append(oldText.rightJustified(oldDigits) + QLatin1Char(' ')
+			+ newText.rightJustified(newDigits));
+		signs.append(sign);
+		ignoredRows.append(ignored);
+	};
+	int i = 0;
+	int j = 0;
+	for (int h = 0; h < result.hunks.size(); ++h) {
+		const analysis::DiffHunk &hunk = result.hunks.at(h);
+		while (i < hunk.leftStart && j < hunk.rightStart) {
+			pushRow(leftLines.value(i), QString::number(i + 1), QString::number(j + 1), 0, false);
+			++i;
+			++j;
+		}
+		m_unifiedHunkRow[h] = rows.size();
+		if (!hunk.ignored) {
+			pushRow(QStringLiteral("@@ -%1,%2 +%3,%4 @@").arg(hunk.leftStart + 1)
+				.arg(hunk.leftCount).arg(hunk.rightStart + 1).arg(hunk.rightCount),
+				QString(), QString(), 3, false);
+		}
+		for (int k = hunk.leftStart;
+			k < hunk.leftStart + hunk.leftCount && k < leftLines.size(); ++k) {
+			const bool skipped = k < result.leftSkipped.size() && result.leftSkipped.at(k);
+			pushRow(leftLines.at(k), QString::number(k + 1), QString(), 1,
+				hunk.ignored || skipped);
+			++i;
+		}
+		for (int k = hunk.rightStart;
+			k < hunk.rightStart + hunk.rightCount && k < rightLines.size(); ++k) {
+			const bool skipped = k < result.rightSkipped.size() && result.rightSkipped.at(k);
+			pushRow(rightLines.at(k), QString(), QString::number(k + 1), 2,
+				hunk.ignored || skipped);
+			++j;
+		}
+	}
+	while (i < leftLines.size() && j < rightLines.size()) {
+		pushRow(leftLines.at(i), QString::number(i + 1), QString::number(j + 1), 0, false);
+		++i;
+		++j;
+	}
+	for (; i < leftLines.size(); ++i)
+		pushRow(leftLines.at(i), QString::number(i + 1), QString(), 0, false);
+	for (; j < rightLines.size(); ++j)
+		pushRow(rightLines.at(j), QString(), QString::number(j + 1), 0, false);
+
+	m_unified->send(SCI_SETREADONLY, 0);
+	m_unified->setDocumentText(rows.join(QLatin1Char('\n')));
+	m_unified->send(SCI_SETREADONLY, 1);
+	// EditorView::setDocumentText 会把「隐式线网」页边距（2，与差异色条同号）宽度收回 0；
+	// 双栏是在 markDifferences 里最后配置它，单页这里换完文本要补回可见色条列。
+	m_unified->send(SCI_SETMARGINWIDTHN, kDiffBarMargin, 7);
+	configureUnifiedMargins(oldDigits, newDigits);
+	const int rowCount = std::min({int(rows.size()),
+		static_cast<int>(m_unified->send(SCI_GETLINECOUNT))});
+	for (int row = 0; row < rowCount; ++row) {
+		const QByteArray numberText = numberTexts.at(row).toUtf8();
+		m_unified->send(SCI_MARGINSETTEXT, row,
+			reinterpret_cast<sptr_t>(numberText.constData()));
+		if (signs.at(row) == 1)
+			m_unified->send(SCI_MARKERADD, row, kUnifiedMinusMarker);
+		else if (signs.at(row) == 2)
+			m_unified->send(SCI_MARKERADD, row, kUnifiedPlusMarker);
+		if (ignoredRows.at(row)) {
+			m_unified->send(SCI_MARKERADD, row, kIgnoredBarMarker);
+		} else if (signs.at(row) == 1) {
+			m_unified->send(SCI_MARKERADD, row, kDiffLeftMarker);
+			m_unified->send(SCI_MARKERADD, row, kDiffLeftBarMarker);
+		} else if (signs.at(row) == 2) {
+			m_unified->send(SCI_MARKERADD, row, kDiffRightMarker);
+			m_unified->send(SCI_MARKERADD, row, kDiffRightBarMarker);
+		}
+	}
+	markUnifiedTokens(result);
+}
+
+void CompareView::markUnifiedTokens(const analysis::LineDiffResult &result) {
+	if (!m_unified)
+		return;
+	const QStringList leftLines = m_left->documentText().split(QLatin1Char('\n'));
+	const QStringList rightLines = m_right->documentText().split(QLatin1Char('\n'));
+	auto lineStartRow = [this](int row) {
+		return static_cast<int>(m_unified->send(SCI_POSITIONFROMLINE,
+			static_cast<uptr_t>(row)));
+	};
+	auto markTokens = [this, &lineStartRow](int row, const QString &text,
+		const QVector<DiffToken> &tokens, const QVector<bool> *flags, int indicator) {
+		if (row < 0 || text.isEmpty())
+			return;
+		const int lineStart = lineStartRow(row);
+		m_unified->send(SCI_SETINDICATORCURRENT, indicator, 0);
+		for (int i = 0; i < tokens.size(); ++i) {
+			if (flags && !flags->at(i))
+				continue;
+			const DiffToken &token = tokens.at(i);
+			const int byteStart = lineStart + text.left(token.start).toUtf8().size();
+			const int byteEnd = lineStart + text.left(token.start + token.length).toUtf8().size();
+			m_unified->send(SCI_INDICATORFILLRANGE, static_cast<uptr_t>(byteStart),
+				byteEnd - byteStart);
+		}
+	};
+	for (int index : m_navHunks) {
+		const analysis::DiffHunk &hunk = m_hunks.at(index);
+		const int base = m_unifiedHunkRow.value(index, -1);
+		if (base < 0)
+			continue;
+		const int firstRow = base + 1; // 跳过 @@ 行
+		QVector<int> leftReal;
+		QVector<int> rightReal;
+		for (int k = hunk.leftStart; k < hunk.leftStart + hunk.leftCount; ++k) {
+			if (k < m_leftSkipped.size() && !m_leftSkipped.at(k))
+				leftReal.append(k);
+		}
+		for (int k = hunk.rightStart; k < hunk.rightStart + hunk.rightCount; ++k) {
+			if (k < m_rightSkipped.size() && !m_rightSkipped.at(k))
+				rightReal.append(k);
+		}
+		const int pairs = std::min(leftReal.size(), rightReal.size());
+		for (int p = 0; p < pairs; ++p) {
+			const int leftLine = leftReal.at(p);
+			const int rightLine = rightReal.at(p);
+			const QString leftText = leftLines.value(leftLine);
+			const QString rightText = rightLines.value(rightLine);
+			const QVector<DiffToken> leftTokens = tokenizeDiffLine(leftText);
+			const QVector<DiffToken> rightTokens = tokenizeDiffLine(rightText);
+			const int leftRow = firstRow + (leftLine - hunk.leftStart);
+			const int rightRow = firstRow + hunk.leftCount + (rightLine - hunk.rightStart);
+			if (leftTokens.size() > 500 || rightTokens.size() > 500) {
+				markTokens(leftRow, leftText, leftTokens, nullptr, kDiffTokenIndicator);
+				markTokens(rightRow, rightText, rightTokens, nullptr, kUnifiedAddedIndicator);
+				continue;
+			}
+			const QPair<QVector<bool>, QVector<bool>> flags =
+				changedTokenFlags(leftTokens, rightTokens);
+			markTokens(leftRow, leftText, leftTokens, &flags.first, kDiffTokenIndicator);
+			markTokens(rightRow, rightText, rightTokens, &flags.second,
+				kUnifiedAddedIndicator);
+		}
+		for (int p = pairs; p < leftReal.size(); ++p) {
+			const int leftLine = leftReal.at(p);
+			markTokens(firstRow + (leftLine - hunk.leftStart), leftLines.value(leftLine),
+				tokenizeDiffLine(leftLines.value(leftLine)), nullptr, kDiffTokenIndicator);
+		}
+		for (int p = pairs; p < rightReal.size(); ++p) {
+			const int rightLine = rightReal.at(p);
+			markTokens(firstRow + hunk.leftCount + (rightLine - hunk.rightStart),
+				rightLines.value(rightLine), tokenizeDiffLine(rightLines.value(rightLine)),
+				nullptr, kUnifiedAddedIndicator);
+		}
+	}
+}
+
 void CompareView::updateHunkNavigation() {
 	const int count = m_navHunks.size();
 	if (m_diffCount) {
@@ -752,6 +1062,13 @@ void CompareView::gotoHunk(int direction) {
 	else
 		m_hunkIndex = (m_hunkIndex + direction + count) % count;
 	const analysis::DiffHunk &hunk = m_hunks.at(m_navHunks.at(m_hunkIndex));
+	if (unifiedActive()) {
+		// 单页合并视图只有一个编辑器：直接滚到该差异块在合并文档里的行。
+		const int row = std::max(0, m_unifiedHunkRow.value(m_navHunks.at(m_hunkIndex), 0) - 2);
+		m_unified->send(SCI_SETFIRSTVISIBLELINE, row);
+		updateHunkNavigation();
+		return;
+	}
 	m_syncing = true;
 	const int leftTarget = std::max(0, hunk.leftStart - 2);
 	const int rightTarget = std::max(0, hunk.rightStart - 2);
@@ -790,6 +1107,8 @@ void CompareView::paintDiffConnectors(QPainter &painter, QWidget *gutter) const 
 	painter.fillRect(gutter->rect(), themeById(m_settings.theme).editor.background);
 	if (!m_splitter || m_hunks.isEmpty() || !m_left || !m_right)
 		return;
+	if (unifiedActive())
+		return; // 单页合并视图没有第二个页面可连接
 	if (m_splitter->orientation() != Qt::Horizontal)
 		return; // 上下分栏时连接带会横穿文本，保留行底色与导航即可
 	painter.save();
@@ -903,7 +1222,7 @@ int CompareView::mapLineToOtherSide(int line, bool fromLeft) const {
 }
 
 void CompareView::syncScroll(EditorView *from, EditorView *to) {
-	if (!m_syncScroll->isChecked() || m_syncing)
+	if (unifiedActive() || !m_syncScroll->isChecked() || m_syncing)
 		return;
 	m_syncing = true;
 	const int line = static_cast<int>(from->send(SCI_GETFIRSTVISIBLELINE));
@@ -912,7 +1231,7 @@ void CompareView::syncScroll(EditorView *from, EditorView *to) {
 }
 
 void CompareView::syncHorizontal(EditorView *from, EditorView *to) {
-	if (!m_syncHorizontal->isChecked() || m_syncing)
+	if (unifiedActive() || !m_syncHorizontal->isChecked() || m_syncing)
 		return;
 	m_syncing = true;
 	const int offset = static_cast<int>(from->send(SCI_GETXOFFSET));
@@ -923,11 +1242,58 @@ void CompareView::syncHorizontal(EditorView *from, EditorView *to) {
 void CompareView::setOrientation(int index) {
 	if (!m_splitter)
 		return;
+	// 单页（合并）：同一页里用 -/+ 行显示差异；双栏的同步滚动/横向同步不再有意义。
+	const bool unified = index == 2;
+	if (unified) {
+		ensureUnifiedPanel();
+		if (m_leftPanel)
+			m_leftPanel->hide();
+		if (m_rightPanel)
+			m_rightPanel->hide();
+		if (m_unifiedPanel)
+			m_unifiedPanel->show();
+		if (m_syncScroll) {
+			m_syncScroll->setEnabled(false);
+			m_syncScroll->setToolTip(QStringLiteral("单页模式下只有一个页面，无需同步滚动"));
+		}
+		if (m_syncHorizontal) {
+			m_syncHorizontal->setEnabled(false);
+			m_syncHorizontal->setToolTip(QStringLiteral("单页模式下只有一个页面，无需横向同步"));
+		}
+		if (m_unified)
+			m_unified->setFocus();
+		// 合并文本、页边距与标记都由 diff 结果派生，立即重建一次。
+		markDifferences();
+		// 子部件顺序是 左栏、右栏、单页；把全部空间明确给第三页（前两页隐藏，尺寸归 0）。
+		const int extent = m_splitter->orientation() == Qt::Horizontal
+			? m_splitter->width() : m_splitter->height();
+		m_splitter->setSizes({0, 0, std::max(1, extent)});
+		updateDiffGutter();
+		return;
+	}
+	if (m_syncScroll) {
+		m_syncScroll->setEnabled(true);
+		m_syncScroll->setToolTip(QStringLiteral(
+			"开启后按差异块对齐两侧的首个可见行：无插入/删除的区域始终显示同一段内容"
+			"（不是把原始行号原样抄给另一侧）"));
+	}
+	if (m_syncHorizontal) {
+		m_syncHorizontal->setEnabled(true);
+		m_syncHorizontal->setToolTip(QStringLiteral(
+			"开启后两侧保持相同的水平滚动位置，长行代码可以逐列对照；"
+			"两侧行宽不同时以内容允许的最大偏移为准"));
+	}
+	if (m_unifiedPanel)
+		m_unifiedPanel->hide();
+	if (m_leftPanel)
+		m_leftPanel->show();
+	if (m_rightPanel)
+		m_rightPanel->show();
 	m_splitter->setOrientation(index == 0 ? Qt::Horizontal : Qt::Vertical);
 	const int extent = m_splitter->orientation() == Qt::Horizontal
 		? m_splitter->width() : m_splitter->height();
 	const int half = std::max(1, extent / 2);
-	m_splitter->setSizes({half, half});
+	m_splitter->setSizes({half, half, 0});
 	updateDiffGutter();
 }
 

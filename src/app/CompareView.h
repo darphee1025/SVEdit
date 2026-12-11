@@ -47,6 +47,14 @@ protected:
 
 private:
 	void applyEditorSettings(EditorView *editor, const QString &path);
+	/// 单页（合并）视图：单页模式首次选中时才创建，双栏模式不占内存/不影响既有布局。
+	void ensureUnifiedPanel();
+	/// 按 diff 结果重建单页合并文本、页边距（旧/新行号 + 加减号）与差异标记。
+	void rebuildUnified(const analysis::LineDiffResult &result);
+	void configureUnifiedMargins(int oldDigits, int newDigits);
+	void markUnifiedTokens(const analysis::LineDiffResult &result);
+	void updateUnifiedHeader();
+	bool unifiedActive() const;
 	/// 两侧文件的注释写法；两边不一致时按不识别处理。
 	void updateCommentStyle();
 	void markDifferences();
@@ -76,6 +84,14 @@ private:
 	EditorView *m_left = nullptr;
 	EditorView *m_right = nullptr;
 	QSplitter *m_splitter = nullptr;
+	QWidget *m_leftPanel = nullptr;
+	QWidget *m_rightPanel = nullptr;
+	/// 单页（合并）模式的面板；首次切到该模式时才创建。
+	QWidget *m_unifiedPanel = nullptr;
+	QLabel *m_unifiedHeader = nullptr;
+	EditorView *m_unified = nullptr;
+	/// 与 m_hunks 同下标：该差异块起点在合并文档里的行号（跳转用）。
+	QVector<int> m_unifiedHunkRow;
 	QLabel *m_leftHeader = nullptr;
 	QLabel *m_rightHeader = nullptr;
 	QLabel *m_summary = nullptr;

@@ -11,6 +11,7 @@
 #include "input/TextInputEdit.h"
 #include "input/TextInputPlainTextEdit.h"
 #include "input/PinyinUserStore.h"
+#include "lint/BuiltinLint.h"
 
 #include <QRegularExpressionValidator>
 #include <QScrollBar>
@@ -2658,6 +2659,100 @@ private slots:
 				unclosedString = true;
 		}
 		QVERIFY(unclosedString);
+	}
+
+	void diagnosticIssuesWarnNonAsciiInCodeOnly() {
+		EditorView view;
+		QString error;
+		QVERIFY2(view.setLanguage(QStringLiteral("systemverilog"), &error), qPrintable(error));
+		view.setFilePath(QStringLiteral("/tmp/charset.sv"));
+		view.setDocumentText(QString::fromUtf8(
+			"module m(input logic b, output logic a);\n"
+			"  // 注释里的中文不报\n"
+			"  string s = \"字符串里的中文不报\";\n"
+			"  assign 甲 = 乙;\n"
+			"  assign ok = b; // svedit lint_off non-ascii\n"
+			"  assign 丙 = b;\n"
+			"endmodule\n"));
+		view.refreshPortHighlight();
+		QVector<svedit::issues::Issue> found;
+		for (const svedit::issues::Issue &issue : view.diagnosticIssues()) {
+			if (issue.origin == QLatin1String("charset"))
+				found.append(issue);
+		}
+		QCOMPARE(found.size(), 1);
+		QCOMPARE(found.first().file, QStringLiteral("/tmp/charset.sv"));
+		QCOMPARE(found.first().line, 3);
+		QCOMPARE(found.first().column, 9);
+		QCOMPARE(found.first().severity, svedit::issues::Severity::Warning);
+		QCOMPARE(found.first().code, QStringLiteral("charset.non-ascii"));
+		// 与内置 Lint 的 non-ascii 规则同一文案，Lint 合并时才能去重。
+		QVERIFY(found.first().message.startsWith(QStringLiteral("代码行包含 2 处非英文字符")));
+		QVERIFY(found.first().message.contains(QStringLiteral("甲")));
+		QVERIFY(found.first().message.endsWith(QStringLiteral("（non-ascii）")));
+		QVERIFY(view.diagnosticOrigins().contains(QStringLiteral("charset")));
+
+		// 注释/字符串不算；恢复指令之后重新报警。
+		view.setDocumentText(QString::fromUtf8(
+			"module m(input logic b, output logic a);\n"
+			"  // 中文注释\n"
+			"  localparam W＝8;\n"
+			"endmodule\n"));
+		view.refreshPortHighlight();
+		found.clear();
+		for (const svedit::issues::Issue &issue : view.diagnosticIssues()) {
+			if (issue.origin == QLatin1String("charset"))
+				found.append(issue);
+		}
+		QCOMPARE(found.size(), 1);
+		QCOMPARE(found.first().line, 2);
+		QCOMPARE(found.first().column, 14);
+		QVERIFY(found.first().message.contains(QStringLiteral("U+FF1D")));
+	}
+
+	// 实时诊断与内置 Lint 的同名规则必须逐字相同：runBuiltinLint 按
+	// 「文件/行/列/档位/消息」去重，文案或字节列差一点就会变成同一行两条。
+	void charsetIssueMatchesBuiltinLintForDedup() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = dir.filePath(QStringLiteral("charset.sv"));
+		const QByteArray content = QString::fromUtf8(
+			"module m(input logic b, output logic a);\n"
+			"  assign 甲 = 乙;\n"
+			"endmodule\n").toUtf8();
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		QCOMPARE(file.write(content), qint64(content.size()));
+		file.close();
+
+		EditorView view;
+		QString error;
+		QVERIFY2(view.setLanguage(QStringLiteral("systemverilog"), &error), qPrintable(error));
+		view.setFilePath(path);
+		view.setDocumentText(QString::fromUtf8(content));
+		view.refreshPortHighlight();
+		svedit::issues::Issue live;
+		bool sawLive = false;
+		for (const svedit::issues::Issue &issue : view.diagnosticIssues()) {
+			if (issue.origin == QLatin1String("charset")) {
+				live = issue;
+				sawLive = true;
+			}
+		}
+		QVERIFY(sawLive);
+		QCOMPARE(live.file, QFileInfo(path).absoluteFilePath());
+		const QVector<svedit::issues::Issue> builtin = svedit::lint::scanBuiltinRules({path});
+		bool matched = false;
+		for (const svedit::issues::Issue &issue : builtin) {
+			if (!issue.message.endsWith(QStringLiteral("（non-ascii）")))
+				continue;
+			matched = true;
+			QCOMPARE(issue.line, live.line);
+			QCOMPARE(issue.column, live.column);
+			QCOMPARE(static_cast<int>(issue.severity), static_cast<int>(live.severity));
+			QCOMPARE(issue.message, live.message);
+		}
+		QVERIFY(matched);
 	}
 
 	void hdlAndPreprocessDiagnosticsPublishAndClear() {

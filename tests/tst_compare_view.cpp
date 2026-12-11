@@ -439,6 +439,95 @@ private slots:
 		QVERIFY2(sawRed && sawGreen, "hunk 连接带应使用红/绿实色锚点");
 	}
 
+	// 单页（合并）视图：同一页里 -/+ 用红/绿行显示差异，旧/新行号各一列，
+	// token 级高亮；默认仍是左右分栏，选择不写进设置。
+	void unifiedModeShowsInlineDiffAndNavigatesInOnePage() {
+		CompareView view;
+		view.setSettings(svedit::AppSettings());
+		view.setContents(QStringLiteral("left"),
+			QStringLiteral("module top;\n  logic old;\n  assign x = 8'hA5;\nendmodule\n"),
+			QStringLiteral("right"),
+			QStringLiteral("module top;\n  logic new;\n  assign x = 8'h5A;\nendmodule\n"),
+			QStringLiteral("/tmp/demo.sv"));
+		view.resize(900, 500);
+		view.show();
+		QTest::qWait(50);
+		QComboBox *layout = view.findChild<QComboBox *>();
+		QVERIFY(layout != nullptr);
+		QCOMPARE(layout->count(), 3);
+		QVERIFY(layout->itemText(2).contains(QStringLiteral("单页")));
+		QCOMPARE(layout->currentIndex(), 0);
+		QVERIFY(view.findChild<EditorView *>(QStringLiteral("compareUnifiedEditor")) == nullptr);
+
+		layout->setCurrentIndex(2);
+		QTest::qWait(30);
+		EditorView *unified = view.findChild<EditorView *>(QStringLiteral("compareUnifiedEditor"));
+		QVERIFY(unified != nullptr);
+		QVERIFY(unified->isVisible());
+		QCOMPARE(static_cast<int>(unified->send(SCI_GETREADONLY)), 1);
+		// 双栏的两侧在单页模式下隐藏；同步滚动没有对象可同步。
+		for (EditorView *editor : view.findChildren<EditorView *>()) {
+			if (editor == unified)
+				continue;
+			QVERIFY2(!editor->isVisible(), "单页模式应隐藏左右两栏");
+		}
+		QCheckBox *sync = view.findChild<QCheckBox *>(QStringLiteral("compareSyncVertical"));
+		QVERIFY(sync != nullptr);
+		QVERIFY(!sync->isEnabled());
+
+		const QString text = unified->documentText();
+		// 行序：module、@@ 头、-旧两行、+新两行、endmodule：两行改动合成一个差异块。
+		QVERIFY2(text.contains(QStringLiteral("@@ -2,2 +2,2 @@")), qPrintable(text));
+		QVERIFY(text.contains(QStringLiteral("  logic old")));
+		QVERIFY(text.contains(QStringLiteral("  logic new")));
+		QVERIFY((unified->send(SCI_MARKERGET, 2) & (1 << 8)) != 0); // 删除行加减号
+		QVERIFY((unified->send(SCI_MARKERGET, 4) & (1 << 9)) != 0); // 新增行加减号
+		QVERIFY((unified->send(SCI_MARKERGET, 2) & (1 << 20)) != 0); // 删除行红底
+		QVERIFY((unified->send(SCI_MARKERGET, 4) & (1 << 21)) != 0); // 新增行绿底
+		QVERIFY(static_cast<int>(unified->send(SCI_GETMARGINWIDTHN, 4)) > 0); // 旧/新行号
+		QVERIFY(static_cast<int>(unified->send(SCI_GETMARGINWIDTHN, 5)) > 0); // 加减号
+		// word 级：old/new 有指示器，未变化的 logic 没有；红用 14，绿用 6。
+		const QByteArray merged = text.toUtf8();
+		const int oldOffset = merged.indexOf("old");
+		const int newOffset = merged.indexOf("new");
+		const int logicOffset = merged.indexOf("logic");
+		QVERIFY(oldOffset >= 0 && newOffset >= 0 && logicOffset >= 0);
+		QVERIFY(static_cast<int>(unified->send(SCI_INDICATORVALUEAT, 14, oldOffset)) != 0);
+		QCOMPARE(static_cast<int>(unified->send(SCI_INDICATORVALUEAT, 14, logicOffset)), 0);
+		QVERIFY(static_cast<int>(unified->send(SCI_INDICATORVALUEAT, 6, newOffset)) != 0);
+		// 旧/新行号文本：删除行只有旧行号，新增行只有新行号。
+		char buffer[64] = {0};
+		unified->send(SCI_MARGINGETTEXT, 2, reinterpret_cast<sptr_t>(buffer));
+		QVERIFY2(QString::fromUtf8(buffer).contains(QStringLiteral("2")),
+			qPrintable(QString::fromUtf8(buffer)));
+		// 上一处/下一处 在单页里直接滚动合并文档。
+		QToolButton *next = view.findChild<QToolButton *>(QStringLiteral("compareNextDiff"));
+		QVERIFY(next && next->isEnabled());
+		next->click();
+		QLabel *count = view.findChild<QLabel *>(QStringLiteral("compareDiffCount"));
+		QVERIFY2(count->text().contains(QStringLiteral("1/1")), qPrintable(count->text()));
+		// 完全相同的两份文本：单页里只剩上下文行，没有 @@ 头，计数归零。
+		view.setContents(QStringLiteral("a"), QStringLiteral("module m;\nendmodule\n"),
+			QStringLiteral("b"), QStringLiteral("module m;\nendmodule\n"),
+			QStringLiteral("/tmp/same.sv"));
+		QTest::qWait(20);
+		QVERIFY(unified->isVisible());
+		QVERIFY(!unified->documentText().contains(QStringLiteral("@@")));
+		QVERIFY2(count->text().contains(QStringLiteral("0")), qPrintable(count->text()));
+
+		// 切回左右分栏：两栏恢复显示，单页隐藏。
+		layout->setCurrentIndex(0);
+		QTest::qWait(30);
+		QVERIFY(!unified->isVisible());
+		int visibleSides = 0;
+		for (EditorView *editor : view.findChildren<EditorView *>()) {
+			if (editor != unified && editor->isVisible())
+				++visibleSides;
+		}
+		QCOMPARE(visibleSides, 2);
+		QVERIFY(sync->isEnabled());
+	}
+
 	// 「忽略空白」与「注释」收在工具栏的「比较选项」菜单里：单行工具栏在三档界面字体下都放得下
 	// （2026-12-05 用户在三种排布里选定）。「忽略空白」仍默认开，注释三态默认「不忽略注释」。
 	void optionsLiveInCompareOptionsMenu() {

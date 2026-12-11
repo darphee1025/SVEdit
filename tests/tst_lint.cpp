@@ -492,6 +492,55 @@ private slots:
 		QCOMPARE(line, 6);
 	}
 
+	void builtinNonAsciiRuleSkipsCommentsAndStrings() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = dir.filePath(QStringLiteral("charset.sv"));
+		QVERIFY(writeFile(path, QString::fromUtf8(
+			"module m(input logic b, output logic a);\n"
+			"  // 注释里的中文不报\n"
+			"  string s = \"字符串里的中文不报\";\n"
+			"  assign 甲 = 乙;\n"
+			"  localparam W＝8;\n"
+			"  assign ok = b; // svedit lint_off non-ascii\n"
+			"  assign 丙 = b;\n"
+			"  assign 丁 = b; // svedit lint_on non-ascii\n"
+			"  assign 戊 = b;\n"
+			"endmodule\n").toUtf8()));
+		const QVector<Issue> issues = lint::scanBuiltinRules({path},
+			QStringLiteral("lint:builtin"));
+		// 注释、字符串不算；lint_off 与 lint_on 之间的行被抑制，
+		// lint_on 所在行即恢复（与其它规则的同名指令语义一致）。
+		QCOMPARE(countRule(issues, QStringLiteral("non-ascii")), 4);
+		const Issue *twoChars = nullptr;
+		const Issue *fullWidth = nullptr;
+		const Issue *restored = nullptr;
+		const Issue *afterRestore = nullptr;
+		for (const Issue &issue : issues) {
+			if (!issue.message.endsWith(QStringLiteral("（non-ascii）")))
+				continue;
+			QCOMPARE(issue.severity, Severity::Warning);
+			QCOMPARE(issue.file, QFileInfo(path).absoluteFilePath());
+			if (issue.line == 3)
+				twoChars = &issue;
+			else if (issue.line == 4)
+				fullWidth = &issue;
+			else if (issue.line == 7)
+				restored = &issue;
+			else if (issue.line == 8)
+				afterRestore = &issue;
+		}
+		QVERIFY(twoChars && fullWidth && restored && afterRestore);
+		QCOMPARE(twoChars->column, 9);
+		QVERIFY(twoChars->message.contains(QStringLiteral("2 处非英文字符")));
+		QVERIFY(twoChars->message.contains(QStringLiteral("甲")));
+		QCOMPARE(fullWidth->column, 14);
+		QVERIFY(fullWidth->message.contains(QStringLiteral("U+FF1D")));
+		QVERIFY(restored->message.contains(QStringLiteral("丁")));
+		QCOMPARE(afterRestore->column, 9);
+		QVERIFY(afterRestore->message.contains(QStringLiteral("戊")));
+	}
+
 	void builtinRulesIgnoreCommentsStringsAndDeclarations() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());

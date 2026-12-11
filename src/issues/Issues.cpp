@@ -31,13 +31,15 @@ QString originTitle(const QString &origin) {
 		return QStringLiteral("UVM");
 	if (origin == QLatin1String("project"))
 		return QStringLiteral("工程索引");
+	if (origin == QLatin1String("charset"))
+		return QStringLiteral("非英文字符");
 	return origin;
 }
 
 QStringList builtinOrigins() {
 	return {QStringLiteral("implicit"), QStringLiteral("syntax"), QStringLiteral("hdl"),
 		QStringLiteral("preprocess"), QStringLiteral("yaml"), QStringLiteral("env"),
-		QStringLiteral("uvm"), QStringLiteral("project")};
+		QStringLiteral("uvm"), QStringLiteral("project"), QStringLiteral("charset")};
 }
 
 QString implicitNetMessage(const QString &name, const QString &instance, const QString &port) {

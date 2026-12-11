@@ -1261,18 +1261,18 @@ HdlDocument parseHdl(const QString &text) {
 				const QStringList lines = statement.split(QLatin1Char('\n'));
 				int lineOffset = 0;
 				int bestOffset = -1;
-				QString bestText;
 				for (const QString &line : lines) {
 					const QString text = line.trimmed();
-					if (!text.isEmpty() && isDeclHead(wordOf(text))) {
+					if (!text.isEmpty() && isDeclHead(wordOf(text)))
 						bestOffset = lineOffset + int(line.indexOf(text));
-						bestText = text;
-					}
 					lineOffset += line.size() + 1;
 				}
 				if (bestOffset < 0)
 					return;
-				productive = bestText;
+				// 声明可以跨行（`localparam A = 1,\n B = 2;`、`reg [14:0] A,\n B;`）：
+				// 从声明首行取到语句结尾。只取首行会把续行里的名字整段丢掉——
+				// 参数名因此不高亮，非 ANSI 端口/信号声明也会少收后半截。
+				productive = statement.mid(bestOffset);
 				productiveLine = lineAt(lineStarts, startOffset + bestOffset);
 				firstWord = wordOf(productive);
 			}

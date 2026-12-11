@@ -1,6 +1,7 @@
 #include "format/VerilogFormatter.h"
 
 #include <QPair>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
 #include <QVector>
@@ -1472,6 +1473,302 @@ void alignAssignmentContinuations(QStringList &lines, int indentWidth, bool useT
 	}
 }
 
+/// 多行 parameter/localparam 声明块的一行：名字、`=`、值、终止符与行尾注释。
+struct ParamBlockRow {
+	int lineIndex = -1;
+	int indentChars = 0;
+	QString indent;
+	QString head;   ///< 首行：关键字 + 类型 + 位宽（空白归一）；续行为空
+	QString name;
+	QString value;
+	QString suffix; ///< "," 或 ";"
+	QString comment;
+	int nameChar = -1;
+	int eqChar = -1;
+	int commentChar = -1;
+};
+
+/// 头部归一：关键字 + 可选类型词 + 可选位宽，单空格连接；首词必须是 parameter/localparam。
+QString normalizedParamHead(const QString &text) {
+	QStringList parts;
+	int i = 0;
+	while (i < text.size()) {
+		const QChar ch = text.at(i);
+		if (ch.isSpace()) {
+			++i;
+			continue;
+		}
+		if (ch == QLatin1Char('[')) {
+			int depth = 0;
+			int close = -1;
+			for (int k = i; k < text.size(); ++k) {
+				if (text.at(k) == QLatin1Char('['))
+					++depth;
+				else if (text.at(k) == QLatin1Char(']') && --depth == 0) {
+					close = k;
+					break;
+				}
+			}
+			if (close < 0)
+				return QString();
+			parts << text.mid(i, close - i + 1).simplified();
+			i = close + 1;
+			continue;
+		}
+		if (!isWordChar(ch))
+			return QString();
+		const int start = i;
+		while (i < text.size() && isWordChar(text.at(i)))
+			++i;
+		parts << text.mid(start, i - start);
+	}
+	if (parts.isEmpty())
+		return QString();
+	const QString keyword = parts.first().toLower();
+	if (keyword != QLatin1String("parameter") && keyword != QLatin1String("localparam"))
+		return QString();
+	return parts.join(QLatin1Char(' '));
+}
+
+/// 解析声明块里的一行：名字取 `=`（或终止符）前最后一个标识符，值取 `=` 与终止符之间。
+/// 终止符只认深度 0 的 `,`/`;`；`)` 收尾（模块头/例化参数块）、值跨行、一行多个声明都放弃。
+bool parseParamBlockRow(const QString &line, bool first, bool startedInBlockComment,
+	ParamBlockRow *row) {
+	if (startedInBlockComment)
+		return false;
+	int i = 0;
+	while (i < line.size() && line.at(i).isSpace())
+		++i;
+	if (i >= line.size())
+		return false;
+	int depth = 0;
+	int eq = -1;
+	int term = -1;
+	QChar termChar;
+	int commentStart = -1;
+	bool inString = false;
+	bool escaped = false;
+	for (int k = i; k < line.size(); ++k) {
+		const QChar ch = line.at(k);
+		if (inString) {
+			if (escaped)
+				escaped = false;
+			else if (ch == QLatin1Char('\\'))
+				escaped = true;
+			else if (ch == QLatin1Char('"'))
+				inString = false;
+			continue;
+		}
+		if (ch == QLatin1Char('"')) {
+			inString = true;
+			continue;
+		}
+		if (ch == QLatin1Char('/') && k + 1 < line.size() && line.at(k + 1) == QLatin1Char('/')) {
+			commentStart = k;
+			break;
+		}
+		if (ch == QLatin1Char('/') && k + 1 < line.size() && line.at(k + 1) == QLatin1Char('*')) {
+			const int end = line.indexOf(QStringLiteral("*/"), k + 2);
+			if (end < 0)
+				return false; // 块注释未闭合：整块放弃
+			k = end + 1;
+			continue;
+		}
+		if (ch == QLatin1Char('(') || ch == QLatin1Char('[') || ch == QLatin1Char('{')) {
+			++depth;
+			continue;
+		}
+		if (ch == QLatin1Char(')') || ch == QLatin1Char(']') || ch == QLatin1Char('}')) {
+			if (depth == 0) {
+				term = k;
+				termChar = ch;
+				break;
+			}
+			--depth;
+			continue;
+		}
+		if (depth == 0 && ch == QLatin1Char('=')) {
+			const QChar prev = k > i ? line.at(k - 1) : QChar();
+			const QChar next = k + 1 < line.size() ? line.at(k + 1) : QChar();
+			// `==`/`!=`/`<=`/`>=` 不是赋值。
+			if (eq < 0 && prev != QLatin1Char('=') && prev != QLatin1Char('!')
+				&& prev != QLatin1Char('<') && prev != QLatin1Char('>')
+				&& next != QLatin1Char('='))
+				eq = k;
+			continue;
+		}
+		if (depth == 0 && (ch == QLatin1Char(',') || ch == QLatin1Char(';'))) {
+			term = k;
+			termChar = ch;
+			break;
+		}
+	}
+	if (inString || depth != 0 || term < 0)
+		return false;
+	if (termChar != QLatin1Char(',') && termChar != QLatin1Char(';'))
+		return false;
+	// 终止符之后只允许空白与行尾注释：循环在终止符处就停了，这里补扫一次注释起点。
+	if (commentStart < 0) {
+		for (int k = term + 1; k < line.size(); ++k) {
+			const QChar ch = line.at(k);
+			if (ch == QLatin1Char('/') && k + 1 < line.size()
+				&& line.at(k + 1) == QLatin1Char('/')) {
+				commentStart = k;
+				break;
+			}
+			if (ch == QLatin1Char('/') && k + 1 < line.size()
+				&& line.at(k + 1) == QLatin1Char('*')) {
+				const int end = line.indexOf(QStringLiteral("*/"), k + 2);
+				if (end < 0)
+					return false;
+				k = end + 1;
+			}
+		}
+	}
+	const int codeEnd = commentStart >= 0 ? commentStart : line.size();
+	if (!line.mid(term + 1, codeEnd - term - 1).trimmed().isEmpty())
+		return false; // 终止符后面还有代码：一行里写了多个声明，不动
+	const int leftEnd = eq >= 0 ? eq : term;
+	const QString left = line.mid(i, leftEnd - i);
+	static const QRegularExpression identRe(QStringLiteral("[A-Za-z_$][A-Za-z0-9_$]*"));
+	QString name;
+	int nameOffset = -1;
+	QRegularExpressionMatchIterator it = identRe.globalMatch(left);
+	while (it.hasNext()) {
+		const QRegularExpressionMatch match = it.next();
+		name = match.captured(0);
+		nameOffset = match.capturedStart();
+	}
+	if (name.isEmpty())
+		return false;
+	if (first) {
+		row->head = normalizedParamHead(left.left(nameOffset));
+		if (row->head.isEmpty())
+			return false;
+	} else {
+		if (left.trimmed() != name)
+			return false; // 续行只能是一个名字（带类型/位宽的续行不动）
+		row->head.clear();
+	}
+	if (eq >= 0) {
+		row->value = line.mid(eq + 1, term - eq - 1).trimmed();
+		if (row->value.isEmpty())
+			return false;
+	}
+	row->indentChars = i;
+	row->indent = line.left(i);
+	row->name = name;
+	row->nameChar = i + nameOffset;
+	row->eqChar = eq;
+	row->suffix = QString(termChar);
+	row->comment = commentStart >= 0 ? line.mid(commentStart).trimmed() : QString();
+	row->commentChar = commentStart;
+	return true;
+}
+
+/// 多行 parameter/localparam 声明块：名字列与 `=` 列对齐，续行缩进到首行名字所在列，
+/// 行尾注释补到同一列。已经是统一列的块原样保留（emacs verilog-mode 生成的对齐不再被改写）。
+void alignParameterBlockColumns(QStringList &lines, int indentWidth, bool useTabs) {
+	bool inBlockComment = false;
+	int i = 0;
+	while (i < lines.size()) {
+		const bool startedInBlockComment = inBlockComment;
+		if (!startedInBlockComment) {
+			QVector<ParamBlockRow> rows;
+			bool ok = true;
+			int j = i;
+			for (; j < lines.size(); ++j) {
+				ParamBlockRow row;
+				row.lineIndex = j;
+				if (!parseParamBlockRow(lines.at(j), rows.isEmpty(), false, &row)) {
+					ok = false;
+					break;
+				}
+				rows.append(row);
+				if (row.suffix == QLatin1String(";"))
+					break;
+			}
+			if (ok && rows.size() >= 2 && rows.last().suffix == QLatin1String(";")) {
+				const ParamBlockRow &first = rows.first();
+				const QString &firstLine = lines.at(first.lineIndex);
+				int nameColumn = -1;
+				int eqColumn = -1;
+				int commentColumn = -1;
+				bool uniform = true;
+				for (const ParamBlockRow &row : rows) {
+					const QString &line = lines.at(row.lineIndex);
+					const int name = visualColumn(line, row.nameChar, indentWidth);
+					if (nameColumn < 0)
+						nameColumn = name;
+					else if (name != nameColumn)
+						uniform = false;
+					if (row.eqChar >= 0) {
+						const int eq = visualColumn(line, row.eqChar, indentWidth);
+						if (eqColumn < 0)
+							eqColumn = eq;
+						else if (eq != eqColumn)
+							uniform = false;
+					}
+					if (row.commentChar >= 0) {
+						const int comment = visualColumn(line, row.commentChar, indentWidth);
+						if (commentColumn < 0)
+							commentColumn = comment;
+						else if (comment != commentColumn)
+							uniform = false;
+					}
+				}
+				if (!uniform) {
+					const int baseIndent = visualColumn(firstLine, first.indentChars, indentWidth);
+					const int headWidth = visualColumn(first.head, first.head.size(), indentWidth);
+					const int targetName = baseIndent + headWidth + 1;
+					int maxName = 0;
+					bool anyComment = false;
+					for (const ParamBlockRow &row : rows) {
+						maxName = std::max(maxName,
+							visualColumn(row.name, row.name.size(), indentWidth));
+						anyComment = anyComment || !row.comment.isEmpty();
+					}
+					const int targetEq = targetName + maxName + 1;
+					// 注释列取各行代码末尾之后一列：`=` 右侧的值与终止符长度各不相同。
+					int maxCodeEnd = 0;
+					for (const ParamBlockRow &row : rows) {
+						const int nameWidth = visualColumn(row.name, row.name.size(), indentWidth);
+						const int valueWidth = visualColumn(row.value, row.value.size(), indentWidth);
+						const int end = row.eqChar >= 0
+							? targetEq + 2 + valueWidth + int(row.suffix.size())
+							: targetName + nameWidth + int(row.suffix.size());
+						maxCodeEnd = std::max(maxCodeEnd, end);
+					}
+					const int targetComment = maxCodeEnd + 1;
+					const int level = baseIndent / std::max(1, indentWidth);
+					for (const ParamBlockRow &row : rows) {
+						QString code = row.lineIndex == first.lineIndex
+							? row.indent + row.head + QLatin1Char(' ') + row.name
+							: alignmentPrefix(targetName, level, indentWidth, useTabs) + row.name;
+						if (row.eqChar >= 0) {
+							const int width = visualColumn(code, code.size(), indentWidth);
+							code += QString(std::max(1, targetEq - width), QLatin1Char(' '));
+							code += QLatin1String("= ") + row.value;
+						}
+						code += row.suffix;
+						if (anyComment && !row.comment.isEmpty()) {
+							const int width = visualColumn(code, code.size(), indentWidth);
+							code += QString(std::max(1, targetComment - width), QLatin1Char(' '))
+								+ row.comment;
+						}
+						lines[row.lineIndex] = code;
+					}
+				}
+				// 块内解析成功即没有未闭合块注释，注释状态不变。
+				i = j + 1;
+				continue;
+			}
+		}
+		tokenizeCode(lines.at(i), &inBlockComment);
+		++i;
+	}
+}
+
 } // namespace
 
 FormatResult formatVerilog(const QString &text, int indentWidth, bool useTabs) {
@@ -1908,6 +2205,7 @@ FormatResult formatVerilog(const QString &text, int indentWidth, bool useTabs) {
 	alignInstancePortColumns(output, indentWidth);
 	alignDeclarationColumns(output, indentWidth);
 	alignAssignmentContinuations(output, indentWidth, useTabs);
+	alignParameterBlockColumns(output, indentWidth, useTabs);
 	// 列对齐是行内后处理、不增删行；改动行数按最终文本重算。
 	result.changedLines = 0;
 	for (int i = 0; i < lines.size() && i < output.size(); ++i) {

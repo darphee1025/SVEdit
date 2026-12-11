@@ -1167,7 +1167,8 @@ private slots:
 		const FormatResult result = formatVerilog(input, 4, false);
 		const QStringList lines = result.text.split(QLatin1Char('\n'));
 		QCOMPARE(lines.at(2), QStringLiteral("        a};"));
-		QCOMPARE(lines.at(4), QStringLiteral("    B = 2;"));
+		// 参数块不在这里「保持原样」：多行 parameter/localparam 由参数块对齐负责（见后两条用例）。
+		QCOMPARE(lines.at(4), QStringLiteral("                  B = 2;"));
 		QCOMPARE(lines.at(6), QStringLiteral("        2);"));
 		QCOMPARE(lines.at(8), QStringLiteral("    // 注释行"));
 		QCOMPARE(lines.at(7), QStringLiteral("    assign long_name = aaa +"));
@@ -1193,6 +1194,83 @@ private slots:
 		QCOMPARE(lines.at(2), QStringLiteral("\t\tq = aaa +"));
 		QCOMPARE(lines.at(3), QStringLiteral("\t\t    bbb;"));
 		const FormatResult again = formatVerilog(result.text, 4, true);
+		QCOMPARE(again.text, result.text);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	// 多行 parameter/localparam 块：续行缩进到首行名字所在列，名字列与 = 列都对齐。
+	void parameterBlockAlignsNamesAndEquals() {
+		const QString input = QStringLiteral(
+			"module m (input clk);\n"
+			"localparam ST_IDLE = 'd8,\n"
+			"ST_PF_F0='d0,\n"
+			"ST_PF_F1='d1,\n"
+			"ST_WAIT_RD = 'd9,\n"
+			"ST_WAIT_FWD = 'd10;\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		const QStringList lines = result.text.split(QLatin1Char('\n'));
+		QCOMPARE(lines.at(1), QStringLiteral("    localparam ST_IDLE     = 'd8,"));
+		QCOMPARE(lines.at(2), QStringLiteral("               ST_PF_F0    = 'd0,"));
+		QCOMPARE(lines.at(3), QStringLiteral("               ST_PF_F1    = 'd1,"));
+		QCOMPARE(lines.at(4), QStringLiteral("               ST_WAIT_RD  = 'd9,"));
+		QCOMPARE(lines.at(5), QStringLiteral("               ST_WAIT_FWD = 'd10;"));
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, result.text);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	// 类型/位宽留在首行，值里的逗号与括号不影响切分；行尾注释归到同一列。
+	void parameterBlockKeepsHeadAndCommentColumns() {
+		const QString input = QStringLiteral(
+			"module m (input clk);\n"
+			"localparam int unsigned W = 8,\n"
+			"D = 16;\n"
+			"localparam [1:0] SE_IDLE = 2'd0,   // 空闲\n"
+			"SE_F0=2'd2,   // 第一次前向\n"
+			"SE_F1 = 2'd1;  // 第二次前向\n"
+			"localparam A = {1, 2},\n"
+			"B = \"x,y\",\n"
+			"C = (1 + 2);\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		const QStringList lines = result.text.split(QLatin1Char('\n'));
+		QCOMPARE(lines.at(1), QStringLiteral("    localparam int unsigned W = 8,"));
+		QCOMPARE(lines.at(2), QStringLiteral("                            D = 16;"));
+		QCOMPARE(lines.at(3), QStringLiteral("    localparam [1:0] SE_IDLE = 2'd0, // 空闲"));
+		QCOMPARE(lines.at(4), QStringLiteral("                     SE_F0   = 2'd2, // 第一次前向"));
+		QCOMPARE(lines.at(5), QStringLiteral("                     SE_F1   = 2'd1; // 第二次前向"));
+		QCOMPARE(lines.at(6), QStringLiteral("    localparam A = {1, 2},"));
+		QCOMPARE(lines.at(7), QStringLiteral("               B = \"x,y\","));
+		QCOMPARE(lines.at(8), QStringLiteral("               C = (1 + 2);"));
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, result.text);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	// 模块头 #() 与例化参数块由端口对齐负责，不被参数块对齐改写。
+	void parameterBlockAlignmentLeavesHeaderAndInstanceBlocks() {
+		const QString input = QStringLiteral(
+			"module m #(\n"
+			"parameter int A = 1,\n"
+			"parameter int B = 2\n"
+			") (\n"
+			"input clk\n"
+			");\n"
+			"sub #(\n"
+			".A(1),\n"
+			".B(2)\n"
+			") u_sub (\n"
+			".clk(clk)\n"
+			");\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		const QStringList lines = result.text.split(QLatin1Char('\n'));
+		QCOMPARE(lines.at(1), QStringLiteral("           parameter int A = 1,"));
+		QCOMPARE(lines.at(2), QStringLiteral("           parameter int B = 2"));
+		QCOMPARE(lines.at(7), QStringLiteral("          .A(1),"));
+		QCOMPARE(lines.at(8), QStringLiteral("          .B(2)"));
+		const FormatResult again = formatVerilog(result.text, 4, false);
 		QCOMPARE(again.text, result.text);
 		QCOMPARE(again.changedLines, 0);
 	}

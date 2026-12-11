@@ -62,6 +62,31 @@ private slots:
 		QCOMPARE(unit.declarations.at(0).width, QStringLiteral("[PTR_W-1:0]"));
 	}
 
+	void parsesMultiLineLocalParamAfterBlockEnd() {
+		// 图片 2 的现场：块结束（endcase/end）之后的多行 localparam。
+		// 曾经的恢复逻辑只保留声明首行，续行名字 SE_F0/SE_F1 整段丢失（不高亮）。
+		const HdlDocument doc = parseHdl(QStringLiteral(
+			"module m(input clk, output logic q);\n"
+			"always_comb begin\n"
+			"  case (sel)\n"
+			"    2'b00: q = 1'b0;\n"
+			"    default: q = 1'b1;\n"
+			"  endcase\n"
+			"end\n"
+			"localparam SE_IDLE = 2'd0,\n"
+			"           SE_F0   = 2'd2,\n"
+			"           SE_F1   = 2'd1;\n"
+			"endmodule\n"));
+		QCOMPARE(doc.units.size(), 1);
+		const HdlUnit &unit = doc.units.at(0);
+		QStringList names;
+		for (const HdlNamed &param : unit.params)
+			names << param.name;
+		QVERIFY(names.contains(QStringLiteral("SE_IDLE")));
+		QVERIFY(names.contains(QStringLiteral("SE_F0")));
+		QVERIFY(names.contains(QStringLiteral("SE_F1")));
+	}
+
 	void parsesNonAnsiPorts() {
 		const HdlDocument doc = parseHdl(fixture(QStringLiteral("legacy.v")));
 		QCOMPARE(doc.units.size(), 1);

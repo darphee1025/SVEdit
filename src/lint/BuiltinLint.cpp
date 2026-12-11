@@ -124,51 +124,16 @@ struct AlwaysState {
 	bool done = true;
 };
 
-void applySuppression(const QString &original, bool *allOff, QSet<QString> *offRules)
-{
-	const int slash = original.indexOf(QStringLiteral("//"));
-	if (slash < 0)
-		return;
-	const QString comment = original.mid(slash + 2).trimmed().toLower();
-	const int off = comment.indexOf(QStringLiteral("svedit lint_off"));
-	const int on = comment.indexOf(QStringLiteral("svedit lint_on"));
-	if (off < 0 && on < 0)
-		return;
-	const bool isOff = off >= 0 && (on < 0 || off < on);
-	const QString directive = isOff ? QStringLiteral("svedit lint_off")
-		: QStringLiteral("svedit lint_on");
-	const int at = isOff ? off : on;
-	QString rest = comment.mid(at + directive.size()).trimmed();
-	if (!rest.isEmpty() && rest.at(0) == QLatin1Char('='))
-		rest = rest.mid(1).trimmed();
-	const int space = rest.indexOf(QRegularExpression(QStringLiteral("\\s")));
-	const QString rule = (space < 0 ? rest : rest.left(space)).trimmed();
-	if (isOff) {
-		if (rule.isEmpty())
-			*allOff = true;
-		else
-			offRules->insert(rule);
-	} else {
-		if (rule.isEmpty()) {
-			*allOff = false;
-			offRules->clear();
-		} else {
-			offRules->remove(rule);
-		}
-	}
-}
-
 struct FileContext {
 	QString path;
 	QVector<issues::Issue> issues;
 	QHash<QString, DriverSite> assignDrivers;
 	QHash<QString, DriverSite> alwaysDrivers;
-	bool allOff = false;
-	QSet<QString> offRules;
+	Suppression suppression;
 
 	bool suppressed(const QString &rule) const
 	{
-		return allOff || offRules.contains(rule);
+		return suppression.suppressed(rule);
 	}
 
 	void add(const QString &rule, issues::Severity severity, int line, int column,
@@ -182,7 +147,7 @@ struct FileContext {
 		issue.column = column;
 		issue.severity = severity;
 		issue.origin = QStringLiteral("lint:builtin");
-		issue.message = message + QStringLiteral("（%1）").arg(rule);
+		issue.message = message + ruleSuffix(rule);
 		issues.append(issue);
 	}
 };
@@ -309,9 +274,32 @@ void scanFile(const QString &path, QVector<issues::Issue> &out)
 		QString original = lines.at(lineIndex);
 		if (original.endsWith(QLatin1Char('\r')))
 			original.chop(1);
-		applySuppression(original, &ctx.allOff, &ctx.offRules);
+		ctx.suppression.applyLine(original);
 		const QString code = stripCommentsAndStrings(original, &inBlockComment, &inString);
 		const QVector<Word> words = wordsOf(code);
+
+		// 非英文字符：只查代码区（注释与字符串已被抹成空格），一行报一条。
+		// 列号给首个非英文字符的 UTF-8 字节列，与编辑器实时诊断的口径一致。
+		int firstNonAscii = -1;
+		int nonAsciiCount = 0;
+		for (int i = 0; i < code.size(); ++i) {
+			const QChar ch = code.at(i);
+			if (ch.unicode() < 0x80)
+				continue;
+			if (firstNonAscii < 0)
+				firstNonAscii = i;
+			++nonAsciiCount;
+			if (ch.isHighSurrogate() && i + 1 < code.size() && code.at(i + 1).isLowSurrogate())
+				++i;
+		}
+		if (firstNonAscii >= 0) {
+			const int glyphLength = (firstNonAscii + 1 < code.size()
+				&& code.at(firstNonAscii).isHighSurrogate()
+				&& code.at(firstNonAscii + 1).isLowSurrogate()) ? 2 : 1;
+			ctx.add(nonAsciiRuleId(), issues::Severity::Warning, lineIndex,
+				original.left(firstNonAscii).toUtf8().size(),
+				nonAsciiMessage(code.mid(firstNonAscii, glyphLength), nonAsciiCount));
+		}
 
 		int headerEnd = -1;
 		AlwaysState::Kind headerKind = AlwaysState::Kind::None;
@@ -427,6 +415,69 @@ bool isHdlFile(const QString &path)
 }
 
 } // namespace
+
+void Suppression::applyLine(const QString &original)
+{
+	const int slash = original.indexOf(QStringLiteral("//"));
+	if (slash < 0)
+		return;
+	const QString comment = original.mid(slash + 2).trimmed().toLower();
+	const int off = comment.indexOf(QStringLiteral("svedit lint_off"));
+	const int on = comment.indexOf(QStringLiteral("svedit lint_on"));
+	if (off < 0 && on < 0)
+		return;
+	const bool isOff = off >= 0 && (on < 0 || off < on);
+	const QString directive = isOff ? QStringLiteral("svedit lint_off")
+		: QStringLiteral("svedit lint_on");
+	const int at = isOff ? off : on;
+	QString rest = comment.mid(at + directive.size()).trimmed();
+	if (!rest.isEmpty() && rest.at(0) == QLatin1Char('='))
+		rest = rest.mid(1).trimmed();
+	const int space = rest.indexOf(QRegularExpression(QStringLiteral("\\s")));
+	const QString rule = (space < 0 ? rest : rest.left(space)).trimmed();
+	if (isOff) {
+		if (rule.isEmpty())
+			m_allOff = true;
+		else
+			m_offRules.insert(rule);
+	} else {
+		if (rule.isEmpty()) {
+			m_allOff = false;
+			m_offRules.clear();
+		} else {
+			m_offRules.remove(rule);
+		}
+	}
+}
+
+bool Suppression::suppressed(const QString &rule) const
+{
+	return m_allOff || m_offRules.contains(rule);
+}
+
+QString nonAsciiRuleId()
+{
+	return QStringLiteral("non-ascii");
+}
+
+QString ruleSuffix(const QString &rule)
+{
+	return QStringLiteral("（%1）").arg(rule);
+}
+
+QString nonAsciiMessage(const QString &glyph, int count)
+{
+	const QString shown = glyph.isEmpty() ? QStringLiteral("?") : glyph;
+	uint codePoint = shown.at(0).unicode();
+	if (shown.size() >= 2 && shown.at(0).isHighSurrogate() && shown.at(1).isLowSurrogate())
+		codePoint = QChar::surrogateToUcs4(shown.at(0), shown.at(1));
+	const QString point = QStringLiteral("U+%1")
+		.arg(QString::number(codePoint, 16).toUpper(), 4, QLatin1Char('0'));
+	if (count > 1)
+		return QStringLiteral("代码行包含 %1 处非英文字符，首个为“%2”（%3）")
+			.arg(count).arg(shown, point);
+	return QStringLiteral("代码行包含非英文字符“%1”（%2）").arg(shown, point);
+}
 
 QVector<issues::Issue> scanBuiltinRules(const QStringList &files, const QString &origin)
 {

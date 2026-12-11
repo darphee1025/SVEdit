@@ -573,6 +573,7 @@ private:
 	QVector<hdl::HdlImplicitNet> m_implicitNets;
 	bool m_markImplicitNets = true;
 	QVector<issues::Issue> m_syntaxIssues;
+	QVector<issues::Issue> m_charsetIssues;
 	QVector<issues::Issue> m_hdlIssues;
 	QVector<issues::Issue> m_pendingHdlIssues;
 	QVector<issues::Issue> m_preprocessIssues;
