@@ -17,6 +17,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <functional>
 
 namespace svedit::diagram {
 namespace {
@@ -144,16 +145,30 @@ WireUpDialog::WireUpDialog(const WireUpScope &scope, int sourceBlock,
 	targetLayout->setContentsMargins(8, 6, 8, 6);
 	targetLayout->setSpacing(6);
 	// 目标可以从任意层级挑：父模块下面的整棵子树都列出来，缩进表示深度。
-	m_target = new QTreeWidget(targetBox);
+	// 整棵树不剪枝，实例特别多时靠滚动 + 关键字筛选（搜索命中路径或模块名）。
+	auto *targetHolder = new QWidget(targetBox);
+	auto *targetHolderLayout = new QVBoxLayout(targetHolder);
+	targetHolderLayout->setContentsMargins(0, 0, 0, 0);
+	targetHolderLayout->setSpacing(4);
+	m_targetSearch = new QLineEdit(targetHolder);
+	m_targetSearch->setObjectName(QStringLiteral("wireTargetSearch"));
+	m_targetSearch->setPlaceholderText(QStringLiteral("搜索实例 / 模块名（可写路径 u_c.u_d）"));
+	m_targetSearch->setClearButtonEnabled(true);
+	targetHolderLayout->addWidget(m_targetSearch);
+	m_target = new QTreeWidget(targetHolder);
 	m_target->setObjectName(QStringLiteral("wireTargetTree"));
 	m_target->setHeaderHidden(true);
 	m_target->setRootIsDecorated(true);
 	m_target->setSelectionMode(QAbstractItemView::SingleSelection);
 	m_target->setMinimumHeight(96);
-	m_target->setMaximumHeight(160);
+	m_target->setMaximumHeight(180);
 	m_target->setToolTip(QStringLiteral(
 		"可以选任意层级的实例；穿过中间模块时会自动为它加一个端口"));
-	targetLayout->addRow(QStringLiteral("目标实例"), m_target);
+	targetHolderLayout->addWidget(m_target);
+	targetLayout->addRow(QStringLiteral("目标实例"), targetHolder);
+	m_targetCount = new QLabel(targetBox);
+	m_targetCount->setObjectName(QStringLiteral("wireTargetCount"));
+	targetLayout->addRow(m_targetCount);
 	m_ports = new QListWidget(targetBox);
 	m_ports->setObjectName(QStringLiteral("wireTargetPorts"));
 	m_ports->setMinimumHeight(88);
@@ -222,6 +237,9 @@ WireUpDialog::WireUpDialog(const WireUpScope &scope, int sourceBlock,
 			updateSchematic();
 			updateWarning();
 		});
+	connect(m_targetSearch, &QLineEdit::textChanged, this, [this](const QString &needle) {
+		filterTargetTree(needle);
+	});
 	connect(m_addHop, &QPushButton::clicked, this, &WireUpDialog::appendHop);
 	connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
 	connect(apply, &QPushButton::clicked, this, [this] {
@@ -355,11 +373,78 @@ void WireUpDialog::rebuildTargetInstances() {
 		if (!previous.isEmpty() && instance.path == previous)
 			wanted = item;
 	}
-	m_target->expandAll();
 	if (wanted)
 		m_target->setCurrentItem(wanted);
 	else if (m_target->topLevelItemCount() > 0)
 		m_target->setCurrentItem(m_target->topLevelItem(0));
+	filterTargetTree(m_targetSearch ? m_targetSearch->text() : QString());
+}
+
+int WireUpDialog::targetNodeCount() const {
+	if (!m_target)
+		return 0;
+	int count = 0;
+	std::function<void(QTreeWidgetItem *)> countNode = [&](QTreeWidgetItem *item) {
+		++count;
+		for (int i = 0; i < item->childCount(); ++i)
+			countNode(item->child(i));
+	};
+	for (int i = 0; i < m_target->topLevelItemCount(); ++i)
+		countNode(m_target->topLevelItem(i));
+	return count;
+}
+
+void WireUpDialog::filterTargetTree(const QString &needle) {
+	if (!m_target)
+		return;
+	const QString trimmed = needle.trimmed();
+	// 空关键字：全部显示。实例多时只展开到第一层，避免一开窗就铺开成千上万行；
+	// 顶部计数告诉用户总数，滚动或搜索都能到。
+	int matches = 0;
+	std::function<bool(QTreeWidgetItem *)> apply = [&](QTreeWidgetItem *item) {
+		bool selfMatch = true;
+		if (!trimmed.isEmpty()) {
+			const QStringList path = item->data(0, Qt::UserRole + 1).toStringList();
+			const WireUpInstance *instance = nullptr;
+			const int index = item->data(0, Qt::UserRole).toInt();
+			if (index >= 0 && index < m_scope.instances.size())
+				instance = &m_scope.instances.at(index);
+			selfMatch = item->text(0).contains(trimmed, Qt::CaseInsensitive)
+				|| path.join(QLatin1Char('.')).contains(trimmed, Qt::CaseInsensitive)
+				|| (instance
+					&& instance->moduleName.contains(trimmed, Qt::CaseInsensitive));
+		}
+		bool childMatch = false;
+		for (int i = 0; i < item->childCount(); ++i)
+			childMatch = apply(item->child(i)) || childMatch;
+		const bool visibleHere = selfMatch || childMatch;
+		item->setHidden(!visibleHere);
+		if (visibleHere && selfMatch && !trimmed.isEmpty())
+			++matches;
+		if (visibleHere && (!trimmed.isEmpty() || childMatch))
+			item->setExpanded(true);
+		return visibleHere;
+	};
+	if (trimmed.isEmpty()) {
+		const bool expandAll = targetNodeCount() <= 300;
+		std::function<void(QTreeWidgetItem *, int)> expand = [&](QTreeWidgetItem *item,
+			int depth) {
+			item->setHidden(false);
+			item->setExpanded(expandAll ? true : depth == 0);
+			for (int i = 0; i < item->childCount(); ++i)
+				expand(item->child(i), depth + 1);
+		};
+		for (int i = 0; i < m_target->topLevelItemCount(); ++i)
+			expand(m_target->topLevelItem(i), 0);
+	} else {
+		for (int i = 0; i < m_target->topLevelItemCount(); ++i)
+			apply(m_target->topLevelItem(i));
+	}
+	if (m_targetCount) {
+		m_targetCount->setText(trimmed.isEmpty()
+			? QStringLiteral("共 %1 个实例").arg(targetNodeCount())
+			: QStringLiteral("匹配 %1 / %2 个实例").arg(matches).arg(targetNodeCount()));
+	}
 }
 
 int WireUpDialog::targetIndex() const {

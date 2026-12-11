@@ -166,19 +166,12 @@ WireUpScope buildWireUpScope(const QString &parentModule,
 		return selected;
 	};
 
-	// 沿层次往下展开：目标可以挑任意层级，所以要有后代；深度与节点数都设上限，
-	// 避免超大设计把对话框拖死。剪掉时留一条告警，不静默少列。
-	constexpr int kMaxDepth = 6;
-	constexpr int kMaxNodes = 400;
-	bool truncated = false;
-
-	std::function<void(const hdl::HdlUnit &, const QStringList &)> expand =
-		[&](const hdl::HdlUnit &unit, const QStringList &prefix) {
+	// 沿层次往下展开：目标可以挑任意层级，所以**不按深度或数量剪枝**——
+	// 只靠「同一模块名已在当前链路里」这一条止损：递归例化（模块里例化自己）否则会无限嵌套。
+	// 排序保持深度优先，界面上按层缩进即可直接读。
+	std::function<void(const hdl::HdlUnit &, const QStringList &, const QStringList &)> expand =
+		[&](const hdl::HdlUnit &unit, const QStringList &prefix, const QStringList &chain) {
 			for (const hdl::HdlInstance &instance : unit.instances) {
-				if (scope.instances.size() >= kMaxNodes) {
-					truncated = true;
-					return;
-				}
 				WireUpInstance item;
 				item.path = prefix;
 				item.path.append(instance.instanceName);
@@ -201,17 +194,19 @@ WireUpScope buildWireUpScope(const QString &parentModule,
 						.arg(item.pathText(), instance.moduleName));
 				}
 				scope.instances.append(item);
-				if (child && item.depth() < kMaxDepth)
-					expand(*child, item.path);
-				if (truncated)
-					return;
+				if (!child)
+					continue;
+				if (chain.contains(instance.moduleName)) {
+					// 递归例化：再往下展开就是同一段结构重复，到此为止（保留这个实例本身）。
+					scope.recursionStops.append(item.pathText());
+					continue;
+				}
+				QStringList nextChain = chain;
+				nextChain.append(instance.moduleName);
+				expand(*child, item.path, nextChain);
 			}
 		};
-	expand(*parent, QStringList());
-	if (truncated) {
-		scope.warnings.append(QStringLiteral("子实例过多或过深，只展开到 %1 层 / %2 个实例")
-			.arg(kMaxDepth).arg(kMaxNodes));
-	}
+	expand(*parent, QStringList(), QStringList{parentModule});
 	return scope;
 }
 

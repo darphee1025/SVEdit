@@ -331,6 +331,56 @@ private slots:
 		QVERIFY2(middleWire && middleConnect, "中间模块体内要有 wire 与连接");
 	}
 
+	// 不按深度剪枝：八层链路要全部展开出来
+	void deepChainIsNotTruncated() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const int levels = 8;
+		QStringList files;
+		for (int level = 0; level < levels; ++level) {
+			const QString file = QDir(dir.path()).filePath(
+				QStringLiteral("m%1.sv").arg(level));
+			QString text = QStringLiteral("module m%1(input logic clk);\n").arg(level);
+			if (level + 1 < levels) {
+				text += QStringLiteral("  m%1 u%1 (.clk(clk));\n").arg(level + 1);
+			}
+			text += QStringLiteral("endmodule\n");
+			QVERIFY(writeFile(file, text));
+			files.append(file);
+		}
+		const project::ProjectIndex index = buildIndex(dir.path(), files,
+			QStringList{QStringLiteral("m0")});
+		const WireUpScope scope = buildWireUpScope(QStringLiteral("m0"), index,
+			QString(), QString());
+		QVERIFY(scope.isValid());
+		QCOMPARE(scope.instances.size(), levels - 1);
+		QStringList deepest;
+		for (int level = 1; level < levels; ++level)
+			deepest.append(QStringLiteral("u%1").arg(level));
+		QVERIFY2(scope.indexForPath(deepest) >= 0, "最后一层也要在树里");
+		QCOMPARE(scope.instances.at(scope.indexForPath(deepest)).depth(), levels - 1);
+	}
+
+	// 递归例化：模块里例化自己，靠模块名链路止损，不能无限展开
+	void recursiveInstantiationStops() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString topFile = QDir(dir.path()).filePath(QStringLiteral("top.sv"));
+		QVERIFY(writeFile(topFile, QStringLiteral(
+			"module top(input logic clk);\n  m_rec u_r (.clk(clk));\nendmodule\n")));
+		const QString recFile = QDir(dir.path()).filePath(QStringLiteral("rec.sv"));
+		QVERIFY(writeFile(recFile, QStringLiteral(
+			"module m_rec(input logic clk);\n  m_rec u_inner (.clk(clk));\nendmodule\n")));
+
+		const project::ProjectIndex index = buildIndex(dir.path(), {topFile, recFile});
+		const WireUpScope scope = buildWireUpScope(QStringLiteral("top"), index,
+			QString(), QString());
+		QVERIFY(scope.isValid());
+		// u_r + u_r.u_inner；再往里就是同一个模块，停止下钻
+		QCOMPARE(scope.instances.size(), 2);
+		QVERIFY(!scope.recursionStops.isEmpty());
+	}
+
 	// 父模块都找不到：范围无效，并给出告警而不是返回一个空壳
 	void unknownParentIsReported() {
 		QTemporaryDir dir;

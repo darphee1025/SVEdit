@@ -77,6 +77,10 @@ private:
 	QString sourcePortName() const;
 	/// 目标树里当前选中的实例下标（scope.instances 的下标）；没选为 -1。
 	int targetIndex() const;
+	/// 按关键字过滤目标树：命中路径或模块名的节点保留（祖先一起保留）。
+	void filterTargetTree(const QString &needle);
+	/// 统计目标树里的实例数（含各层）。
+	int targetNodeCount() const;
 	QStringList targetPath() const;
 
 	const WireUpScope &m_scope;
@@ -90,6 +94,8 @@ private:
 	QComboBox *m_source = nullptr;
 	QListWidget *m_sourcePorts = nullptr;
 	QTreeWidget *m_target = nullptr;
+	QLineEdit *m_targetSearch = nullptr;
+	QLabel *m_targetCount = nullptr;
 	QListWidget *m_ports = nullptr;
 	QLineEdit *m_newPortName = nullptr;
 	QComboBox *m_newPortDirection = nullptr;

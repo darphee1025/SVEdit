@@ -41,6 +41,8 @@ struct WireUpScope {
 	QString parentFile;
 	QVector<WireUpInstance> instances;
 	QStringList warnings;
+	/// 因为「模块名已在当前链路里」而停止下钻的实例路径（递归例化）。
+	QStringList recursionStops;
 
 	bool isValid() const { return !parentModule.isEmpty() && !parentFile.isEmpty(); }
 	/// 直接子实例里按实例名找（源实例只能选这一层）。

@@ -222,6 +222,28 @@ private slots:
 			"源端口已存在时不应出现「新端口方向」");
 	}
 
+	// 实例多时靠搜索收窄：命中模块名时保留该节点与祖先，计数同步
+	void targetSearchNarrowsTree() {
+		const WireUpScope scope = sampleScope();
+		WireUpDialog dialog(scope, 0, QStringLiteral("dout"), settings());
+		auto *tree = dialog.findChild<QTreeWidget *>(QStringLiteral("wireTargetTree"));
+		auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("wireTargetSearch"));
+		auto *count = dialog.findChild<QLabel *>(QStringLiteral("wireTargetCount"));
+		QVERIFY(tree && search && count);
+		// u_a 当源：目标树里有 u_b、u_c、u_c.u_d 三个
+		QVERIFY(count->text().contains(QStringLiteral("3")));
+
+		search->setText(QStringLiteral("m_d"));
+		QVERIFY2(!tree->topLevelItem(1)->isHidden(), "命中项所在的祖先要保留");
+		QVERIFY2(!tree->topLevelItem(1)->child(0)->isHidden(), "命中的孙级节点要显示");
+		QVERIFY2(tree->topLevelItem(0)->isHidden(), "没命中的兄弟要收起");
+		QVERIFY(count->text().contains(QStringLiteral("1")));
+
+		search->clear();
+		QVERIFY(!tree->topLevelItem(0)->isHidden());
+		QVERIFY(!tree->topLevelItem(1)->isHidden());
+	}
+
 	// 截图（SVEDIT_WIREUP_PNG 指定路径时才写），供人工核对
 	void renderScreenshot() {
 		const QString path = qEnvironmentVariable("SVEDIT_WIREUP_PNG");
