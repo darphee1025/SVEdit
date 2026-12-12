@@ -4676,9 +4676,11 @@ void MainWindow::gotoLineNumber(int oneBasedLine) {
 		return;
 	}
 	const int line = std::clamp(oneBasedLine, 1, editor->lineCount());
+	recordCurrentLocation();
 	editor->gotoLine(line - 1);
 	editor->centerLine(line - 1);
 	editor->setFocus();
+	recordCurrentLocation();
 	updateStatusBar();
 	onNotice(QStringLiteral("已跳转到第 %1 行").arg(line));
 }
@@ -4728,13 +4730,17 @@ void MainWindow::openTerminalPath(const QString &path, int line, int column,
 		}
 		return;
 	}
-	if (!openPath(path))
-		return;
 	if (line > 0) {
+		// 终端/日志里的 `文件:行[:列]` 链接：走 navigateTo 记「出发 → 落点」，
+		// 同文件也要记（openPath 不换标签时 onTabChanged 不会触发）；随后按字符列定位。
+		if (!navigateTo(path, line - 1, 0, true))
+			return;
 		if (EditorView *editor = currentEditor())
 			editor->gotoLineColumn(line, column);
 		updateStatusBar();
+		return;
 	}
+	openPath(path);
 }
 
 void MainWindow::locateCurrentFile() {
@@ -9189,7 +9195,13 @@ void MainWindow::gotoDefinition(EditorView *editor, const QString &symbol, int p
 	}
 
 	EditorView *target = editor;
-	if (!location.file.isEmpty()) {
+	// 同文件定位不经过 navigateTo：这里补记出发与落点。否则单文件工程里
+	// 右键“跳转到定义”/F3 在两端循环时，「上一处 / 下一处」永远回不去。
+	bool trackedLocalJump = false;
+	if (location.file.isEmpty()) {
+		recordCurrentLocation();
+		trackedLocalJump = true;
+	} else {
 		jumpToLocation(location.file, location.line);
 		target = currentEditor();
 		if (!target)
@@ -9203,6 +9215,8 @@ void MainWindow::gotoDefinition(EditorView *editor, const QString &symbol, int p
 		target->centerLine(std::max(0, location.line));
 	}
 	target->setFocus();
+	if (trackedLocalJump)
+		recordCurrentLocation();
 	QString message = QStringLiteral("已定位到 %1（%2）").arg(symbol,
 		hdl::symbolKindLabel(location.kind));
 	const QString duplicateNote = duplicateModuleNoteFor(location);
@@ -9339,6 +9353,11 @@ void MainWindow::jumpToSite(const analysis::JumpSite &site, EditorView *editor) 
 
 	EditorView *target = editor;
 	m_pathNavigating = true;
+	// 同文件跳转不经过 navigateTo：补记出发与落点，否则右键“跳转到赋值 /
+	// 向上一级 / 进入子模块”在同一文件里跳来跳去时进不了「上一处 / 下一处」历史。
+	const bool trackedLocalJump = sameFile && target != nullptr;
+	if (trackedLocalJump)
+		recordCurrentLocation();
 	if (!sameFile) {
 		jumpToLocation(site.file, std::max(0, site.line));
 		target = currentEditor();
@@ -9352,6 +9371,8 @@ void MainWindow::jumpToSite(const analysis::JumpSite &site, EditorView *editor) 
 		target->selectRange(site.line, site.column, std::max(1, site.length));
 	target->centerLine(std::max(0, site.line));
 	target->setFocus();
+	if (trackedLocalJump)
+		recordCurrentLocation();
 	if (toParent || toChild)
 		updatePathBar();
 }
@@ -10406,12 +10427,14 @@ void MainWindow::openEncodingRepairForDocument(DocumentService *document) {
 	EncodingRepairDialog dialog(document->filePath(), report.encodingIssues, report.bytes,
 		report.encodingIssuesTruncated, this);
 	connect(&dialog, &EncodingRepairDialog::issueActivated, this,
-		[editor](int line) {
+		[this, editor](int line) {
 			if (!editor)
 				return;
 			const int target = std::clamp(line - 1, 0, editor->lineCount() - 1);
+			recordCurrentLocation();
 			editor->gotoLine(target);
 			editor->centerLine(target);
+			recordCurrentLocation();
 		});
 	if (dialog.exec() != QDialog::Accepted)
 		return;
@@ -12913,9 +12936,12 @@ void MainWindow::showTaskLocation(const QString &file, int line) {
 		return;
 	}
 	if (EditorView *editor = currentEditor()) {
+		// 同文件的任务条目点击同样是一次查看点跳转，补记历史（跨文件走 jumpToLocation）。
+		recordCurrentLocation();
 		editor->gotoLine(std::max(0, line));
 		editor->centerLine(std::max(0, line));
 		editor->setFocus();
+		recordCurrentLocation();
 	}
 }
 
@@ -13100,9 +13126,12 @@ void MainWindow::advanceSignalCycle() {
 	const int ordinal = m_signalCycle.nextIndex + 1;
 	const analysis::SignalStep step = m_signalCycle.steps.at(m_signalCycle.nextIndex);
 	m_signalCycle.nextIndex = (m_signalCycle.nextIndex + 1) % m_signalCycle.steps.size();
+	// 大纲里点端口/信号/参数是逐点循环的查看点，每跳一步都记入历史（同一文件内的快路径）。
+	recordCurrentLocation();
 	editor->selectRange(step.line, step.column, step.length);
 	editor->centerLine(step.line);
 	editor->setFocus();
+	recordCurrentLocation();
 	if (m_settings.signalCycleTimeoutSeconds > 0)
 		m_signalCycleTimer->start();
 	onNotice(QStringLiteral("%1 %2：%3（%4/%5）")

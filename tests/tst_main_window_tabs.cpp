@@ -951,6 +951,74 @@ private slots:
 		QCOMPARE(editor->selectedText(), QStringLiteral("clk"));
 	}
 
+	// 同文件内的右键跳转（定义 / 赋值）也必须进「上一处 / 下一处」历史：
+	// 以前只有跨文件才走 navigateTo 记录，同一文件里跳来跳去回不去。
+	void sameFileJumpsJoinHistory() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", QDir(dir.path()).filePath(QStringLiteral("state")).toLocal8Bit());
+		const QString path = QDir(dir.path()).filePath(QStringLiteral("same.sv"));
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		file.write(
+			"module demo (\n"
+			"  input logic clk,\n"
+			"  input logic a,\n"
+			"  output logic y\n"
+			");\n"
+			"  logic w;\n"
+			"  assign w = a;\n"
+			"  always_ff @(posedge clk) begin\n"
+			"    y <= w;\n"
+			"  end\n"
+			"endmodule\n");
+		file.close();
+
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		QVERIFY(window.openPath(path));
+		EditorView *editor = window.currentEditor();
+		QVERIFY(editor != nullptr);
+		const auto currentLine = [editor] {
+			return static_cast<int>(editor->send(SCI_LINEFROMPOSITION,
+				static_cast<uptr_t>(editor->send(SCI_GETCURRENTPOS))));
+		};
+
+		// ① 跳转到定义：clk 从 always 行跳回端口声明行，再按历史退回原行。
+		const int clkPos = editor->documentText().lastIndexOf(QStringLiteral("clk"));
+		emit editor->symbolDefinitionRequested(QStringLiteral("clk"), clkPos, false);
+		QCOMPARE(currentLine(), 1);
+		QAction *back = window.findChild<QAction *>(QStringLiteral("actionHistoryBack"));
+		QVERIFY(back != nullptr);
+		QVERIFY2(back->isEnabled(), "同文件定义跳转应进入上一处历史");
+		back->trigger();
+		QCOMPARE(currentLine(), 0);
+
+		// ② 跳转到赋值：从读取处跳到 assign 行，再退回读取行。
+		editor->setCaretPosition(8, 9);
+		const int readPos = editor->documentText().lastIndexOf(QStringLiteral("w;"));
+		emit editor->signalAssignmentRequested(QStringLiteral("w"), readPos);
+		QCOMPARE(currentLine(), 6);
+		back->trigger();
+		QCOMPARE(currentLine(), 8);
+
+		// ③ 终端/日志里的 `文件:行` 链接：同文件跳到指定行也要能回退。
+		QVERIFY(QMetaObject::invokeMethod(&window, "openTerminalPath",
+			Qt::DirectConnection, Q_ARG(QString, path), Q_ARG(int, 10),
+			Q_ARG(int, 1), Q_ARG(bool, false)));
+		QCOMPARE(currentLine(), 9);
+		back->trigger();
+		QCOMPARE(currentLine(), 8);
+
+		// ④ 大纲里点信号（端口/参数同一入口）逐点循环跳转，也进历史。
+		auto *outline = window.findChild<svedit::OutlinePanel *>();
+		QVERIFY(outline != nullptr);
+		emit outline->signalActivated(QStringLiteral("w"), 8);
+		QVERIFY2(currentLine() != 8, "信号循环应跳到定义/赋值/使用位置");
+		back->trigger();
+		QCOMPARE(currentLine(), 8);
+	}
+
 	void dirtyDocumentProducesSnapshotWithoutTouchingSource() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());
