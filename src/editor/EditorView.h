@@ -247,6 +247,8 @@ public:
 	void selectionByteRange(int *start, int *end) const;
 	/// 主选区文本；无选区时为空。
 	QString selectedText() const;
+	/// 在光标/选区处插入一段文本（替代选区，一步撤销）。只读文档返回 false。
+	bool insertTextAtSelection(const QString &text);
 
 	enum class GvimMode {
 		Normal,
@@ -318,6 +320,10 @@ signals:
 	void yamlDiagnosticsChanged(const QVector<svedit::yaml::Issue> &issues);
 	/// 文档级检查结果有更新（YAML / 环境变量 / 语法 / 隐式线网），供问题面板防抖汇总。
 	void diagnosticsChanged();
+	/// 编辑器内完成复制/剪切（Ctrl+C/X 或右键菜单）：file/line 是选区首行（0 基）。
+	void textCopied(const QString &file, int line, const QString &text);
+	/// 右键菜单「剪切板历史…」：globalPos 用于把弹层放在鼠标处。
+	void clipboardHistoryRequested(const QPoint &globalPos);
 	/// 右键“跳转到定义”：symbol 为标识符，position 为其起始字节位置。
 	void symbolDefinitionRequested(const QString &symbol, int position, bool macro);
 	/// 右键“跳转到赋值”：跳到光标处信号被赋值的位置（跨模块时在边界停一次）。

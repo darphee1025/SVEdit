@@ -5089,6 +5089,26 @@ QString EditorView::selectedText() const {
 	return QString::fromUtf8(bytes.constData() + start, end - start);
 }
 
+bool EditorView::insertTextAtSelection(const QString &text) {
+	if (text.isEmpty())
+		return true;
+	if (!ensureWritable())
+		return false;
+	// 换行跟随当前文档（CRLF 文件里插入的多行片段不能混进裸 LF）。
+	QString normalized = text;
+	normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+	normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+	const int eolMode = static_cast<int>(send(SCI_GETEOLMODE));
+	if (eolMode == SC_EOL_CRLF)
+		normalized.replace(QStringLiteral("\n"), QStringLiteral("\r\n"));
+	else if (eolMode == SC_EOL_CR)
+		normalized.replace(QStringLiteral("\n"), QStringLiteral("\r"));
+	const QByteArray utf8 = normalized.toUtf8();
+	send(SCI_REPLACESEL, 0, reinterpret_cast<sptr_t>(utf8.constData()));
+	setFocus();
+	return true;
+}
+
 QString EditorView::symbolAt(int position, int *startPosition, bool *macro) const {
 	if (macro)
 		*macro = false;
@@ -6670,6 +6690,8 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 	copy->setEnabled(hasSelection);
 	QAction *paste = menu.addAction(QStringLiteral("粘贴"));
 	paste->setEnabled(send(SCI_CANPASTE) != 0);
+	QAction *clipboardHistory = menu.addAction(QStringLiteral("剪切板历史…"));
+	clipboardHistory->setToolTip(QStringLiteral("从剪贴板历史里选一条插入（Ctrl+Shift+V）"));
 	menu.addSeparator();
 	QAction *selectAll = menu.addAction(QStringLiteral("全选"));
 	(void)selectAll;
@@ -6729,12 +6751,20 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 		send(SCI_UNDO);
 	else if (chosen == redo)
 		send(SCI_REDO);
-	else if (chosen == cut)
+	else if (chosen == cut) {
+		if (hasSelection)
+			emit textCopied(filePath(), lineAtPosition(std::min(selStart, selEnd)),
+				selectedText());
 		send(SCI_CUT);
-	else if (chosen == copy)
+	} else if (chosen == copy) {
+		if (hasSelection)
+			emit textCopied(filePath(), lineAtPosition(std::min(selStart, selEnd)),
+				selectedText());
 		send(SCI_COPY);
-	else if (chosen == paste)
+	} else if (chosen == paste)
 		send(SCI_PASTE);
+	else if (chosen == clipboardHistory)
+		emit clipboardHistoryRequested(event->globalPos());
 	else if (chosen == selectAll)
 		send(SCI_SELECTALL);
 	else if (chosen == autoExpand)
@@ -6860,6 +6890,16 @@ void EditorView::keyPressEvent(QKeyEvent *event) {
 		&& !m_columnSelectionMode && alignClosingLineOnTab()) {
 		event->accept();
 		return;
+	}
+	// 编辑器内复制/剪切：把来源（文件:行）记给剪贴板历史；无选区时不记
+	// （Scintilla 会把当前行复制走，由剪贴板监听按「系统」收录）。
+	if (event->modifiers() == Qt::ControlModifier
+		&& (event->key() == Qt::Key_C || event->key() == Qt::Key_X)) {
+		const QString text = selectedText();
+		if (!text.isEmpty()) {
+			const int start = static_cast<int>(send(SCI_GETSELECTIONSTART));
+			emit textCopied(filePath(), lineAtPosition(start), text);
+		}
 	}
 	ScintillaEditBase::keyPressEvent(event);
 	if (m_columnSelectionMode) {

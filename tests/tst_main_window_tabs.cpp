@@ -953,6 +953,90 @@ private slots:
 
 	// 同文件内的右键跳转（定义 / 赋值）也必须进「上一处 / 下一处」历史：
 	// 以前只有跨文件才走 navigateTo 记录，同一文件里跳来跳去回不去。
+	// 剪贴板历史：三个入口（工具栏动作/快捷键、右键信号）、插入一步撤销、
+	// 固定项跨会话保留（只落盘固定项）。
+	void clipboardHistoryEntriesPasteUndoAndPersistPins() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString stateDir = QDir(dir.path()).filePath(QStringLiteral("state"));
+		qputenv("SVEDIT_STATE_DIR", stateDir.toLocal8Bit());
+		const QString path = QDir(dir.path()).filePath(QStringLiteral("clip.sv"));
+		{
+			QFile file(path);
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			file.write("module demo;\n  assign q = x;\n  // hook\nendmodule\n");
+		}
+
+		{
+			MainWindow window;
+			window.setRestoreOnStartup(false);
+			QVERIFY(window.openPath(path));
+			EditorView *editor = window.currentEditor();
+			QVERIFY(editor != nullptr);
+
+			QAction *action = window.findChild<QAction *>(QStringLiteral("actionClipboardHistory"));
+			QVERIFY(action != nullptr);
+			// 全局动作避开终端粘贴（Ctrl+Shift+V），编辑器内另有同键局部快捷键。
+			QCOMPARE(action->shortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+V")));
+			QToolBar *toolBar = window.findChild<QToolBar *>(QStringLiteral("mainToolBar"));
+			QVERIFY(toolBar != nullptr);
+			QVERIFY(toolBar->widgetForAction(action) != nullptr);
+			bool sawEditorShortcut = false;
+			for (QShortcut *shortcut : editor->findChildren<QShortcut *>(
+					QStringLiteral("clipboardHistoryShortcut"))) {
+				sawEditorShortcut = sawEditorShortcut
+					|| shortcut->key() == QKeySequence(QStringLiteral("Ctrl+Shift+V"));
+			}
+			QVERIFY2(sawEditorShortcut, "编辑器内应有 Ctrl+Shift+V 的剪贴板历史快捷键");
+
+			// 编辑器内复制（等价于 Ctrl+C 的接线）：来源记成 文件:行。
+			emit editor->textCopied(editor->filePath(), 1, QStringLiteral("data"));
+
+			// 入口一：快捷键动作打开；固定这条并关闭。
+			action->trigger();
+			auto *popup = window.findChild<QWidget *>(QStringLiteral("clipboardPopup"));
+			QVERIFY(popup != nullptr);
+			QVERIFY(popup->isVisible());
+			auto *search = popup->findChild<QLineEdit *>(QStringLiteral("clipboardSearch"));
+			QVERIFY(search != nullptr);
+			QTest::keyClick(search, Qt::Key_P, Qt::ControlModifier);
+			QTest::keyClick(search, Qt::Key_Escape);
+			QVERIFY(!popup->isVisible());
+
+			// 入口二：右键菜单信号在同一位置打开。
+			emit editor->clipboardHistoryRequested(QPoint(300, 300));
+			QVERIFY(popup->isVisible());
+
+			// Enter 插入到光标处，一步撤销还原。
+			editor->setCaretPosition(2, 0);
+			QTest::keyClick(search, Qt::Key_Return);
+			QVERIFY2(editor->documentText().contains(QStringLiteral("data")),
+				qPrintable(editor->documentText()));
+			editor->send(SCI_UNDO);
+			QVERIFY(!editor->documentText().contains(QStringLiteral("data")));
+		}
+
+		// 重新启动：固定项还在（只落盘固定项，最近区不保留）。
+		{
+			MainWindow window;
+			window.setRestoreOnStartup(false);
+			QVERIFY(window.openPath(path));
+			EditorView *editor = window.currentEditor();
+			QVERIFY(editor != nullptr);
+			QAction *action = window.findChild<QAction *>(QStringLiteral("actionClipboardHistory"));
+			QVERIFY(action != nullptr);
+			editor->setCaretPosition(2, 0);
+			action->trigger();
+			auto *popup = window.findChild<QWidget *>(QStringLiteral("clipboardPopup"));
+			auto *search = popup->findChild<QLineEdit *>(QStringLiteral("clipboardSearch"));
+			QVERIFY(search != nullptr);
+			QTest::keyClick(search, Qt::Key_Return);
+			QVERIFY2(editor->documentText().contains(QStringLiteral("data")),
+				qPrintable(editor->documentText()));
+		}
+		qputenv("SVEDIT_STATE_DIR", QByteArray());
+	}
+
 	void sameFileJumpsJoinHistory() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());

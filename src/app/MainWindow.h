@@ -73,6 +73,11 @@ class QToolButton;
 
 namespace svedit {
 
+namespace clipboard {
+class ClipboardHistory;
+class ClipboardPopup;
+}
+
 namespace diagram {
 class ModuleDiagramWindow;
 }
@@ -458,6 +463,10 @@ private:
 	void refreshTasks(bool rescanProject = false, bool userRequested = false);
 	bool tasksPanelVisible() const;
 	void showTaskLocation(const QString &file, int line);
+	/// 在 globalAnchor 处弹出剪贴板历史（记录当前编辑器作为插入目标）。
+	void openClipboardPopupAt(const QPoint &globalAnchor);
+	/// 剪贴板弹层的锚点：当前编辑器光标下方；没有编辑器时退回工具栏按钮。
+	QPoint clipboardAnchorPoint();
 	void offerStartupChooser();
 	void openProjectDialog();
 	void newProject();
@@ -904,6 +913,12 @@ private:
 	QAction *m_actSignalPath = nullptr;
 	QAction *m_actHistoryBack = nullptr;
 	QAction *m_actHistoryForward = nullptr;
+	QAction *m_actClipboardHistory = nullptr;
+	QToolButton *m_clipboardButton = nullptr;
+	std::unique_ptr<clipboard::ClipboardHistory> m_clipboardHistory;
+	clipboard::ClipboardPopup *m_clipboardPopup = nullptr;
+	/// 打开弹层时锁定的插入目标；弹层期间切换标签不回改它。
+	QPointer<EditorView> m_clipboardTargetEditor;
 	QToolBar *m_toolBar = nullptr;
 	QMenu *m_languageMenu = nullptr;
 	QLabel *m_labelLanguage = nullptr;

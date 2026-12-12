@@ -2661,6 +2661,31 @@ private slots:
 		QVERIFY(unclosedString);
 	}
 
+	// 编辑器内复制把「文件:行」交给剪贴板历史；插入历史条目是一步撤销。
+	void clipboardCopyReportsSourceAndInsertIsUndoable() {
+		EditorView view;
+		QString error;
+		QVERIFY2(view.setLanguage(QStringLiteral("systemverilog"), &error), qPrintable(error));
+		view.setFilePath(QStringLiteral("/tmp/copy.sv"));
+		view.setDocumentText(QStringLiteral(
+			"module m;\n"
+			"  assign q = data;\n"
+			"endmodule\n"));
+		view.selectRange(1, 13, 4); // "data"
+		QSignalSpy spy(&view, &EditorView::textCopied);
+		QTest::keyClick(&view, Qt::Key_C, Qt::ControlModifier);
+		QCOMPARE(spy.count(), 1);
+		QCOMPARE(spy.at(0).at(0).toString(), QStringLiteral("/tmp/copy.sv"));
+		QCOMPARE(spy.at(0).at(1).toInt(), 1);
+		QCOMPARE(spy.at(0).at(2).toString(), QStringLiteral("data"));
+
+		view.selectRange(1, 2, 6); // "assign"
+		QVERIFY(view.insertTextAtSelection(QStringLiteral("drive")));
+		QCOMPARE(view.lineTextAt(1), QStringLiteral("  drive q = data;"));
+		view.send(SCI_UNDO);
+		QCOMPARE(view.lineTextAt(1), QStringLiteral("  assign q = data;"));
+	}
+
 	void diagnosticIssuesWarnNonAsciiInCodeOnly() {
 		EditorView view;
 		QString error;

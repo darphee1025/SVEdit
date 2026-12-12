@@ -129,6 +129,8 @@
 #include "log/LogPanel.h"
 #include "terminal/TerminalPanel.h"
 #include "log/RunLog.h"
+#include "clipboard/ClipboardHistory.h"
+#include "clipboard/ClipboardPopup.h"
 #include "lint/BuiltinLint.h"
 #include "lint/LintCleanup.h"
 #include "lint/LintRunner.h"
@@ -871,6 +873,9 @@ MainWindow::MainWindow(QWidget *parent)
 }
 
 MainWindow::~MainWindow() {
+	// 弹层是顶层 Popup：先于成员析构销毁，避免收尾重绘读到已释放的剪贴板历史。
+	delete m_clipboardPopup;
+	m_clipboardPopup = nullptr;
 	// 通知容器仍存活时完成最后刷新；随后 store 析构兜底不得回调已析构的成员。
 	m_pinyinUserStore.flush();
 	// QWidget 基类析构会关闭 dock 并再发 visibilityChanged；必须先断开 dock 入站连接，
@@ -1306,6 +1311,21 @@ void MainWindow::createActions() {
 	m_actHistoryForward->setToolTip(QStringLiteral("前进到下一个编辑或查看位置。快捷键 Alt+Right"));
 	connect(m_actHistoryForward, &QAction::triggered, this, &MainWindow::goForwardInHistory);
 
+	m_actClipboardHistory = new QAction(QStringLiteral("剪切板"), this);
+	m_actClipboardHistory->setObjectName(QStringLiteral("actionClipboardHistory"));
+	// 终端把 Ctrl+Shift+V 用作粘贴，不能再抢；编辑器内另有同键的局部快捷键（见编辑器接线）。
+	m_actClipboardHistory->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+V")));
+	m_actClipboardHistory->setToolTip(QStringLiteral(
+		"剪贴板历史（Ctrl+Alt+V；编辑器内 Ctrl+Shift+V）：滚轮/↑↓ 选择，Enter 插入，"
+		"Ctrl+P 固定，Del 删除"));
+	connect(m_actClipboardHistory, &QAction::triggered, this, [this] {
+		if (m_clipboardPopup && m_clipboardPopup->isVisible()) {
+			m_clipboardPopup->hide();
+			return;
+		}
+		openClipboardPopupAt(clipboardAnchorPoint());
+	});
+
 	m_actProjectSearch = new QAction(QStringLiteral("在工作目录中搜索…"), this);
 	m_actProjectSearch->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+F")));
 	connect(m_actProjectSearch, &QAction::triggered, this, [this] {
@@ -1343,7 +1363,7 @@ void MainWindow::createActions() {
 			m_actFindNext, m_actFindPrev, m_actProjectSearch, m_actSettings,
 			m_actDefinition, m_actAssignment, m_actComplete, m_actTraceDriver, m_actTraceLoad,
 			m_actSignalPath, m_actAddToDiagram,
-			m_actHistoryBack, m_actHistoryForward,
+			m_actHistoryBack, m_actHistoryForward, m_actClipboardHistory,
 			m_actBuiltinPinyin}) {
 		addAction(action);
 	}
@@ -1358,7 +1378,7 @@ void MainWindow::createActions() {
 		m_actCloseProject });
 	m_actionsEdit = { m_actUndo, m_actRedo, m_actAddCaret, m_actSingleCaret, m_actColumnMode, m_actToggleComment,
 		m_actGenerateInstance, m_actFormat, m_actTabsToSpaces, m_actDefinition, m_actAssignment, m_actComplete, m_actTraceDriver,
-		m_actTraceLoad, m_actSignalPath, m_actAddToDiagram, m_actAddFileHeader };
+		m_actTraceLoad, m_actSignalPath, m_actAddToDiagram, m_actAddFileHeader, m_actClipboardHistory };
 	m_actionsSearch = { m_actFind, m_actFindNext, m_actFindPrev, m_actReplace, m_actProjectSearch };
 	m_actOutlineEmbedded = new QAction(QStringLiteral("大纲嵌入项目层次（上下）"), this);
 	m_actOutlineEmbedded->setObjectName(QStringLiteral("actionOutlineEmbedded"));
@@ -2034,6 +2054,40 @@ void MainWindow::createToolBar() {
 	// 把 Lint 截成“Lin”；交给 sizeHint 随字体与菜单箭头一起算。
 	rebuildLintMenu();
 	updateLintButton();
+	add(m_actClipboardHistory, "edit-paste");
+	m_clipboardButton = qobject_cast<QToolButton *>(
+		m_toolBar->widgetForAction(m_actClipboardHistory));
+	// 剪贴板历史：最近区仅在本次运行；固定项写状态目录，跨会话恢复。
+	m_clipboardHistory = std::make_unique<clipboard::ClipboardHistory>();
+	m_clipboardHistory->load();
+	m_clipboardPopup = new clipboard::ClipboardPopup(m_clipboardHistory.get(), this);
+	m_clipboardPopup->setSettings(m_settings);
+	connect(m_clipboardPopup, &clipboard::ClipboardPopup::pasteRequested, this,
+		[this](const QString &text, bool copyOnly) {
+			if (copyOnly) {
+				QGuiApplication::clipboard()->setText(text);
+				onNotice(QStringLiteral("已复制到剪贴板（未插入）"));
+				return;
+			}
+			EditorView *target = m_clipboardTargetEditor.data();
+			if (target && target->insertTextAtSelection(text)) {
+				target->setFocus();
+				onNotice(QStringLiteral("已插入剪贴板历史内容"));
+				return;
+			}
+			QGuiApplication::clipboard()->setText(text);
+			onNotice(QStringLiteral("没有可插入的编辑器或文档只读，已复制到剪贴板"));
+		});
+	connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
+		if (!m_clipboardHistory)
+			return;
+		const QString text = QGuiApplication::clipboard()->text();
+		if (text.isEmpty())
+			return;
+		m_clipboardHistory->addText(text);
+		if (m_clipboardPopup && m_clipboardPopup->isVisible())
+			m_clipboardPopup->refreshFromHistory();
+	});
 	m_toolBar->addSeparator();
 	add(m_actDefinition, "go-jump");
 	add(m_actAssignment, "go-jump");
@@ -2874,6 +2928,27 @@ void MainWindow::wireEditor(EditorView *editor, DocumentService *document) {
 		[this, editor](const QString &symbol, int position) {
 			gotoHierarchyEnter(editor, symbol, position);
 		});
+	connect(editor, &EditorView::textCopied, this,
+		[this](const QString &file, int line, const QString &text) {
+			if (!m_clipboardHistory || text.isEmpty())
+				return;
+			m_clipboardHistory->addText(text, file, line);
+			if (m_clipboardPopup && m_clipboardPopup->isVisible())
+				m_clipboardPopup->refreshFromHistory();
+		});
+	connect(editor, &EditorView::clipboardHistoryRequested, this,
+		[this](const QPoint &globalPos) { openClipboardPopupAt(globalPos); });
+	// 编辑器内 Ctrl+Shift+V 打开剪贴板历史（终端里的 Ctrl+Shift+V 仍是自己的粘贴）。
+	auto *clipboardShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+V")), editor);
+	clipboardShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+	clipboardShortcut->setObjectName(QStringLiteral("clipboardHistoryShortcut"));
+	connect(clipboardShortcut, &QShortcut::activated, this, [this] {
+		if (m_clipboardPopup && m_clipboardPopup->isVisible()) {
+			m_clipboardPopup->hide();
+			return;
+		}
+		openClipboardPopupAt(clipboardAnchorPoint());
+	});
 	connect(editor, &EditorView::symbolHoverRequested, this,
 		[this, editor](const QString &symbol, int position, const QPoint &globalPos, bool macro) {
 			showSymbolTooltip(editor, symbol, position, globalPos, macro);
@@ -11031,6 +11106,7 @@ QVector<ShortcutEntry> MainWindow::shortcutSpecs() {
 	add(QStringLiteral("gotoLine"), QStringLiteral("跳行"), m_actGotoLine);
 	add(QStringLiteral("historyBack"), QStringLiteral("上一处编辑/查看点"), m_actHistoryBack);
 	add(QStringLiteral("historyForward"), QStringLiteral("下一处编辑/查看点"), m_actHistoryForward);
+	add(QStringLiteral("clipboardHistory"), QStringLiteral("剪贴板历史"), m_actClipboardHistory);
 	add(QStringLiteral("replace"), QStringLiteral("替换"), m_actReplace);
 	add(QStringLiteral("projectSearch"), QStringLiteral("在工作目录中搜索"), m_actProjectSearch);
 	add(QStringLiteral("fontBigger"), QStringLiteral("放大字号"), m_actFontBigger);
@@ -11153,6 +11229,8 @@ void MainWindow::applySettings(const AppSettings &settings) {
 	const bool sharedAnalysisChanged = m_settings.sharedAnalysisCache
 		!= settings.sharedAnalysisCache;
 	m_settings = settings;
+	if (m_clipboardPopup)
+		m_clipboardPopup->setSettings(m_settings);
 	if (sharedAnalysisChanged) {
 		clearAnalysisCache();
 		m_projectTasksReady = false;
@@ -12928,6 +13006,29 @@ void MainWindow::refreshTasks(bool rescanProject, bool userRequested) {
 		visible = m_taskMatcher.scan(currentText, currentPath);
 	}
 	m_tasksPanel->setTasks(visible);
+}
+
+QPoint MainWindow::clipboardAnchorPoint() {
+	EditorView *editor = currentEditor();
+	if (editor) {
+		const sptr_t position = editor->send(SCI_GETCURRENTPOS);
+		const int x = static_cast<int>(editor->send(SCI_POINTXFROMPOSITION, 0, position));
+		const int y = static_cast<int>(editor->send(SCI_POINTYFROMPOSITION, 0, position));
+		const int row = static_cast<int>(editor->send(SCI_LINEFROMPOSITION, position));
+		const int lineHeight = static_cast<int>(editor->send(SCI_TEXTHEIGHT, row));
+		return editor->viewport()->mapToGlobal(QPoint(x, y + std::max(1, lineHeight)));
+	}
+	if (m_clipboardButton && m_clipboardButton->isVisible())
+		return m_clipboardButton->mapToGlobal(QPoint(0, m_clipboardButton->height()));
+	return mapToGlobal(rect().center());
+}
+
+void MainWindow::openClipboardPopupAt(const QPoint &globalAnchor) {
+	if (!m_clipboardPopup || !m_clipboardHistory)
+		return;
+	m_clipboardTargetEditor = currentEditor();
+	m_clipboardPopup->refreshFromHistory();
+	m_clipboardPopup->showAt(globalAnchor);
 }
 
 void MainWindow::showTaskLocation(const QString &file, int line) {
