@@ -2928,6 +2928,8 @@ void MainWindow::wireEditor(EditorView *editor, DocumentService *document) {
 		[this, editor](const QString &symbol, int position) {
 			gotoHierarchyEnter(editor, symbol, position);
 		});
+	// 任务标签高亮用设置里的同一份标签表（含自定义标签）。
+	editor->setTaskTags(m_settings.taskTags);
 	connect(editor, &EditorView::textCopied, this,
 		[this](const QString &file, int line, const QString &text) {
 			if (!m_clipboardHistory || text.isEmpty())
@@ -11418,6 +11420,8 @@ void MainWindow::applySettings(const AppSettings &settings) {
 			m_outline->refreshStatusColor();
 		if (m_issuesPanel)
 			m_issuesPanel->refreshColors();
+		if (m_tasksPanel)
+			m_tasksPanel->refreshColors();
 			if (m_logPanel)
 				m_logPanel->refreshColors();
 		if (m_labelReadOnly)
@@ -11463,6 +11467,10 @@ void MainWindow::applySettings(const AppSettings &settings) {
 	}
 	if (m_tasksPanel) {
 		m_tasksPanel->setTags(m_settings.taskTags);
+		for (const Tab &tab : m_tabList) {
+			if (tab.editor)
+				tab.editor->setTaskTags(m_settings.taskTags);
+		}
 		m_taskMatcher.setTags(m_settings.taskTags);
 		m_projectTaskCache.clear();
 		m_projectTasksReady = false;

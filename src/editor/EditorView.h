@@ -13,6 +13,7 @@
 #include "hdl/Preprocessor.h"
 #include "input/TextInputController.h"
 #include "issues/Issues.h"
+#include "settings/AppSettings.h"
 #include "project/FileList.h"
 #include "search/SearchModel.h"
 #include "yaml/YamlChecker.h"
@@ -101,6 +102,8 @@ public:
 	const QVector<hdl::HdlImplicitNet> &implicitNets() const { return m_implicitNets; }
 	/// 「本文件不标记」出口：关掉后不再画竖条与点线，也不出行内提示。
 	void setImplicitMarksEnabled(bool enabled);
+	/// 任务标签（FIXME/TODO/自定义）的加粗高亮：设置里的标签表变化后推送。
+	void setTaskTags(const QVector<TaskTag> &tags);
 	bool implicitMarksEnabled() const { return m_markImplicitNets; }
 	/// 改动脉条（Change History）：行号左侧细竖条标记本会话各行相对磁盘的状态。
 	/// 双色口径：橙=与磁盘不同（含保存后回退旧版），绿=改过且已保存；恢复原样/未改动不显示。
@@ -597,6 +600,7 @@ private:
 	/// 语义分析（隐式线网、端口/类指示）实际使用的文本：影子新鲜时用影子，否则退回原文。
 	QString effectiveAnalysisText(const QString &raw) const;
 	void clearHdlDiagnostics();
+	QVector<TaskTag> m_taskTags;
 	QTimer *m_portTimer = nullptr;
 	QTimer *m_structureIssueTimer = nullptr;
 	QTimer *m_occurrenceTimer = nullptr;

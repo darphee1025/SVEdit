@@ -27,6 +27,8 @@ public:
 
 	void setTasks(const QVector<tasks::TaskItem> &tasks);
 	void setTags(const QVector<TaskTag> &tags);
+	/// 主题切换后按新的语义色重建列表（优先级颜色随主题推导）。
+	void refreshColors();
 	void setProjectAvailable(bool available);
 	bool projectScope() const;
 

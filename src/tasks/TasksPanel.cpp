@@ -29,16 +29,19 @@ int priorityRank(TaskPriority priority) {
 	return static_cast<int>(priority);
 }
 
+/// 任务面板与源码里的标签共用一套语义色：高=错误、中=警告、低=提示蓝
+/// （低不用信息档灰，避免与注释文字同色）。随主题推导，切换主题时由
+/// MainWindow 调 refreshColors() 重建。
 QColor priorityColor(TaskPriority priority) {
 	switch (priority) {
 	case TaskPriority::High:
-		return QColor(0xd3, 0x2f, 0x2f);
+		return semanticColor(currentTheme(), SemanticTier::Error);
 	case TaskPriority::Medium:
-		return QColor(0xb2, 0x6a, 0x00);
+		return semanticColor(currentTheme(), SemanticTier::Warning);
 	case TaskPriority::Low:
-		return QColor(0x55, 0x5f, 0x6b);
+		return semanticColor(currentTheme(), SemanticTier::Notice);
 	}
-	return QColor(0x55, 0x5f, 0x6b);
+	return semanticColor(currentTheme(), SemanticTier::Notice);
 }
 
 } // namespace
@@ -166,6 +169,10 @@ void TasksPanel::setTasks(const QVector<tasks::TaskItem> &tasks) {
 void TasksPanel::setTags(const QVector<TaskTag> &tags) {
 	m_tags = tags;
 	rebuildTagFilter();
+}
+
+void TasksPanel::refreshColors() {
+	rebuild();
 }
 
 void TasksPanel::setProjectAvailable(bool available) {

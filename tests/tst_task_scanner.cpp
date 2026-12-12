@@ -25,17 +25,24 @@ private slots:
 		QCOMPARE(items.at(0).line, 0);
 		QCOMPARE(items.at(0).text, QStringLiteral("first task"));
 		QCOMPARE(items.at(0).priority, TaskPriority::Medium);
+		// 列号（QChar，0 基）给编辑器上样式用：// 后、块注释第一行从 /* 之后起算。
+		QCOMPARE(items.at(0).column, 3);
 		QCOMPARE(items.at(1).tag, QStringLiteral("FIXME"));
 		QCOMPARE(items.at(1).priority, TaskPriority::High);
+		QCOMPARE(items.at(1).column, 2);
 		QCOMPARE(items.at(2).line, 2);
 		QCOMPARE(items.at(2).text, QStringLiteral("block comment"));
+		QCOMPARE(items.at(2).column, 3);
 		QCOMPARE(items.at(3).line, 3);
 		QCOMPARE(items.at(3).tag, QStringLiteral("todo"));
+		QCOMPARE(items.at(3).column, 3);
 		QCOMPARE(items.at(4).line, 4);
 		QCOMPARE(items.at(4).tag, QStringLiteral("MARK"));
 		QCOMPARE(items.at(4).priority, TaskPriority::Low);
+		QCOMPARE(items.at(4).column, 3);
 		QCOMPARE(items.at(5).tag, QStringLiteral("TODO"));
 		QCOMPARE(items.at(5).line, 6);
+		QCOMPARE(items.at(5).column, 12);
 		QCOMPARE(items.at(5).text, QStringLiteral("no colon text"));
 	}
 

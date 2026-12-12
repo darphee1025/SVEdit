@@ -15,6 +15,7 @@
 #include "hdl/HdlStructure.h"
 #include "hdl/SystemRoutines.h"
 #include "log/LogSyntax.h"
+#include "tasks/TaskScanner.h"
 #include "python/PythonKeywordSets.h"
 #include "yaml/YamlChecker.h"
 
@@ -173,6 +174,12 @@ constexpr int kYamlWarningIndicator = 19;
 constexpr int kConfigVariableIndicator = 17;
 // 配置文件行级提示（引用路径不存在等）：琥珀色，与 YAML 警告同色系。
 constexpr int kConfigNoteIndicator = 15;
+// 任务标签（FIXME/TODO/自定义）三个优先级各占一个样式：颜色按 id 全局生效，
+// 还要分别设 bold=1 / italic=0。99–110 之间空闲（config 91–98、log 111+、
+// dump 60–69；自绘样式 id 必须 <128）。
+constexpr int kTaskTagHighStyle = 101;
+constexpr int kTaskTagMediumStyle = 102;
+constexpr int kTaskTagLowStyle = 103;
 // 方向关键字单独用一个加粗样式：LexVerilog 的 portstyling 会把 input 之后的整段声明
 // 都标成 SCE_V_INPUT，直接加粗会连 wire/位宽/端口名一起变粗。
 constexpr int kPortKeywordStyle = 90;
@@ -2128,6 +2135,22 @@ void EditorView::applyTheme() {
 	send(SCI_SETFOLDMARGINCOLOUR, 1, styleColour(c.foldBack));
 	// 折叠栏背景取同一个颜色，避免 Scintilla 的双色点阵纹理。
 	send(SCI_SETFOLDMARGINHICOLOUR, 1, styleColour(c.foldBack));
+	// 任务标签：加粗、正体（注释本身可能斜体），颜色按优先级取语义档位；
+	// 低优先级用提示蓝，避免与注释文字同色。
+	const struct TaskTagStyle {
+		int style;
+		QColor color;
+	} taskTagStyles[] = {
+		{kTaskTagHighStyle, c.semanticError},
+		{kTaskTagMediumStyle, c.semanticWarning},
+		{kTaskTagLowStyle, c.semanticNotice},
+	};
+	for (const TaskTagStyle &entry : taskTagStyles) {
+		send(SCI_STYLESETFORE, entry.style, styleColour(entry.color));
+		send(SCI_STYLESETBACK, entry.style, styleColour(c.background));
+		send(SCI_STYLESETBOLD, entry.style, 1);
+		send(SCI_STYLESETITALIC, entry.style, 0);
+	}
 	updateDumpRulerAppearance();
 }
 
@@ -2864,6 +2887,14 @@ void EditorView::refreshPortHighlight() {
 	highlightDeclaredNames();
 }
 
+void EditorView::setTaskTags(const QVector<TaskTag> &tags) {
+	if (m_taskTags == tags)
+		return;
+	m_taskTags = tags;
+	// 设置页改标签后立即重扫一次，不必等下一次编辑。
+	highlightDeclaredNames();
+}
+
 void EditorView::setImplicitMarksEnabled(bool enabled) {
 	if (m_markImplicitNets == enabled)
 		return;
@@ -3438,6 +3469,37 @@ void EditorView::highlightDeclaredNames(const QByteArray *rawBytes) {
 			continue;
 		}
 		++i;
+	}
+	// 任务标签（与任务面板同一识别规则）：只给注释开头的标签词上专用样式——
+	// 加粗、正体、按优先级取语义色。必须在下面恢复 lexerStyledTo 之前写入：
+	// 上色会倒退 Scintilla 的「已着色到」，不恢复的话末行重扫会把标签样式盖回注释色。
+	if (!m_taskTags.isEmpty()) {
+		const QVector<tasks::TaskItem> tagItems =
+			tasks::scanTasks(QString::fromUtf8(bytes), filePath(), m_taskTags);
+		for (const tasks::TaskItem &item : tagItems) {
+			if (item.line < 0 || item.line >= rawLineStarts.size())
+				continue;
+			const int lineStart = rawLineStarts.at(item.line);
+			int lineEnd = bytes.indexOf('\n', lineStart);
+			if (lineEnd < 0)
+				lineEnd = bytes.size();
+			const QString lineText = QString::fromUtf8(bytes.mid(lineStart, lineEnd - lineStart));
+			if (item.column < 0 || item.column >= lineText.size())
+				continue;
+			const int byteStart = lineStart + lineText.left(item.column).toUtf8().size();
+			const QByteArray tag = item.tag.toUtf8();
+			// 列口径漂移时宁缺勿错：确认那里的字节确实还是这个标签。
+			if (byteStart + tag.size() > bytes.size()
+				|| bytes.mid(byteStart, tag.size()).compare(tag, Qt::CaseInsensitive) != 0)
+				continue;
+			int style = kTaskTagLowStyle;
+			if (item.priority == TaskPriority::High)
+				style = kTaskTagHighStyle;
+			else if (item.priority == TaskPriority::Medium)
+				style = kTaskTagMediumStyle;
+			send(SCI_STARTSTYLING, byteStart, style);
+			send(SCI_SETSTYLING, tag.size(), style);
+		}
 	}
 	// 恢复进入时的词法扫描进度（只改位置，不写样式）。
 	send(SCI_STARTSTYLING, std::clamp(lexerStyledTo, 0, static_cast<int>(bytes.size())), 0);

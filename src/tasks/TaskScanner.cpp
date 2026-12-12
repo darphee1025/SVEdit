@@ -66,6 +66,7 @@ QVector<TaskItem> TaskMatcher::scan(const QString &text, const QString &filePath
 		return result;
 
 	int line = 0;
+	int lineStart = 0;
 	int i = 0;
 	while (i < text.size()) {
 		const QChar ch = text.at(i);
@@ -73,6 +74,7 @@ QVector<TaskItem> TaskMatcher::scan(const QString &text, const QString &filePath
 		if (ch == QLatin1Char('\n')) {
 			++line;
 			++i;
+			lineStart = i;
 			continue;
 		}
 		if (ch == QLatin1Char('"')) {
@@ -102,8 +104,14 @@ QVector<TaskItem> TaskMatcher::scan(const QString &text, const QString &filePath
 			if (match.hasMatch()) {
 				const QString name = match.captured(1);
 				const TaskTag tag = m_byLower.value(name.toLower());
-				result.append({ filePath, line, name, cleanedTaskText(comment, match.capturedEnd(0)),
-					tag.priority });
+				TaskItem item;
+				item.file = filePath;
+				item.line = line;
+				item.tag = name;
+				item.text = cleanedTaskText(comment, match.capturedEnd(0));
+				item.priority = tag.priority;
+				item.column = (start - lineStart) + match.capturedStart(1);
+				result.append(item);
 			}
 			i = end;
 			continue;
@@ -115,14 +123,22 @@ QVector<TaskItem> TaskMatcher::scan(const QString &text, const QString &filePath
 				end = text.size();
 			const QString comment = text.mid(start, end - start);
 			const QStringList lines = comment.split(QLatin1Char('\n'));
+			const int commentColumn = start - lineStart;
 			for (int local = 0; local < lines.size(); ++local) {
 				const QRegularExpressionMatch match = m_pattern.match(lines.at(local));
 				if (!match.hasMatch())
 					continue;
 				const QString name = match.captured(1);
 				const TaskTag tag = m_byLower.value(name.toLower());
-				result.append({ filePath, line + local, name,
-					cleanedTaskText(lines.at(local), match.capturedEnd(0)), tag.priority });
+				TaskItem item;
+				item.file = filePath;
+				item.line = line + local;
+				item.tag = name;
+				item.text = cleanedTaskText(lines.at(local), match.capturedEnd(0));
+				item.priority = tag.priority;
+				// 块注释第一行从 /* 之后起算；之后的行从行首起算。
+				item.column = (local == 0 ? commentColumn : 0) + match.capturedStart(1);
+				result.append(item);
 			}
 			line += comment.count(QLatin1Char('\n'));
 			i = end < text.size() ? end + 2 : end;

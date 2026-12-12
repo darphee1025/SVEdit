@@ -1,5 +1,6 @@
 // Tasks 面板：高优先级叹号、按优先级/文件排序、标签过滤与点击信号。
 #include "tasks/TasksPanel.h"
+#include "app/Theme.h"
 
 #include <QAction>
 #include <QColor>
@@ -15,6 +16,35 @@ class TestTasksPanel : public QObject {
 	Q_OBJECT
 
 private slots:
+	void priorityColorsFollowTheme() {
+		const QString previous = currentThemeId();
+		setCurrentThemeId(QStringLiteral("dark"));
+		TasksPanel panel;
+		panel.setTags(defaultTaskTags());
+		panel.setTasks({
+			{ QStringLiteral("/p/a.sv"), 0, QStringLiteral("FIXME"), QStringLiteral("x"),
+				TaskPriority::High },
+			{ QStringLiteral("/p/a.sv"), 1, QStringLiteral("TODO"), QStringLiteral("y"),
+				TaskPriority::Medium },
+			{ QStringLiteral("/p/a.sv"), 2, QStringLiteral("INFO"), QStringLiteral("z"),
+				TaskPriority::Low },
+		});
+		auto *tree = panel.findChild<QTreeWidget *>(QStringLiteral("taskTree"));
+		QVERIFY(tree != nullptr);
+		// 颜色在「标签」列（第 1 列）；首列只有高优先级的叹号。
+		QCOMPARE(tree->topLevelItem(0)->foreground(1).color(),
+			semanticColor(currentTheme(), SemanticTier::Error));
+		QCOMPARE(tree->topLevelItem(1)->foreground(1).color(),
+			semanticColor(currentTheme(), SemanticTier::Warning));
+		QCOMPARE(tree->topLevelItem(2)->foreground(1).color(),
+			semanticColor(currentTheme(), SemanticTier::Notice));
+		// 低优先级用提示档蓝：与信息档（灰）不同色。
+		QVERIFY(semanticColor(currentTheme(), SemanticTier::Notice)
+			!= semanticColor(currentTheme(), SemanticTier::Info));
+		panel.refreshColors();
+		setCurrentThemeId(previous);
+	}
+
 	void showsHighPriorityMarkerAndSorts() {
 		TasksPanel panel;
 		panel.setTags(defaultTaskTags());
@@ -46,7 +76,9 @@ private slots:
 		QCOMPARE(tree->topLevelItemCount(), 3);
 		QCOMPARE(tree->topLevelItem(0)->text(1), QStringLiteral("FIXME"));
 		QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("!"));
-		QCOMPARE(tree->topLevelItem(0)->foreground(0).color(), QColor(0xd3, 0x2f, 0x2f));
+		// 标签颜色与源码同源：高=错误档、中=警告档、低=提示档（随主题推导）。
+		QCOMPARE(tree->topLevelItem(0)->foreground(0).color(),
+			semanticColor(currentTheme(), SemanticTier::Error));
 
 		for (QAction *action : sort->menu()->actions()) {
 			if (action->text() == QStringLiteral("按文件"))

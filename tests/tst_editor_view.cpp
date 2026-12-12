@@ -2735,6 +2735,72 @@ private slots:
 		QVERIFY(found.first().message.contains(QStringLiteral("U+FF1D")));
 	}
 
+	// 任务标签：注释开头的 FIXME/TODO/INFO 加粗正体、按优先级取语义色；
+	// 正文里提到的标签不改色；块注释续行也算；1 秒后不被词法重扫覆盖。
+	void taskTagsUseBoldUprightPriorityStyles() {
+		EditorView view;
+		QString error;
+		QVERIFY2(view.setLanguage(QStringLiteral("systemverilog"), &error), qPrintable(error));
+		view.setTaskTags(svedit::defaultTaskTags());
+		view.setDocumentText(QString::fromUtf8(
+			"module m;\n"
+			"  // FIXME: high\n"
+			"  // TODO: medium\n"
+			"  // INFO: low\n"
+			"  // prose TODO stays comment\n"
+			"  /*\n"
+			"   * TODO: block\n"
+			"   */\n"
+			"endmodule\n"));
+		view.refreshPortHighlight();
+		const QByteArray bytes = view.documentText().toUtf8();
+		const int high = bytes.indexOf("FIXME");
+		const int medium = bytes.indexOf("TODO");
+		const int low = bytes.indexOf("INFO");
+		const int prose = bytes.indexOf("prose TODO") + 6;
+		const int block = bytes.lastIndexOf("TODO");
+		QVERIFY(high >= 0 && medium >= 0 && low >= 0 && prose >= 0 && block > medium);
+		QCOMPARE(static_cast<int>(view.send(SCI_GETSTYLEAT, high)), 101);
+		QCOMPARE(static_cast<int>(view.send(SCI_GETSTYLEAT, medium)), 102);
+		QCOMPARE(static_cast<int>(view.send(SCI_GETSTYLEAT, low)), 103);
+		QVERIFY(static_cast<int>(view.send(SCI_GETSTYLEAT, prose)) != 101);
+		QVERIFY(static_cast<int>(view.send(SCI_GETSTYLEAT, prose)) != 102);
+		QVERIFY(static_cast<int>(view.send(SCI_GETSTYLEAT, prose)) != 103);
+		QCOMPARE(static_cast<int>(view.send(SCI_GETSTYLEAT, block)), 102);
+
+		// 三个标签样式：加粗、正体、前景取当前主题的档位色。
+		const svedit::EditorThemeColors colors =
+			svedit::themeById(svedit::AppSettings().theme).editor;
+		const auto colourOf = [](const QColor &c) {
+			return (static_cast<long>(c.blue()) << 16) | (static_cast<long>(c.green()) << 8)
+				| static_cast<long>(c.red());
+		};
+		for (int style : {101, 102, 103}) {
+			QCOMPARE(static_cast<int>(view.send(SCI_STYLEGETBOLD, style)), 1);
+			QCOMPARE(static_cast<int>(view.send(SCI_STYLEGETITALIC, style)), 0);
+		}
+		QCOMPARE(static_cast<long>(view.send(SCI_STYLEGETFORE, 101)),
+			colourOf(colors.semanticError));
+		QCOMPARE(static_cast<long>(view.send(SCI_STYLEGETFORE, 102)),
+			colourOf(colors.semanticWarning));
+		QCOMPARE(static_cast<long>(view.send(SCI_STYLEGETFORE, 103)),
+			colourOf(colors.semanticNotice));
+
+		// 回归：词法器的「已着色到」被上色倒退后必须恢复，否则末行重扫会盖掉标签样式。
+		QTest::qWait(400);
+		QCOMPARE(static_cast<int>(view.send(SCI_GETSTYLEAT, block)), 102);
+
+		// 自定义标签按设置的优先级套同一套样式。
+		QVector<svedit::TaskTag> tags = svedit::defaultTaskTags();
+		tags.append({QStringLiteral("REVIEW"), svedit::TaskPriority::High});
+		view.setTaskTags(tags);
+		view.setDocumentText(QString::fromUtf8("module m;\n  // REVIEW: check\nendmodule\n"));
+		view.refreshPortHighlight();
+		const int review = view.documentText().toUtf8().indexOf("REVIEW");
+		QVERIFY(review >= 0);
+		QCOMPARE(static_cast<int>(view.send(SCI_GETSTYLEAT, review)), 101);
+	}
+
 	// 实时诊断与内置 Lint 的同名规则必须逐字相同：runBuiltinLint 按
 	// 「文件/行/列/档位/消息」去重，文案或字节列差一点就会变成同一行两条。
 	void charsetIssueMatchesBuiltinLintForDedup() {

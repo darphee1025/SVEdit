@@ -16,6 +16,8 @@ struct TaskItem {
 	QString tag;
 	QString text;
 	TaskPriority priority = TaskPriority::Medium;
+	/// 标签在行内的起始列（QChar 口径，0 基）；编辑器用它给标签词单独上样式。
+	int column = 0;
 };
 
 class TaskMatcher {

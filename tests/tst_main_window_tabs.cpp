@@ -1037,6 +1037,30 @@ private slots:
 		qputenv("SVEDIT_STATE_DIR", QByteArray());
 	}
 
+	// 设置的标签表推送到编辑器：源码里的 TODO 用任务标签样式（中=102），正文提及不改色。
+	void sourceTaskTagsFollowSettings() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = QDir(dir.path()).filePath(QStringLiteral("tasks.sv"));
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		file.write("module m;\n  // TODO: real task\n  // prose TODO mention\nendmodule\n");
+		file.close();
+		qputenv("SVEDIT_STATE_DIR", QDir(dir.path()).filePath(QStringLiteral("state")).toLocal8Bit());
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		QVERIFY(window.openPath(path));
+		EditorView *editor = window.currentEditor();
+		QVERIFY(editor != nullptr);
+		const QByteArray bytes = editor->documentText().toUtf8();
+		const int tag = bytes.indexOf("TODO");
+		const int prose = bytes.indexOf("prose TODO") + 6;
+		QVERIFY(tag >= 0 && prose >= 0);
+		QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(editor->send(SCI_GETSTYLEAT, tag)), 102, 800);
+		QVERIFY(static_cast<int>(editor->send(SCI_GETSTYLEAT, prose)) != 102);
+		qputenv("SVEDIT_STATE_DIR", QByteArray());
+	}
+
 	void sameFileJumpsJoinHistory() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());
