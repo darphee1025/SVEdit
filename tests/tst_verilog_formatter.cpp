@@ -370,7 +370,7 @@ private slots:
 	}
 
 	void multilineMacroInvocationIndentsContinuation() {
-		// 宏调用参数跨行时，续行按括号深度缩进，而非顶格。
+		// 宏调用参数跨行时，续行对齐到左括号后一列（与普通调用/端口表同一规则）。
 		const QString input = QStringLiteral(
 			"task t();\n"
 			"`uvm_info(\"TB\",\n"
@@ -380,8 +380,8 @@ private slots:
 		const QString expected = QStringLiteral(
 			"task t();\n"
 			"    `uvm_info(\"TB\",\n"
-			"        $sformatf(\"v=%0d\", x),\n"
-			"        UVM_LOW)\n"
+			"              $sformatf(\"v=%0d\", x),\n"
+			"              UVM_LOW)\n"
 			"endtask\n");
 		QCOMPARE(formatVerilog(input, 4, false).text, expected);
 	}
@@ -471,8 +471,8 @@ private slots:
 			"\n"
 			"        if (d)\n"
 			"            `uvm_info(\"TB\",\n"
-			"                \"y\",\n"
-			"                UVM_LOW)\n"
+			"                      \"y\",\n"
+			"                      UVM_LOW)\n"
 			"        e = 3;\n"
 			"    end\n"
 			"endmodule\n");
@@ -1142,8 +1142,8 @@ private slots:
 		QCOMPARE(again.changedLines, 0);
 	}
 
-	// 括号内续行（端口表、跨行初始化、跨行调用）、参数列表与注释行不按赋值符号对齐；
-	// case 项里的赋值与三目表达式续行仍然对齐。
+	// 括号内的续行改由「开括号后一列」对齐（拼接列表、跨行调用）；参数列表仍走参数块对齐；
+	// 赋值符号续行只处理括号外的表达式，注释行与 case 项里的赋值续行保持赋值列对齐。
 	void leavesOtherContinuationsAlone() {
 		const QString input = QStringLiteral(
 			"module m;\n"
@@ -1166,10 +1166,10 @@ private slots:
 			"endmodule\n");
 		const FormatResult result = formatVerilog(input, 4, false);
 		const QStringList lines = result.text.split(QLatin1Char('\n'));
-		QCOMPARE(lines.at(2), QStringLiteral("        a};"));
+		QCOMPARE(lines.at(2), QStringLiteral("                     a};"));
 		// 参数块不在这里「保持原样」：多行 parameter/localparam 由参数块对齐负责（见后两条用例）。
 		QCOMPARE(lines.at(4), QStringLiteral("                  B = 2;"));
-		QCOMPARE(lines.at(6), QStringLiteral("        2);"));
+		QCOMPARE(lines.at(6), QStringLiteral("                   2);"));
 		QCOMPARE(lines.at(8), QStringLiteral("    // 注释行"));
 		QCOMPARE(lines.at(7), QStringLiteral("    assign long_name = aaa +"));
 		QCOMPARE(lines.at(9), QStringLiteral("                       bbb;"));
@@ -1270,6 +1270,118 @@ private slots:
 		QCOMPARE(lines.at(2), QStringLiteral("           parameter int B = 2"));
 		QCOMPARE(lines.at(7), QStringLiteral("          .A(1),"));
 		QCOMPARE(lines.at(8), QStringLiteral("          .B(2)"));
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, result.text);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	// 跨行拼接/字符串列表：续行元素对齐到 `{` 后一列；跨行调用实参对齐到 `(` 后一列。
+	// 以字符串开头的续行不能被当成收尾 `}` 而退一级。
+	void alignsMultilineBraceListsToOpenBrace() {
+		const QString input = QStringLiteral(
+			"module m;\n"
+			"r=$sscanf(ck_s,{\"%h %h\",\n"
+			"\"%s %s\"},\n"
+			"MBAddr,SAD_TYPE,\n"
+			"SAD[0 +: 16]);\n"
+			"assign {A[1],B[1],\n"
+			"A[0],B[0]} = X;\n"
+			"y = {P,\n"
+			"Q};\n"
+			"endmodule\n");
+		const QString expected = QStringLiteral(
+			"module m;\n"
+			"    r=$sscanf(ck_s,{\"%h %h\",\n"
+			"                    \"%s %s\"},\n"
+			"              MBAddr,SAD_TYPE,\n"
+			"              SAD[0 +: 16]);\n"
+			"    assign {A[1],B[1],\n"
+			"            A[0],B[0]} = X;\n"
+			"    y = {P,\n"
+			"         Q};\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		QCOMPARE(result.text, expected);
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, expected);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	// 端口声明组里的续行名字（不带 input/output）对齐到同组名字列；
+	// 非 ANSI 端口声明（模块体内 input a, 换行 b;）同样适用。
+	void alignsPortDeclarationContinuationNames() {
+		const QString input = QStringLiteral(
+			"module n\n"
+			"(\n"
+			"input SB_isPicTop,\n"
+			"SB_isPicBot,\n"
+			"input SB_isTileTop,\n"
+			"SB_isTileBot\n"
+			");\n"
+			"endmodule\n"
+			"module o;\n"
+			"input a,\n"
+			"b;\n"
+			"endmodule\n"
+			"module p\n"
+			"(\n"
+			"input a,\n"
+			"b);\n"
+			"endmodule\n");
+		const QString expected = QStringLiteral(
+			"module n\n"
+			"    (\n"
+			"     input SB_isPicTop,\n"
+			"           SB_isPicBot,\n"
+			"     input SB_isTileTop,\n"
+			"           SB_isTileBot\n"
+			"    );\n"
+			"endmodule\n"
+			"module o;\n"
+			"    input a,\n"
+			"          b;\n"
+			"endmodule\n"
+			"module p\n"
+			"    (\n"
+			"     input a,\n"
+			"           b);\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		QCOMPARE(result.text, expected);
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, expected);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	// constraint / struct / with 的花括号是语句块，不按拼接列表对齐。
+	void keepsStatementBraceBlocksIndented() {
+		const QString input = QStringLiteral(
+			"class c;\n"
+			"typedef struct packed {\n"
+			"logic a;\n"
+			"} pair_t;\n"
+			"constraint c_ok {\n"
+			"if (b) {\n"
+			"a < 10;\n"
+			"} else {\n"
+			"a > 1;\n"
+			"}\n"
+			"}\n"
+			"function void f();\n"
+			"obj.randomize() with {\n"
+			"a inside {1,2};\n"
+			"};\n"
+			"endfunction\n"
+			"endclass\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		const QStringList lines = result.text.split(QLatin1Char('\n'));
+		QCOMPARE(lines.at(1), QStringLiteral("    typedef struct packed {"));
+		QCOMPARE(lines.at(2), QStringLiteral("        logic a;"));
+		QCOMPARE(lines.at(4), QStringLiteral("    constraint c_ok {"));
+		QCOMPARE(lines.at(5), QStringLiteral("        if (b) {"));
+		QCOMPARE(lines.at(6), QStringLiteral("            a < 10;"));
+		QCOMPARE(lines.at(12), QStringLiteral("        obj.randomize() with {"));
+		QCOMPARE(lines.at(13), QStringLiteral("            a inside {1,2};"));
 		const FormatResult again = formatVerilog(result.text, 4, false);
 		QCOMPARE(again.text, result.text);
 		QCOMPARE(again.changedLines, 0);

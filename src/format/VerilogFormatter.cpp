@@ -395,8 +395,15 @@ bool looksLikeInstanceStart(const QStringList &tokens, const QString &trimmed) {
 	if (tokens.size() >= 3 && ident(tokens.at(0))) {
 		if (tokens.at(1) == QLatin1String("#"))
 			return true;
-		if (ident(tokens.at(1)) && tokens.at(2) == QLatin1String("("))
-			return true;
+		if (ident(tokens.at(1)) && tokens.at(2) == QLatin1String("(")) {
+			// tokenizer 会丢掉 `=` 等运算符：`r=$sscanf(` 的 tokens 也是 `r $sscanf (`。
+			// 实例化要求「类型 实例 (」之间只有空白，有运算符就不是实例起始行。
+			const int open = trimmed.indexOf(QLatin1Char('('));
+			const QStringList words = (open > 0 ? trimmed.left(open) : trimmed)
+				.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+			if (words.size() == 2)
+				return true;
+		}
 	}
 	// tokenizer 丢掉 '#'：`类型 #(` 用原文判断（函数调用没有紧邻括号的 #）。
 	int open = trimmed.indexOf(QLatin1Char('('));
@@ -417,6 +424,42 @@ bool looksLikeInstanceStart(const QStringList &tokens, const QString &trimmed) {
 bool isIdentifierToken(const QString &token) {
 	return !token.isEmpty() && (token.at(0).isLetter() || token.at(0) == QLatin1Char('_')
 		|| token.at(0) == QLatin1Char('$'));
+}
+
+/// `{` 是表达式列表（拼接、复制、赋值模式、内联数组）而不是语句块。
+/// 块：constraint / coverpoint / cross / struct / with 之后，或前一个字符是 `)`。
+/// 行首的 `{` 由调用方按外层对齐帧判断（列表续行）。
+bool braceOpensList(const QString &line, int braceIndex, const QString &head) {
+	static const QSet<QString> blockWords{
+		QStringLiteral("with"), QStringLiteral("struct"), QStringLiteral("union"),
+		QStringLiteral("packed"), QStringLiteral("else"), QStringLiteral("constraint"),
+		QStringLiteral("coverpoint"), QStringLiteral("cross")
+	};
+	static const QSet<QString> blockHeads{
+		QStringLiteral("constraint"), QStringLiteral("coverpoint"), QStringLiteral("cross"),
+		QStringLiteral("typedef"), QStringLiteral("struct"), QStringLiteral("union"),
+		QStringLiteral("class"), QStringLiteral("interface"), QStringLiteral("package"),
+		QStringLiteral("program"), QStringLiteral("covergroup"), QStringLiteral("property"),
+		QStringLiteral("sequence")
+	};
+	if (blockHeads.contains(head))
+		return false;
+	int p = braceIndex - 1;
+	while (p >= 0 && line.at(p).isSpace())
+		--p;
+	if (p < 0)
+		return true; // 行首：调用方只在已有对齐帧时采用
+	if (line.at(p) == QLatin1Char(')'))
+		return false;
+	const int wordEnd = p + 1;
+	while (p >= 0 && isWordChar(line.at(p)))
+		--p;
+	if (wordEnd > p + 1) {
+		const QString word = line.mid(p + 1, wordEnd - p - 1).toLower();
+		if (blockWords.contains(word))
+			return false;
+	}
+	return true;
 }
 
 /// 例化起始行是否已经打开端口表：`类型 实例 (`，或 `类型 #(...) 实例 (`。
@@ -906,8 +949,116 @@ bool parseDeclarationLine(const QString &line, SignalDeclRow *row) {
 	return true;
 }
 
-/// 连续声明按组排成三列（名字、终止符随名字、行尾注释）；空行/独立注释行/非声明行/
-/// 缩进或类别变化重新计算。已统一列的组原样保留，单行组不动。
+/// 端口声明组里不带方向/类型的续行（`input a,` 后面的 `b,`），名字继承上一行。
+/// 只接受「名字 + 可选解包维度 + ,/;/EOL」；带赋值、调用、字符串或多段内容的行放弃。
+bool parsePortContinuationLine(const QString &line, SignalDeclRow *row) {
+	int i = 0;
+	while (i < line.size() && line.at(i).isSpace())
+		++i;
+	if (i >= line.size())
+		return false;
+	const QChar first = line.at(i);
+	if (!(first.isLetter() || first == QLatin1Char('_')))
+		return false;
+	{
+		int wordStop = i;
+		while (wordStop < line.size() && isWordChar(line.at(wordStop)))
+			++wordStop;
+		static const QSet<QString> blockedHeads{
+			QStringLiteral("begin"), QStringLiteral("end"), QStringLiteral("endmodule"),
+			QStringLiteral("endfunction"), QStringLiteral("endtask"), QStringLiteral("endclass"),
+			QStringLiteral("endinterface"), QStringLiteral("endpackage"),
+			QStringLiteral("endprogram"), QStringLiteral("endcase"),
+			QStringLiteral("endgenerate"), QStringLiteral("else"), QStringLiteral("assign"),
+			QStringLiteral("always"), QStringLiteral("always_comb"),
+			QStringLiteral("always_ff"), QStringLiteral("always_latch"),
+			QStringLiteral("initial"), QStringLiteral("final"), QStringLiteral("if"),
+			QStringLiteral("for"), QStringLiteral("foreach"), QStringLiteral("while"),
+			QStringLiteral("case"), QStringLiteral("generate"), QStringLiteral("task"),
+			QStringLiteral("function"), QStringLiteral("module"), QStringLiteral("class"),
+			QStringLiteral("interface"), QStringLiteral("package"), QStringLiteral("program"),
+			QStringLiteral("input"), QStringLiteral("output"), QStringLiteral("inout"),
+			QStringLiteral("ref"), QStringLiteral("wire"), QStringLiteral("reg"),
+			QStringLiteral("logic"), QStringLiteral("bit"), QStringLiteral("int"),
+			QStringLiteral("integer"), QStringLiteral("parameter"), QStringLiteral("localparam")
+		};
+		if (blockedHeads.contains(line.mid(i, wordStop - i).toLower()))
+			return false;
+	}
+	int depth = 0;
+	int term = -1;
+	QChar termChar;
+	int commentStart = -1;
+	for (int k = i; k < line.size(); ++k) {
+		const QChar ch = line.at(k);
+		if (ch == QLatin1Char('/') && k + 1 < line.size()
+			&& line.at(k + 1) == QLatin1Char('/')) {
+			commentStart = k;
+			break;
+		}
+		if (ch == QLatin1Char('/') && k + 1 < line.size()
+			&& line.at(k + 1) == QLatin1Char('*'))
+			return false;
+		if (ch == QLatin1Char('"') || ch == QLatin1Char('\t') || ch == QLatin1Char('=')
+			|| ch == QLatin1Char('(') || ch == QLatin1Char('{') || ch == QLatin1Char('}'))
+			return false;
+		if (ch == QLatin1Char('[')) {
+			++depth;
+			continue;
+		}
+		if (ch == QLatin1Char(']')) {
+			if (--depth < 0)
+				return false;
+			continue;
+		}
+		if (depth == 0 && (ch == QLatin1Char(',') || ch == QLatin1Char(';')
+			|| ch == QLatin1Char(')'))) {
+			term = k;
+			termChar = ch;
+			break;
+		}
+	}
+	if (depth != 0)
+		return false;
+	int declaratorEnd = term >= 0 ? term : line.size();
+	QString suffix;
+	int after = term >= 0 ? term + 1 : line.size();
+	if (term >= 0) {
+		if (termChar == QLatin1Char(')')) {
+			suffix = QStringLiteral(")");
+			int rest = term + 1;
+			while (rest < line.size() && line.at(rest).isSpace())
+				++rest;
+			if (rest < line.size() && line.at(rest) == QLatin1Char(';')) {
+				suffix = QStringLiteral(");");
+				after = rest + 1;
+			}
+		} else {
+			suffix = QString(termChar);
+		}
+	}
+	// 终止符之后只允许行尾注释；`)` 收尾已在上面并成 `);`。
+	if (commentStart < 0) {
+		const QString tail = line.mid(after).trimmed();
+		if (!tail.isEmpty() && !tail.startsWith(QLatin1String("//")))
+			return false;
+		if (!tail.isEmpty())
+			commentStart = after + line.mid(after).indexOf(QLatin1String("//"));
+	}
+	const QString declarator = line.mid(i, declaratorEnd - i).trimmed();
+	if (declarator.isEmpty())
+		return false;
+	row->indentChars = i;
+	row->nameChar = i;
+	row->commentChar = commentStart;
+	row->port = true;
+	row->indent = line.left(i);
+	row->head = QString();
+	row->declarator = declarator;
+	row->suffix = suffix;
+	row->comment = commentStart < 0 ? QString() : line.mid(commentStart).trimmed();
+	return true;
+}
 void alignDeclarationColumns(QStringList &lines, int indentWidth) {
 	QVector<SignalDeclRow> rows;
 	int groupIndent = -1;
@@ -1002,7 +1153,22 @@ void alignDeclarationColumns(QStringList &lines, int indentWidth) {
 			continue;
 		}
 		SignalDeclRow row;
-		if (!startedInBlockComment && parseDeclarationLine(line, &row)) {
+		bool parsed = false;
+		if (!startedInBlockComment) {
+			parsed = parseDeclarationLine(line, &row);
+			// 端口组里不带方向/类型的续行：`input a,` 后面的 `b,` 按名字列跟随。
+			if (!parsed && !rows.isEmpty() && rows.last().port
+				&& rows.last().suffix == QStringLiteral(",")) {
+				SignalDeclRow continuation;
+				if (parsePortContinuationLine(line, &continuation)
+					&& visualColumn(line, continuation.indentChars, indentWidth)
+						== groupIndent) {
+					row = continuation;
+					parsed = true;
+				}
+			}
+		}
+		if (parsed) {
 			const int indent = visualColumn(line, row.indentChars, indentWidth);
 			if (!rows.isEmpty() && (indent != groupIndent || row.port != rows.last().port)) {
 				repair();
@@ -1793,8 +1959,9 @@ FormatResult formatVerilog(const QString &text, int indentWidth, bool useTabs) {
 	bool pendingHeader = false;
 	int pendingHeaderOpeners = 0;
 
-	// 端口表/实例连接表的括号对齐：续行对齐到左括号后一列，收尾 `);` 对齐到左括号。
-	// 只有模块头与模块例化两种语境开放对齐，其余续行仍按层级缩进。
+	// 括号对齐：续行对齐到就地开括号后一列，收尾 `);`/`},` 对齐到开括号。
+	// `(` 覆盖模块头、例化端口/参数表与跨行实参/条件；`{` 只对表达式列表开放，
+	// constraint/struct/coverpoint 的语句块仍按层级缩进。
 	struct AlignFrame {
 		bool aligning = false;
 		int openerColumn = 0;
@@ -2079,16 +2246,14 @@ FormatResult formatVerilog(const QString &text, int indentWidth, bool useTabs) {
 			instancePortListSeen = true;
 			instanceParameterColumn = -1;
 		}
-		// 状态结算之后才判定本行是否处于对齐语境：参数块收尾却没等到实例名的行
-		// 已经退出实例，不能把 `(` 当成新的对齐锚点。
-		const bool alignContext = pendingHeader || instanceStatement || instanceStart
-			|| (headerOpener && !headerClosedOnLine);
-
 		QString prefix = indentText(level, indentWidth, useTabs);
 		if (!alignFrames.isEmpty() && alignFrames.last().aligning && !paramCloserWithName) {
-			// 端口/连接续行对齐到左括号后一列；`);` 这类收尾行对齐到左括号本身。
-			const bool startsWithCloser = !tokens.isEmpty()
-				&& tokens.first() == QLatin1String(")");
+			// 续行对齐到开括号后一列；`);`/`},` 这类收尾行对齐到开括号本身。
+			// 收尾判定看原文本首字符（字符串字面量被 tokenizer 丢掉后，
+			// `"%s"},` 的 tokens 会以 `}` 开头，不能据此误判为收尾行）。
+			const QChar firstChar = trimmedRight.isEmpty() ? QChar() : trimmedRight.at(0);
+			const bool startsWithCloser = firstChar == QLatin1Char(')')
+				|| firstChar == QLatin1Char('}') || firstChar == QLatin1Char(']');
 			const int closerTarget = alignFrames.last().closerColumn >= 0
 				? alignFrames.last().closerColumn : alignFrames.last().openerColumn;
 			prefix = alignmentPrefix(startsWithCloser
@@ -2118,9 +2283,20 @@ FormatResult formatVerilog(const QString &text, int indentWidth, bool useTabs) {
 				alignFrames.append(frame);
 				continue;
 			}
-			frame.aligning = ch == QLatin1Char('(')
-				&& (alignContext || (!alignFrames.isEmpty() && alignFrames.last().aligning));
 			frame.openerColumn = visualColumn(formatted, delimiter.first + shift, indentWidth);
+			if (ch == QLatin1Char('(')) {
+				// 跨行实参/条件对齐到左括号后一列（与端口表同一条列对齐规则）。
+				frame.aligning = true;
+			} else if (ch == QLatin1Char('{')) {
+				// 拼接/复制/赋值模式等表达式列表按花括号列对齐；
+				// constraint/struct/coverpoint 的语句块不参与，行首 `{` 只在列表续行里继承外层。
+				const bool atLineStart = original.left(delimiter.first).trimmed().isEmpty();
+				const bool outerAligning = !alignFrames.isEmpty()
+					&& alignFrames.last().aligning;
+				const QString head = tokens.isEmpty() ? QString() : tokens.first().toLower();
+				frame.aligning = atLineStart ? outerAligning
+					: braceOpensList(original, delimiter.first, head);
+			}
 			if (instanceStart && !instancePortListSeen && instanceParameterColumn < 0
 				&& ch == QLatin1Char('('))
 				instanceParameterColumn = frame.openerColumn + 1;
