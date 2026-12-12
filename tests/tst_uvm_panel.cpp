@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLabel>
+#include <QHeaderView>
 #include <QLineEdit>
 #include <QMenu>
 #include <QSignalSpy>
@@ -165,7 +166,7 @@ private slots:
 		QCOMPARE(spy.at(0).at(1).toInt(), 1);
 	}
 
-	void showsInheritedMembersWithToggle() {
+	void memberScopesFilterUserAndUvmParents() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());
 		const QString root = dir.path();
@@ -178,52 +179,89 @@ private slots:
 			"    env = my_env::type_id::create(\"env\", this);\n"
 			"  endfunction\n"
 			"endclass\n"));
+		// 用户父类链：my_env → mid_env → base_env → uvm_component（库）。
 		writeFile(QDir(root).filePath(QStringLiteral("env.sv")), QStringLiteral(
-			"class base_env extends uvm_env;\n"
+			"class base_env extends uvm_component;\n"
 			"  uvm_analysis_port #(my_item) base_ap;\n"
 			"endclass\n"
-			"class my_env extends base_env;\n"
+			"class mid_env extends base_env;\n"
+			"  uvm_analysis_port #(my_item) mid_ap;\n"
+			"endclass\n"
+			"class my_env extends mid_env;\n"
 			"  uvm_analysis_port #(my_item) own_ap;\n"
 			"endclass\n"));
+		const QString uvmHome = QDir(root).filePath(QStringLiteral("uvm-src"));
+		writeFile(QDir(uvmHome).filePath(QStringLiteral("uvm_component.svh")), QStringLiteral(
+			"class uvm_component;\n"
+			"  uvm_phase m_phase;\n"
+			"  int m_children;\n"
+			"endclass\n"));
 
-		const project::ResolvedProject project = projectWithFiles(root,
-			{QStringLiteral("tb.sv"), QStringLiteral("test.sv"), QStringLiteral("env.sv")});
+		project::ResolvedProject project = projectWithFiles(root,
+			{QStringLiteral("tb.sv"), QStringLiteral("test.sv"), QStringLiteral("env.sv"),
+				QStringLiteral("uvm-src/uvm_component.svh")});
+		project.config.uvmEnabled = true;
+		project.config.uvmHome = uvmHome;
 		UvmIndex index;
 		QVERIFY(index.build(project));
 
 		UvmHierarchyPanel panel;
-		panel.resize(460, 420);
+		panel.resize(520, 460);
 		panel.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&panel));
 		panel.setIndex(index);
-		QVERIFY2(panel.showsInheritedMembers(), "父类成员默认应显示");
+		QCOMPARE(panel.memberScope(), UvmHierarchyPanel::MemberScope::All);
 
 		QTreeWidget *tree = panel.findChild<QTreeWidget *>(QStringLiteral("uvmTree"));
 		QTreeWidget *members = panel.findChild<QTreeWidget *>(QStringLiteral("uvmMembers"));
-		QVERIFY(tree);
-		QVERIFY(members);
-		QTreeWidgetItem *envItem = childWithText(tree->topLevelItem(0),
-			QStringLiteral("env"));
+		QVERIFY(tree && members);
+		QTreeWidgetItem *envItem = childWithText(tree->topLevelItem(0), QStringLiteral("env"));
 		QVERIFY(envItem);
 		tree->setCurrentItem(envItem);
 		QCoreApplication::processEvents();
 
-		QCOMPARE(panel.memberItemCount(), 2);
-		QTreeWidgetItem *own = memberRow(members, QStringLiteral("own_ap"));
-		QTreeWidgetItem *inherited = memberRow(members, QStringLiteral("base_ap"));
-		QVERIFY(own);
-		QVERIFY(inherited);
-		QCOMPARE(own->text(1), QStringLiteral("端口"));
-		QCOMPARE(inherited->text(1), QStringLiteral("端口 ← base_env"));
-		QVERIFY(inherited->text(0).contains(QStringLiteral("base_ap")));
-		QVERIFY2(inherited->toolTip(0).contains(QStringLiteral("继承自 base_env")),
-			qPrintable(inherited->toolTip(0)));
+		// 全部：自身 + 用户父类 + UVM 库成员。
+		QCOMPARE(panel.memberItemCount(), 5);
+		QTreeWidgetItem *uvmPhase = memberRow(members, QStringLiteral("m_phase"));
+		QVERIFY(uvmPhase);
+		QCOMPARE(uvmPhase->foreground(1).color(), currentTheme().editor.uvmBaseClass);
+		QVERIFY2(uvmPhase->toolTip(0).contains(QStringLiteral("UVM 库")),
+			qPrintable(uvmPhase->toolTip(0)));
+		QTreeWidgetItem *userParent = memberRow(members, QStringLiteral("base_ap"));
+		QVERIFY(userParent);
+		QCOMPARE(userParent->foreground(1).color(), currentTheme().editor.className);
 
-		panel.setShowsInheritedMembers(false);
+		// 用户父类（不含 UVM）：3 条，UVM 库成员消失。
+		panel.setMemberScope(UvmHierarchyPanel::MemberScope::UserParents);
+		QCOMPARE(panel.memberItemCount(), 3);
+		QVERIFY(memberRow(members, QStringLiteral("base_ap")));
+		QVERIFY(memberRow(members, QStringLiteral("mid_ap")));
+		QVERIFY(memberRow(members, QStringLiteral("own_ap")));
+		QVERIFY(memberRow(members, QStringLiteral("m_phase")) == nullptr);
+
+		// 仅当前类：1 条。
+		panel.setMemberScope(UvmHierarchyPanel::MemberScope::OwnOnly);
 		QCOMPARE(panel.memberItemCount(), 1);
+		QVERIFY(memberRow(members, QStringLiteral("own_ap")));
 		QVERIFY(memberRow(members, QStringLiteral("base_ap")) == nullptr);
 	}
 
+	void memberColumnsResizeAndHideEmitState() {
+		UvmHierarchyPanel panel;
+		QTreeWidget *members = panel.findChild<QTreeWidget *>(QStringLiteral("uvmMembers"));
+		QVERIFY(members);
+		QSignalSpy spy(&panel, &UvmHierarchyPanel::memberColumnStateChanged);
+		panel.setMemberColumnState({240, 180, 90}, {QStringLiteral("type")});
+		QCOMPARE(panel.memberColumnWidths().at(0), 240);
+		QVERIFY(members->isColumnHidden(2));
+		QVERIFY(!members->isColumnHidden(1));
+		members->header()->resizeSection(0, 260);
+		QVERIFY(spy.count() >= 1);
+		const QList<QVariant> args = spy.last();
+		const QList<int> widths = args.at(0).value<QList<int>>();
+		QCOMPARE(widths.at(0), 260);
+		QVERIFY(args.at(1).toStringList().contains(QStringLiteral("type")));
+	}
 	void filterKeepsAncestorsVisible() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());

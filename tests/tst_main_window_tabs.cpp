@@ -92,6 +92,7 @@
 #include <QTimer>
 #include <QDeadlineTimer>
 #include <QToolBar>
+#include <QHeaderView>
 #include <QToolButton>
 #include <QToolTip>
 #include <QTreeView>
@@ -1038,6 +1039,35 @@ private slots:
 	}
 
 	// 设置的标签表推送到编辑器：源码里的 TODO 用任务标签样式（中=102），正文提及不改色。
+	// UVM 成员表列宽/隐藏列跨会话保存：拖动/隐藏后防抖写入设置，重启恢复。
+	void uvmMemberColumnsPersistAcrossRestart() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString stateDir = QDir(dir.path()).filePath(QStringLiteral("state"));
+		qputenv("SVEDIT_STATE_DIR", stateDir.toLocal8Bit());
+		{
+			MainWindow window;
+			window.setRestoreOnStartup(false);
+			auto *panel = window.findChild<svedit::UvmHierarchyPanel *>();
+			QVERIFY(panel != nullptr);
+			auto *members = panel->findChild<QTreeWidget *>(QStringLiteral("uvmMembers"));
+			QVERIFY(members != nullptr);
+			panel->setMemberColumnState({260, 190, 110}, {QStringLiteral("type")});
+			// 模拟用户拖宽首列：触发 memberColumnStateChanged → 防抖保存。
+			members->header()->resizeSection(0, 280);
+			QTest::qWait(450);
+		}
+		{
+			MainWindow window;
+			window.setRestoreOnStartup(false);
+			auto *panel = window.findChild<svedit::UvmHierarchyPanel *>();
+			QVERIFY(panel != nullptr);
+			QVERIFY(panel->memberHiddenColumns().contains(QStringLiteral("type")));
+			QCOMPARE(panel->memberColumnWidths().value(0), 280);
+		}
+		qputenv("SVEDIT_STATE_DIR", QByteArray());
+	}
+
 	void sourceTaskTagsFollowSettings() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());

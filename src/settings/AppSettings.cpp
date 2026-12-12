@@ -94,6 +94,12 @@ QJsonObject toJson(const AppSettings &settings) {
 		fileTreeHiddenColumns.append(column);
 
 	QJsonArray issueHiddenColumns;
+	QJsonArray uvmMemberColumnWidths;
+	for (int width : settings.uvmMemberColumnWidths)
+		uvmMemberColumnWidths.append(width);
+	QJsonArray uvmMemberHiddenColumns;
+	for (const QString &column : settings.uvmMemberHiddenColumns)
+		uvmMemberHiddenColumns.append(column);
 	for (const QString &column : settings.issueHiddenColumns)
 		issueHiddenColumns.append(column);
 
@@ -153,6 +159,8 @@ QJsonObject toJson(const AppSettings &settings) {
 	root.insert(QStringLiteral("fileTreeBookmarkStripRows"), settings.fileTreeBookmarkStripRows);
 	root.insert(QStringLiteral("fileTreeHiddenColumns"), fileTreeHiddenColumns);
 	root.insert(QStringLiteral("issueHiddenColumns"), issueHiddenColumns);
+	root.insert(QStringLiteral("uvmMemberColumnWidths"), uvmMemberColumnWidths);
+	root.insert(QStringLiteral("uvmMemberHiddenColumns"), uvmMemberHiddenColumns);
 	root.insert(QStringLiteral("outlineEmbeddedInHierarchy"), settings.outlineEmbeddedInHierarchy);
 	root.insert(QStringLiteral("tracePopupLayout"), settings.tracePopupLayout);
 	root.insert(QStringLiteral("diagramScheme"), settings.diagramScheme);
@@ -272,6 +280,16 @@ AppSettings fromJson(const QJsonObject &root) {
 		settings.issueHiddenColumns.clear();
 		for (const QJsonValue &value : root.value(QStringLiteral("issueHiddenColumns")).toArray())
 			settings.issueHiddenColumns.append(value.toString());
+	}
+	if (root.contains(QStringLiteral("uvmMemberColumnWidths"))) {
+		settings.uvmMemberColumnWidths.clear();
+		for (const QJsonValue &value : root.value(QStringLiteral("uvmMemberColumnWidths")).toArray())
+			settings.uvmMemberColumnWidths.append(value.toInt());
+	}
+	if (root.contains(QStringLiteral("uvmMemberHiddenColumns"))) {
+		settings.uvmMemberHiddenColumns.clear();
+		for (const QJsonValue &value : root.value(QStringLiteral("uvmMemberHiddenColumns")).toArray())
+			settings.uvmMemberHiddenColumns.append(value.toString());
 	}
 	if (root.contains(QStringLiteral("directoryBookmarks"))) {
 		settings.directoryBookmarks.clear();
@@ -622,6 +640,8 @@ bool AppSettings::operator==(const AppSettings &other) const {
 		&& fileTreeBookmarkStripRows == other.fileTreeBookmarkStripRows
 		&& fileTreeHiddenColumns == other.fileTreeHiddenColumns
 		&& issueHiddenColumns == other.issueHiddenColumns
+		&& uvmMemberColumnWidths == other.uvmMemberColumnWidths
+		&& uvmMemberHiddenColumns == other.uvmMemberHiddenColumns
 		&& recentProjects == other.recentProjects
 		&& recentFiles == other.recentFiles
 		&& projectFiles == other.projectFiles

@@ -48,11 +48,26 @@ struct UvmFieldParse {
 	QStringList extraFlags; ///< 现有宏中未识别的 flags
 };
 
-struct UvmFieldOptions {
-	QStringList selectedFields;
+/// 单个字段的 field 宏参数（每项独立配置）。
+struct UvmFieldConfig {
 	QStringList flags;
 	QString radix;
 	QStringList extraFlags;
+
+	bool operator==(const UvmFieldConfig &other) const {
+		return flags == other.flags && radix == other.radix
+			&& extraFlags == other.extraFlags;
+	}
+};
+
+struct UvmFieldOptions {
+	QStringList selectedFields;
+	/// 兜底参数：perField 里没有该字段时使用（兼容只填全局参数的调用）。
+	QStringList flags;
+	QString radix;
+	QStringList extraFlags;
+	/// 字段名 → 自己的参数。对话框里每个字段独立保存/编辑。
+	QHash<QString, UvmFieldConfig> perField;
 	QString beginMacro = QStringLiteral("uvm_object_utils_begin");
 	QString endMacro = QStringLiteral("uvm_object_utils_end");
 	int indentWidth = 4;
@@ -88,10 +103,19 @@ public slots:
 
 private:
 	void rebuildForClass(const QString &className);
-	void populateFlags(const UvmFieldParse &parse);
+	void populateFlags(const UvmFieldConfig &config);
+	void loadConfigForSelection();
+	/// 批量编辑只改被操作的那一项参数，保留各字段自己的其它设置。
+	void applySelectedFlag(const QString &flag, bool enabled);
+	void applySelectedRadix(const QString &radix);
+	void applySelectedExtraFlags();
+	void applyAllFlags(bool enabled);
+	UvmFieldConfig &configForEdit(const QString &name);
 	UvmFieldOptions currentOptions() const;
 	void updatePreview();
 	QStringList selectedFields() const;
+	/// 树上被选中（不是勾选）的字段名：参数编辑批量应用到这里。
+	QStringList selectedRowFields() const;
 
 	QString m_sourceText;
 	QString m_analysisText;
@@ -108,6 +132,10 @@ private:
 	QPlainTextEdit *m_preview = nullptr;
 	QHash<QString, QCheckBox *> m_flagChecks;
 	QHash<QString, QCheckBox *> m_radixChecks;
+	/// 每个字段自己的 field 宏参数（未注册字段也用默认值占位）。
+	QHash<QString, UvmFieldConfig> m_fieldConfigs;
+	/// 程序化回填控件时置真，避免把回填当作编辑再写回选中项。
+	bool m_syncingControls = false;
 };
 
 } // namespace svedit::uvm

@@ -217,25 +217,56 @@ QString inferredMacro(const UvmField &field) {
 	return QStringLiteral("uvm_field_object");
 }
 
-QStringList normalizedFlags(const UvmFieldOptions &options) {
+UvmFieldConfig configForField(const UvmFieldOptions &options, const QString &field) {
+	if (options.perField.contains(field))
+		return options.perField.value(field);
+	UvmFieldConfig config;
+	config.flags = options.flags;
+	config.radix = options.radix;
+	config.extraFlags = options.extraFlags;
+	return config;
+}
+
+QStringList normalizedFlags(const UvmFieldConfig &config) {
 	QStringList result;
 	auto append = [&result](const QString &flag) {
 		const QString trimmed = flag.trimmed();
 		if (!trimmed.isEmpty() && !result.contains(trimmed))
 			result << trimmed;
 	};
-	for (const QString &flag : options.flags)
+	for (const QString &flag : config.flags)
 		append(flag);
-	for (const QString &flag : options.extraFlags) {
+	for (const QString &flag : config.extraFlags) {
 		for (const QString &part : flag.split(QRegularExpression(QStringLiteral("[|,\\s]+")),
 			Qt::SkipEmptyParts))
 			append(part);
 	}
 	if (result.isEmpty())
 		result << QStringLiteral("UVM_DEFAULT");
-	if (!options.radix.trimmed().isEmpty())
-		append(options.radix);
+	if (!config.radix.trimmed().isEmpty())
+		append(config.radix);
 	return result;
+}
+
+/// 从现有宏的 flags 片段解析出「常用 flags / 进制 / 其它」。
+UvmFieldConfig parseFieldConfig(const QString &macroFlags) {
+	UvmFieldConfig config;
+	const QStringList parts = macroFlags.split(QRegularExpression(QStringLiteral("[|,]+")));
+	for (const QString &raw : parts) {
+		const QString token = raw.trimmed();
+		if (token.isEmpty())
+			continue;
+		if (knownRadixFlags().contains(token)) {
+			if (config.radix.isEmpty())
+				config.radix = token;
+		} else if (knownFieldFlags().contains(token)) {
+			if (!config.flags.contains(token))
+				config.flags << token;
+		} else if (!config.extraFlags.contains(token)) {
+			config.extraFlags << token;
+		}
+	}
+	return config;
 }
 
 QString fieldMacroLine(const UvmField &field, const QStringList &flags) {
@@ -606,7 +637,6 @@ QString previewUvmFieldBlock(const UvmFieldParse &parse, const UvmFieldOptions &
 	const QString unit = indentUnit(options.indentWidth, options.useTabs);
 	const QString beginIndent = unit;
 	const QString fieldIndent = unit + unit;
-	const QStringList flags = normalizedFlags(options);
 	QStringList lines;
 	lines << beginIndent + QStringLiteral("`%1(%2)").arg(options.beginMacro, parse.className);
 	QSet<QString> selected;
@@ -615,7 +645,7 @@ QString previewUvmFieldBlock(const UvmFieldParse &parse, const UvmFieldOptions &
 	for (const UvmField &field : parse.fields) {
 		if (!selected.contains(field.name))
 			continue;
-		lines << fieldIndent + fieldMacroLine(field, flags);
+		lines << fieldIndent + fieldMacroLine(field, normalizedFlags(configForField(options, field.name)));
 	}
 	lines << beginIndent + QStringLiteral("`%1").arg(options.endMacro);
 	return lines.join(QLatin1Char('\n'));
@@ -630,7 +660,6 @@ QString updateUvmFieldText(const QString &text, const UvmFieldParse &parse,
 			*error = parse.error;
 		return text;
 	}
-	const QStringList flags = normalizedFlags(options);
 	QSet<QString> selected;
 	for (const QString &name : options.selectedFields)
 		selected.insert(name);
@@ -693,7 +722,7 @@ QString updateUvmFieldText(const QString &text, const UvmFieldParse &parse,
 				continue;
 			}
 			replacements.insert(field.macroLine,
-				field.macroIndent + fieldMacroLine(field, flags));
+				field.macroIndent + fieldMacroLine(field, normalizedFlags(configForField(options, field.name))));
 		}
 		QStringList output;
 		output.reserve(lines.size() + parse.fields.size());
@@ -707,7 +736,7 @@ QString updateUvmFieldText(const QString &text, const UvmFieldParse &parse,
 		for (const UvmField &field : parse.fields) {
 			if (!selected.contains(field.name) || withMacro.contains(field.name))
 				continue;
-			output << newFieldIndent + fieldMacroLine(field, flags);
+			output << newFieldIndent + fieldMacroLine(field, normalizedFlags(configForField(options, field.name)));
 		}
 		for (int i = parse.endLine; i < lines.size(); ++i)
 			output << lines.at(i);
@@ -742,7 +771,7 @@ QString updateUvmFieldText(const QString &text, const UvmFieldParse &parse,
 	for (const UvmField &field : parse.fields) {
 		if (!selected.contains(field.name))
 			continue;
-		block << memberIndent + unit + fieldMacroLine(field, flags);
+		block << memberIndent + unit + fieldMacroLine(field, normalizedFlags(configForField(options, field.name)));
 	}
 	block << memberIndent + QStringLiteral("`%1").arg(endMacro);
 
@@ -805,7 +834,7 @@ UvmFieldEditorDialog::UvmFieldEditorDialog(const QString &sourceText,
 	m_fieldTree->setHeaderLabels({ QStringLiteral("字段"), QStringLiteral("类型") });
 	m_fieldTree->setRootIsDecorated(false);
 	m_fieldTree->setUniformRowHeights(true);
-	m_fieldTree->setSelectionMode(QAbstractItemView::SingleSelection);
+	m_fieldTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
 	m_fieldTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
 	m_fieldTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
 	fieldsLayout->addWidget(m_fieldTree, 1);
@@ -840,7 +869,7 @@ UvmFieldEditorDialog::UvmFieldEditorDialog(const QString &sourceText,
 	const int buttonRow = (flagIndex + 1) / 2;
 	opsGrid->addWidget(allOn, buttonRow, 0);
 	opsGrid->addWidget(allOff, buttonRow, 1);
-	auto *scopeNote = new QLabel(QStringLiteral("flags 应用到所有选中字段"), opsBox);
+	auto *scopeNote = new QLabel(QStringLiteral("参数应用到选中变量（可多选）"), opsBox);
 	QPalette notePalette = scopeNote->palette();
 	notePalette.setColor(QPalette::WindowText, notePalette.color(QPalette::Disabled, QPalette::WindowText));
 	scopeNote->setPalette(notePalette);
@@ -926,7 +955,9 @@ UvmFieldEditorDialog::UvmFieldEditorDialog(const QString &sourceText,
 	connect(m_registrationCombo, qOverload<int>(&QComboBox::currentIndexChanged),
 		this, [this](int) { updatePreview(); });
 	connect(m_extraFlagsEdit, &QLineEdit::textChanged, this,
-		[this](const QString &) { updatePreview(); });
+		[this](const QString &) { applySelectedExtraFlags(); });
+	connect(m_fieldTree, &QTreeWidget::itemSelectionChanged, this,
+		[this] { loadConfigForSelection(); });
 	connect(m_fieldTree, &QTreeWidget::itemChanged, this,
 		[this](QTreeWidgetItem *, int) { updatePreview(); });
 	connect(selectAll, &QPushButton::clicked, this, [this] {
@@ -950,25 +981,26 @@ UvmFieldEditorDialog::UvmFieldEditorDialog(const QString &sourceText,
 			const QSignalBlocker blocker(check);
 			check->setChecked(true);
 		}
-		updatePreview();
+		applyAllFlags(true);
 	});
 	connect(allOff, &QPushButton::clicked, this, [this] {
 		for (QCheckBox *check : m_flagChecks) {
 			const QSignalBlocker blocker(check);
 			check->setChecked(false);
 		}
-		updatePreview();
+		applyAllFlags(false);
 	});
 	connect(radixClear, &QPushButton::clicked, this, [this] {
 		for (QCheckBox *check : m_radixChecks) {
 			const QSignalBlocker blocker(check);
 			check->setChecked(false);
 		}
-		updatePreview();
+		applySelectedRadix(QString());
 	});
-	for (QCheckBox *check : m_flagChecks) {
-		connect(check, &QCheckBox::toggled, this,
-			[this](bool) { updatePreview(); });
+	for (auto it = m_flagChecks.cbegin(); it != m_flagChecks.cend(); ++it) {
+		const QString flag = it.key();
+		connect(it.value(), &QCheckBox::toggled, this,
+			[this, flag](bool checked) { applySelectedFlag(flag, checked); });
 	}
 	for (QCheckBox *check : m_radixChecks) {
 		connect(check, &QCheckBox::toggled, this, [this, check](bool checked) {
@@ -980,7 +1012,10 @@ UvmFieldEditorDialog::UvmFieldEditorDialog(const QString &sourceText,
 					other->setChecked(false);
 				}
 			}
-			updatePreview();
+			if (checked)
+				applySelectedRadix(check->text());
+			else
+				applySelectedRadix(QString());
 		});
 	}
 
@@ -1002,7 +1037,20 @@ void UvmFieldEditorDialog::rebuildForClass(const QString &className) {
 		updatePreview();
 		return;
 	}
-	populateFlags(m_parse);
+	m_fieldConfigs.clear();
+	for (const UvmField &field : m_parse.fields) {
+		UvmFieldConfig config;
+		if (field.hasMacro) {
+			config = parseFieldConfig(field.macroFlags);
+			if (config.flags.isEmpty() && config.radix.isEmpty()
+				&& config.extraFlags.isEmpty()) {
+				config.flags << QStringLiteral("UVM_DEFAULT");
+			}
+		} else {
+			config.flags << QStringLiteral("UVM_DEFAULT");
+		}
+		m_fieldConfigs.insert(field.name, config);
+	}
 	{
 		const QSignalBlocker blocker(m_registrationCombo);
 		QString begin = m_parse.beginMacro;
@@ -1036,15 +1084,20 @@ void UvmFieldEditorDialog::rebuildForClass(const QString &className) {
 		}
 	}
 	m_fieldTree->resizeColumnToContents(0);
+	if (m_fieldTree->topLevelItemCount() > 0) {
+		m_fieldTree->setCurrentItem(m_fieldTree->topLevelItem(0));
+		loadConfigForSelection();
+	}
 	updatePreview();
 }
 
-void UvmFieldEditorDialog::populateFlags(const UvmFieldParse &parse) {
+void UvmFieldEditorDialog::populateFlags(const UvmFieldConfig &config) {
+	m_syncingControls = true;
 	for (auto it = m_flagChecks.cbegin(); it != m_flagChecks.cend(); ++it) {
 		const QSignalBlocker blocker(it.value());
-		it.value()->setChecked(parse.flags.contains(it.key()));
+		it.value()->setChecked(config.flags.contains(it.key()));
 	}
-	if (parse.flags.isEmpty() && parse.radix.isEmpty() && parse.extraFlags.isEmpty()) {
+	if (config.flags.isEmpty() && config.radix.isEmpty() && config.extraFlags.isEmpty()) {
 		if (QCheckBox *defaults = m_flagChecks.value(QStringLiteral("UVM_DEFAULT"))) {
 			const QSignalBlocker blocker(defaults);
 			defaults->setChecked(true);
@@ -1052,15 +1105,88 @@ void UvmFieldEditorDialog::populateFlags(const UvmFieldParse &parse) {
 	}
 	for (auto it = m_radixChecks.cbegin(); it != m_radixChecks.cend(); ++it) {
 		const QSignalBlocker blocker(it.value());
-		it.value()->setChecked(parse.radix == it.key());
+		it.value()->setChecked(config.radix == it.key());
 	}
 	{
-		const QSignalBlocker blocker(m_extraFlagsEdit);
-		QStringList extra = parse.extraFlags;
-		if (!parse.radix.isEmpty() && !knownRadixFlags().contains(parse.radix))
-			extra << parse.radix;
+		QSignalBlocker blocker(m_extraFlagsEdit);
+		QStringList extra = config.extraFlags;
+		if (!config.radix.isEmpty() && !knownRadixFlags().contains(config.radix))
+			extra << config.radix;
 		m_extraFlagsEdit->setText(extra.join(QStringLiteral(" ")));
 	}
+	m_syncingControls = false;
+}
+
+QStringList UvmFieldEditorDialog::selectedRowFields() const {
+	QStringList names;
+	for (const QTreeWidgetItem *item : m_fieldTree->selectedItems())
+		names << item->text(0);
+	if (names.isEmpty() && m_fieldTree->currentItem())
+		names << m_fieldTree->currentItem()->text(0);
+	return names;
+}
+
+void UvmFieldEditorDialog::loadConfigForSelection() {
+	if (m_syncingControls)
+		return;
+	const QTreeWidgetItem *item = m_fieldTree->currentItem();
+	if (!item)
+		return;
+	populateFlags(m_fieldConfigs.value(item->text(0)));
+}
+
+UvmFieldConfig &UvmFieldEditorDialog::configForEdit(const QString &name) {
+	auto it = m_fieldConfigs.find(name);
+	if (it == m_fieldConfigs.end()) {
+		UvmFieldConfig config;
+		config.flags << QStringLiteral("UVM_DEFAULT");
+		it = m_fieldConfigs.insert(name, config);
+	}
+	return it.value();
+}
+
+void UvmFieldEditorDialog::applySelectedFlag(const QString &flag, bool enabled) {
+	if (m_syncingControls)
+		return;
+	for (const QString &name : selectedRowFields()) {
+		UvmFieldConfig &config = configForEdit(name);
+		config.flags.removeAll(flag);
+		if (enabled)
+			config.flags << flag;
+	}
+	updatePreview();
+}
+
+void UvmFieldEditorDialog::applySelectedRadix(const QString &radix) {
+	if (m_syncingControls)
+		return;
+	for (const QString &name : selectedRowFields())
+		configForEdit(name).radix = radix;
+	updatePreview();
+}
+
+void UvmFieldEditorDialog::applySelectedExtraFlags() {
+	if (m_syncingControls)
+		return;
+	const QString extra = m_extraFlagsEdit->text().trimmed();
+	QStringList parts;
+	if (!extra.isEmpty()) {
+		parts = extra.split(QRegularExpression(QStringLiteral("[|,\\s]+")),
+			Qt::SkipEmptyParts);
+	}
+	for (const QString &name : selectedRowFields())
+		configForEdit(name).extraFlags = parts;
+	updatePreview();
+}
+
+void UvmFieldEditorDialog::applyAllFlags(bool enabled) {
+	if (m_syncingControls)
+		return;
+	for (const QString &name : selectedRowFields()) {
+		UvmFieldConfig &config = configForEdit(name);
+		config.flags = enabled ? knownFieldFlags() : QStringList();
+	}
+	updatePreview();
 }
 
 QStringList UvmFieldEditorDialog::selectedFields() const {
@@ -1076,6 +1202,7 @@ QStringList UvmFieldEditorDialog::selectedFields() const {
 UvmFieldOptions UvmFieldEditorDialog::currentOptions() const {
 	UvmFieldOptions options;
 	options.selectedFields = selectedFields();
+	options.perField = m_fieldConfigs;
 	options.indentWidth = m_indentWidth;
 	options.useTabs = m_useTabs;
 	for (const QString &flag : knownFieldFlags()) {

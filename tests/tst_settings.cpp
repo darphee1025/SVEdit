@@ -132,6 +132,8 @@ private slots:
 		settings.fileTreeBookmarkStripRows = 3;
 		settings.fileTreeHiddenColumns = QStringList{ QStringLiteral("size") };
 		settings.issueHiddenColumns = QStringList{ QStringLiteral("source") };
+		settings.uvmMemberColumnWidths = QList<int>{210, 190, 120};
+		settings.uvmMemberHiddenColumns = QStringList{ QStringLiteral("kind") };
 		settings.hideBuiltinTemplatesOnDuplicate = true;
 		settings.shortcuts.insert(QStringLiteral("save"), QStringLiteral("Ctrl+Shift+S"));
 

@@ -107,6 +107,10 @@ struct AppSettings {
 	QStringList fileTreeHiddenColumns;
 	/// 问题面板表头隐藏的列（`source` / `location`；问题列不可隐藏）。
 	QStringList issueHiddenColumns;
+	/// UVM 成员表三列宽度（名称/类别/类型）；空 = 用默认宽度。
+	QList<int> uvmMemberColumnWidths;
+	/// UVM 成员表隐藏的列（`kind` / `type`；名称列不可隐藏）。
+	QStringList uvmMemberHiddenColumns;
 	/// 最近成功打开的项目；按 lastOpenedMs 降序，最多 50 条。
 	QVector<ProjectHistoryEntry> recentProjects;
 	/// 最近打开的文件；供启动选择窗口与文件菜单使用，最多 20 条。

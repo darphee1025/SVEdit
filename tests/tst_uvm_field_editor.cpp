@@ -272,6 +272,103 @@ private slots:
 		QVERIFY(updated.contains(QStringLiteral("  `uvm_component_utils_end\nendclass\n")));
 	}
 
+	void perFieldConfigsKeepIndependentFlags() {
+		const QString source = QStringLiteral(
+			"class c extends uvm_object;\n"
+			"  int a;\n"
+			"  int b;\n"
+			"  `uvm_object_utils_begin(c)\n"
+			"    `uvm_field_int(a, UVM_DEFAULT | UVM_DEC)\n"
+			"    `uvm_field_int(b, UVM_DEFAULT | UVM_HEX)\n"
+			"  `uvm_object_utils_end\n"
+			"endclass\n");
+		const UvmFieldParse parse = parseUvmFieldClass(source, QStringLiteral("c"));
+		QVERIFY2(parse.valid, qPrintable(parse.error));
+		UvmFieldOptions options;
+		options.selectedFields = QStringList{QStringLiteral("a"), QStringLiteral("b")};
+		UvmFieldConfig configA;
+		configA.flags = QStringList{QStringLiteral("UVM_DEFAULT")};
+		configA.radix = QStringLiteral("UVM_BIN");
+		UvmFieldConfig configBValue;
+		configBValue.flags = QStringList{QStringLiteral("UVM_NOCOMPARE")};
+		configBValue.radix = QStringLiteral("UVM_OCT");
+		options.perField.insert(QStringLiteral("a"), configA);
+		options.perField.insert(QStringLiteral("b"), configBValue);
+		QString error;
+		const QString updated = updateUvmFieldText(source, parse, options, &error);
+		QVERIFY2(error.isEmpty(), qPrintable(error));
+		QVERIFY2(updated.contains(QStringLiteral(
+			"`uvm_field_int(a, UVM_DEFAULT | UVM_BIN)")), qPrintable(updated));
+		QVERIFY2(updated.contains(QStringLiteral(
+			"`uvm_field_int(b, UVM_NOCOMPARE | UVM_OCT)")), qPrintable(updated));
+	}
+
+	void dialogEditsSelectedFieldFlagsIndependently() {
+		const QString source = QStringLiteral(
+			"class c extends uvm_object;\n"
+			"  int a;\n"
+			"  int b;\n"
+			"  `uvm_object_utils_begin(c)\n"
+			"    `uvm_field_int(a, UVM_DEFAULT | UVM_DEC)\n"
+			"    `uvm_field_int(b, UVM_DEFAULT | UVM_HEX)\n"
+			"  `uvm_object_utils_end\n"
+			"endclass\n");
+		UvmFieldEditorDialog dialog(source, QStringLiteral("c"), 4, false);
+		auto *tree = dialog.findChild<QTreeWidget *>(QStringLiteral("uvmFieldTree"));
+		QVERIFY(tree != nullptr);
+		QCOMPARE(tree->topLevelItemCount(), 2);
+		// 选中 b：控件应显示 b 自己的 UVM_HEX，而不是第一行的 UVM_DEC。
+		tree->setCurrentItem(tree->topLevelItem(1));
+		QCoreApplication::processEvents();
+		auto *hex = dialog.findChild<QCheckBox *>(QStringLiteral("uvmFieldRadix_UVM_HEX"));
+		auto *dec = dialog.findChild<QCheckBox *>(QStringLiteral("uvmFieldRadix_UVM_DEC"));
+		QVERIFY(hex && dec);
+		QVERIFY(hex->isChecked());
+		QVERIFY(!dec->isChecked());
+		// 只改 b 的进制与一个 flag，a 行保持不变。
+		dec->setChecked(false);
+		auto *oct = dialog.findChild<QCheckBox *>(QStringLiteral("uvmFieldRadix_UVM_OCT"));
+		QVERIFY(oct);
+		oct->setChecked(true);
+		auto *nocompare = dialog.findChild<QCheckBox *>(QStringLiteral("uvmFieldFlag_UVM_NOCOMPARE"));
+		QVERIFY(nocompare);
+		nocompare->setChecked(true);
+		dialog.accept();
+		const QString updated = dialog.updatedText();
+		QVERIFY2(updated.contains(QStringLiteral(
+			"`uvm_field_int(a, UVM_DEFAULT | UVM_DEC)")), qPrintable(updated));
+		QVERIFY2(updated.contains(QStringLiteral(
+			"`uvm_field_int(b, UVM_DEFAULT | UVM_NOCOMPARE | UVM_OCT)")), qPrintable(updated));
+	}
+
+	void dialogAppliesFlagEditsToAllSelectedRows() {
+		const QString source = QStringLiteral(
+			"class c extends uvm_object;\n"
+			"  int a;\n"
+			"  int b;\n"
+			"  `uvm_object_utils_begin(c)\n"
+			"    `uvm_field_int(a, UVM_DEFAULT | UVM_DEC)\n"
+			"    `uvm_field_int(b, UVM_DEFAULT | UVM_HEX)\n"
+			"  `uvm_object_utils_end\n"
+			"endclass\n");
+		UvmFieldEditorDialog dialog(source, QStringLiteral("c"), 4, false);
+		auto *tree = dialog.findChild<QTreeWidget *>(QStringLiteral("uvmFieldTree"));
+		QVERIFY(tree != nullptr);
+		tree->setCurrentItem(tree->topLevelItem(1));
+		tree->topLevelItem(0)->setSelected(true);
+		tree->topLevelItem(1)->setSelected(true);
+		QCoreApplication::processEvents();
+		auto *noprint = dialog.findChild<QCheckBox *>(QStringLiteral("uvmFieldFlag_UVM_NOPRINT"));
+		QVERIFY(noprint);
+		noprint->setChecked(true);
+		dialog.accept();
+		const QString updated = dialog.updatedText();
+		QVERIFY2(updated.contains(QStringLiteral(
+			"`uvm_field_int(a, UVM_DEFAULT | UVM_NOPRINT | UVM_DEC)")), qPrintable(updated));
+		QVERIFY2(updated.contains(QStringLiteral(
+			"`uvm_field_int(b, UVM_DEFAULT | UVM_NOPRINT | UVM_HEX)")), qPrintable(updated));
+	}
+
 	void dialogPopulatesAndWritesBack() {
 		const QString source = QStringLiteral(
 			"class dlg_c extends uvm_object;\n"

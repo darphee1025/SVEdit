@@ -919,6 +919,8 @@ private:
 	clipboard::ClipboardPopup *m_clipboardPopup = nullptr;
 	/// 打开弹层时锁定的插入目标；弹层期间切换标签不回改它。
 	QPointer<EditorView> m_clipboardTargetEditor;
+	/// UVM 成员表列宽拖动时的防抖保存（拖动每像素都会发一次状态）。
+	QTimer *m_uvmColumnSaveTimer = nullptr;
 	QToolBar *m_toolBar = nullptr;
 	QMenu *m_languageMenu = nullptr;
 	QLabel *m_labelLanguage = nullptr;

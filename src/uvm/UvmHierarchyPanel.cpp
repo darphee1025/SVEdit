@@ -8,6 +8,7 @@
 
 #include <QApplication>
 #include <QAction>
+#include <QActionGroup>
 #include <QTimer>
 #include <QPushButton>
 #include <QDialogButtonBox>
@@ -21,6 +22,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QToolButton>
@@ -229,7 +231,43 @@ UvmHierarchyPanel::UvmHierarchyPanel(QWidget *parent)
 	QFont selectionFont = m_selection->font();
 	selectionFont.setBold(true);
 	m_selection->setFont(selectionFont);
-	membersLayout->addWidget(m_selection);
+	auto *memberHeader = new QHBoxLayout;
+	memberHeader->setSpacing(6);
+	memberHeader->addWidget(m_selection, 1);
+	// 顶部三档继承范围：主按钮左键循环切换，▾ 打开三选菜单。
+	m_scopeButton = new CompactToolButton(membersBox);
+	m_scopeButton->setObjectName(QStringLiteral("uvmMemberScopeButton"));
+	m_scopeButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+	stylePanelHeaderButton(m_scopeButton);
+	connect(m_scopeButton, &QToolButton::clicked, this, [this] {
+		const int next = (static_cast<int>(m_memberScope) + 1) % 3;
+		setMemberScope(static_cast<MemberScope>(next));
+	});
+	m_scopeArrow = new QToolButton(membersBox);
+	m_scopeArrow->setObjectName(QStringLiteral("uvmMemberScopeArrow"));
+	m_scopeArrow->setText(QStringLiteral("▾"));
+	m_scopeArrow->setToolTip(QStringLiteral("选择继承范围"));
+	stylePanelHeaderButton(m_scopeArrow);
+	m_scopeMenu = new QMenu(m_scopeArrow);
+	auto *scopeGroup = new QActionGroup(m_scopeMenu);
+	scopeGroup->setExclusive(true);
+	const QStringList scopeTitles{QStringLiteral("仅当前类"),
+		QStringLiteral("当前类 + 用户父类（不含 UVM）"), QStringLiteral("全部（含 UVM 库）")};
+	for (int i = 0; i < scopeTitles.size(); ++i) {
+		QAction *action = m_scopeMenu->addAction(scopeTitles.at(i));
+		action->setObjectName(QStringLiteral("uvmMemberScope%1").arg(i));
+		action->setCheckable(true);
+		scopeGroup->addAction(action);
+		m_scopeActions.append(action);
+		connect(action, &QAction::triggered, this,
+			[this, i] { setMemberScope(static_cast<MemberScope>(i)); });
+	}
+	connect(m_scopeArrow, &QToolButton::clicked, this, [this] {
+		m_scopeMenu->popup(m_scopeArrow->mapToGlobal(QPoint(0, m_scopeArrow->height())));
+	});
+	memberHeader->addWidget(m_scopeButton);
+	memberHeader->addWidget(m_scopeArrow);
+	membersLayout->addLayout(memberHeader);
 
 	m_members = new QTreeWidget(membersBox);
 	m_members->setObjectName(QStringLiteral("uvmMembers"));
@@ -241,9 +279,19 @@ UvmHierarchyPanel::UvmHierarchyPanel(QWidget *parent)
 	m_members->setEditTriggers(QAbstractItemView::NoEditTriggers);
 	m_members->setSelectionMode(QAbstractItemView::SingleSelection);
 	m_members->setContextMenuPolicy(Qt::CustomContextMenu);
-	m_members->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-	m_members->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-	m_members->header()->setSectionResizeMode(2, QHeaderView::Stretch);
+	// 三列都可手动调宽；类别/类型可从表头右键隐藏（名称列锁定）。
+	m_members->header()->setStretchLastSection(false);
+	for (int column = 0; column < 3; ++column)
+		m_members->header()->setSectionResizeMode(column, QHeaderView::Interactive);
+	m_memberColumnWidths = {180, 200, 140};
+	applyMemberColumnWidths();
+	m_members->header()->setContextMenuPolicy(Qt::CustomContextMenu);
+	connect(m_members->header(), &QWidget::customContextMenuRequested, this,
+		&UvmHierarchyPanel::showMemberHeaderMenu);
+	connect(m_members->header(), &QHeaderView::sectionResized, this, [this] {
+		if (!m_applyingColumns)
+			emitMemberColumnState();
+	});
 	connect(m_members, &QTreeWidget::itemActivated, this,
 		[this](QTreeWidgetItem *item, int) { activateMember(item); });
 	connect(m_members, &QTreeWidget::itemDoubleClicked, this,
@@ -317,6 +365,7 @@ void UvmHierarchyPanel::clear() {
 	if (m_membersBox)
 		m_membersBox->setVisible(true);
 	updateModeButton();
+	updateScopeButton();
 	if (m_filter)
 		m_filter->clear();
 	updateExpandCollapseButton();
@@ -342,6 +391,8 @@ void UvmHierarchyPanel::emitStatusLine() {
 
 void UvmHierarchyPanel::refreshStatusColor() {
 	emitStatusLine();
+	// 继承来源颜色也随主题变化，重建当前成员列表。
+	populateMembers(m_tree ? m_tree->currentItem() : nullptr);
 }
 
 void UvmHierarchyPanel::setIndex(const uvm::UvmIndex &index) {
@@ -668,19 +719,24 @@ void UvmHierarchyPanel::populateMembers(QTreeWidgetItem *item) {
 		const uvm::Member *member;
 		QString fromClass;
 		bool inherited = false;
+		bool library = false; ///< 来自 UVM 库（-uvm_home）
 	};
 	QVector<Row> rows;
 	for (const uvm::Member &member : node->members)
-		rows.append({&member, node->className, false});
-	if (m_showInheritedMembers && m_index) {
+		rows.append({&member, node->className, false, false});
+	if (m_memberScope != MemberScope::OwnOnly && m_index) {
 		const uvm::UvmClass *cls = m_index->findClass(node->className, node->definitionFile);
 		if (!cls)
 			cls = m_index->findClass(node->className);
 		if (cls) {
 			const QVector<const uvm::UvmClass *> chain = m_index->classChain(cls);
 			for (int i = 1; i < chain.size(); ++i) {
-				for (const uvm::Member &member : chain.at(i)->members)
-					rows.append({&member, chain.at(i)->name, true});
+				const uvm::UvmClass *base = chain.at(i);
+				// 用户父类档：跳过 UVM 库类（按 -uvm_home 路径判定，不靠名字）。
+				if (m_memberScope == MemberScope::UserParents && base->library)
+					continue;
+				for (const uvm::Member &member : base->members)
+					rows.append({&member, base->name, true, base->library});
 			}
 		}
 	}
@@ -723,12 +779,21 @@ void UvmHierarchyPanel::populateMembers(QTreeWidgetItem *item) {
 			item->setToolTip(0, QStringLiteral("%1%2\n%3:%4\n%5")
 				.arg(member.name,
 					entry.inherited
-						? QStringLiteral("（继承自 %1）").arg(entry.fromClass)
+						? QStringLiteral("（继承自 %1%2）")
+							.arg(entry.fromClass,
+								entry.library ? QStringLiteral(" · UVM 库") : QString())
 						: QString(),
 					member.file).arg(member.line + 1).arg(member.type));
 			if (entry.inherited) {
-				item->setForeground(0, QBrush(QColor(125, 125, 125)));
-				item->setForeground(1, QBrush(QColor(125, 125, 125)));
+				// 类别列区分来源：用户父类用类名色、UVM 库用基类色；UVM 行的名称/类型弱化。
+				const EditorThemeColors &colors = currentTheme().editor;
+				item->setForeground(1, QBrush(entry.library ? colors.uvmBaseClass
+					: colors.className));
+				if (entry.library) {
+					const QColor muted = mutedTextColor(palette());
+					item->setForeground(0, QBrush(muted));
+					item->setForeground(2, QBrush(muted));
+				}
 			}
 		}
 		groupItem->setExpanded(true);
@@ -895,19 +960,140 @@ void UvmHierarchyPanel::activateCurrent() {
 		activateMember(m_members->currentItem());
 }
 
-void UvmHierarchyPanel::setShowsInheritedMembers(bool show) {
-	if (m_showInheritedMembers == show)
+void UvmHierarchyPanel::setMemberScope(MemberScope scope) {
+	if (m_memberScope == scope)
 		return;
-	m_showInheritedMembers = show;
+	m_memberScope = scope;
+	updateScopeButton();
 	populateMembers(m_tree ? m_tree->currentItem() : nullptr);
 }
 
-void UvmHierarchyPanel::addInheritedMembersToggle(QMenu *menu) {
-	QAction *toggle = menu->addAction(QStringLiteral("显示父类成员"));
-	toggle->setCheckable(true);
-	toggle->setChecked(m_showInheritedMembers);
-	toggle->setToolTip(QStringLiteral("列出基类继承来的端口 / 句柄 / 数据成员（默认开）"));
-	connect(toggle, &QAction::toggled, this, &UvmHierarchyPanel::setShowsInheritedMembers);
+void UvmHierarchyPanel::updateScopeButton() {
+	if (!m_scopeButton)
+		return;
+	QString title;
+	switch (m_memberScope) {
+	case MemberScope::OwnOnly:
+		title = QStringLiteral("仅当前类");
+		break;
+	case MemberScope::UserParents:
+		title = QStringLiteral("父类（不含 UVM）");
+		break;
+	case MemberScope::All:
+		title = QStringLiteral("全部");
+		break;
+	}
+	m_scopeButton->setText(QStringLiteral("成员：%1").arg(title));
+	m_scopeButton->setToolTip(QStringLiteral(
+		"成员列表的继承范围（左键循环，箭头选择）：\n"
+		"· 仅当前类：只列本类自己声明的成员\n"
+		"· 父类（不含 UVM）：追加用户父类，不列 UVM 库自带成员\n"
+		"· 全部：追加全部基类（含 UVM 库）"));
+	for (int i = 0; i < m_scopeActions.size(); ++i) {
+		QSignalBlocker blocker(m_scopeActions.at(i));
+		m_scopeActions.at(i)->setChecked(i == static_cast<int>(m_memberScope));
+	}
+}
+
+void UvmHierarchyPanel::addMemberScopeMenu(QMenu *menu) {
+	QMenu *scopeMenu = menu->addMenu(QStringLiteral("成员继承范围"));
+	for (int i = 0; i < m_scopeActions.size(); ++i) {
+		QAction *action = scopeMenu->addAction(m_scopeActions.at(i)->text());
+		action->setCheckable(true);
+		action->setChecked(i == static_cast<int>(m_memberScope));
+		connect(action, &QAction::triggered, this,
+			[this, i] { setMemberScope(static_cast<MemberScope>(i)); });
+	}
+}
+
+void UvmHierarchyPanel::applyMemberColumnWidths() {
+	if (!m_members)
+		return;
+	m_applyingColumns = true;
+	for (int column = 0; column < 3; ++column) {
+		if (column >= m_memberColumnWidths.size())
+			continue;
+		m_members->header()->resizeSection(column,
+			std::max(40, m_memberColumnWidths.at(column)));
+	}
+	for (int column = 0; column < 3; ++column)
+		m_members->setColumnHidden(column,
+			column > 0 && m_memberHiddenColumns.contains(column == 1
+				? QStringLiteral("kind") : QStringLiteral("type")));
+	m_applyingColumns = false;
+}
+
+void UvmHierarchyPanel::emitMemberColumnState() {
+	if (!m_members)
+		return;
+	m_memberColumnWidths.clear();
+	for (int column = 0; column < 3; ++column)
+		m_memberColumnWidths.append(m_members->header()->sectionSize(column));
+	emit memberColumnStateChanged(m_memberColumnWidths, m_memberHiddenColumns);
+}
+
+void UvmHierarchyPanel::setMemberColumnState(const QList<int> &widths,
+	const QStringList &hiddenColumns) {
+	m_memberColumnWidths = widths.size() == 3 ? widths : QList<int>{180, 200, 140};
+	QStringList hidden;
+	for (const QString &column : hiddenColumns) {
+		if ((column == QLatin1String("kind") || column == QLatin1String("type"))
+			&& !hidden.contains(column))
+			hidden.append(column);
+	}
+	m_memberHiddenColumns = hidden;
+	applyMemberColumnWidths();
+}
+
+QList<int> UvmHierarchyPanel::memberColumnWidths() const {
+	if (!m_members)
+		return m_memberColumnWidths;
+	QList<int> widths;
+	for (int column = 0; column < 3; ++column)
+		widths.append(m_members->header()->sectionSize(column));
+	return widths;
+}
+
+QStringList UvmHierarchyPanel::memberHiddenColumns() const {
+	return m_memberHiddenColumns;
+}
+
+void UvmHierarchyPanel::showMemberHeaderMenu(const QPoint &pos) {
+	if (!m_members)
+		return;
+	QMenu menu(this);
+	QAction *nameAction = menu.addAction(QStringLiteral("名称"));
+	nameAction->setCheckable(true);
+	nameAction->setChecked(true);
+	nameAction->setEnabled(false); // 名称列锁定
+	QAction *kindAction = menu.addAction(QStringLiteral("类别"));
+	kindAction->setCheckable(true);
+	kindAction->setChecked(!m_members->isColumnHidden(1));
+	QAction *typeAction = menu.addAction(QStringLiteral("类型"));
+	typeAction->setCheckable(true);
+	typeAction->setChecked(!m_members->isColumnHidden(2));
+	QAction *chosen = menu.exec(m_members->header()->mapToGlobal(pos));
+	if (!chosen)
+		return;
+	// 先更新内部隐藏表再改列，避免 setColumnHidden 触发的 sectionResized
+	// 用旧的隐藏列表抢先发一次状态。
+	m_applyingColumns = true;
+	if (chosen == kindAction) {
+		m_members->setColumnHidden(1, !kindAction->isChecked());
+		if (kindAction->isChecked())
+			m_memberHiddenColumns.removeAll(QStringLiteral("kind"));
+		else if (!m_memberHiddenColumns.contains(QStringLiteral("kind")))
+			m_memberHiddenColumns.append(QStringLiteral("kind"));
+	} else if (chosen == typeAction) {
+		m_members->setColumnHidden(2, !typeAction->isChecked());
+		if (typeAction->isChecked())
+			m_memberHiddenColumns.removeAll(QStringLiteral("type"));
+		else if (!m_memberHiddenColumns.contains(QStringLiteral("type")))
+			m_memberHiddenColumns.append(QStringLiteral("type"));
+	}
+	m_applyingColumns = false;
+	if (chosen == kindAction || chosen == typeAction)
+		emitMemberColumnState();
 }
 
 void UvmHierarchyPanel::showTreeContextMenu(const QPoint &pos) {
@@ -925,7 +1111,7 @@ void UvmHierarchyPanel::showTreeContextMenu(const QPoint &pos) {
 	menu.addSeparator();
 	QAction *copyAction = menu.addAction(QStringLiteral("复制层次路径"));
 	menu.addSeparator();
-	addInheritedMembersToggle(&menu);
+	addMemberScopeMenu(&menu);
 	menu.addSeparator();
 	QAction *refreshAction = menu.addAction(QStringLiteral("刷新项目"));
 	const QAction *chosen = menu.exec(m_tree->viewport()->mapToGlobal(pos));
@@ -952,7 +1138,7 @@ void UvmHierarchyPanel::showMemberContextMenu(const QPoint &pos) {
 	jumpAction->setEnabled(!file.isEmpty());
 	QAction *copyAction = menu.addAction(QStringLiteral("复制名称"));
 	menu.addSeparator();
-	addInheritedMembersToggle(&menu);
+	addMemberScopeMenu(&menu);
 	const QAction *chosen = menu.exec(m_members->viewport()->mapToGlobal(pos));
 	if (chosen == jumpAction) {
 		const int line = item->data(0, MemberLineRole).toInt();

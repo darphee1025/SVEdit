@@ -11064,6 +11064,25 @@ void MainWindow::createUvmPanel() {
 
 	connect(m_uvmPanel, &UvmHierarchyPanel::locationActivated, this,
 		&MainWindow::jumpToLocation);
+	// 成员表列宽/隐藏列跨会话记住。
+	m_uvmPanel->setMemberColumnState(m_settings.uvmMemberColumnWidths,
+		m_settings.uvmMemberHiddenColumns);
+	if (!m_uvmColumnSaveTimer) {
+		m_uvmColumnSaveTimer = new QTimer(this);
+		m_uvmColumnSaveTimer->setSingleShot(true);
+		m_uvmColumnSaveTimer->setInterval(300);
+		connect(m_uvmColumnSaveTimer, &QTimer::timeout, this, [this] { saveSettings(); });
+	}
+	connect(m_uvmPanel, &UvmHierarchyPanel::memberColumnStateChanged, this,
+		[this](const QList<int> &widths, const QStringList &hiddenColumns) {
+			if (m_settings.uvmMemberColumnWidths == widths
+				&& m_settings.uvmMemberHiddenColumns == hiddenColumns)
+				return;
+			m_settings.uvmMemberColumnWidths = widths;
+			m_settings.uvmMemberHiddenColumns = hiddenColumns;
+			// 拖动列边界会逐像素发信号：防抖后再写 settings.json。
+			m_uvmColumnSaveTimer->start();
+		});
 	connect(m_uvmPanel, &UvmHierarchyPanel::refreshRequested, this,
 		&MainWindow::refreshProject);
 }
