@@ -335,6 +335,10 @@ signals:
 	void hierarchyUpRequested(const QString &symbol, int position);
 	/// 右键“进入子模块”：例化行进入定义，连接处进入并落到被连接端口的声明。
 	void hierarchyEnterRequested(const QString &symbol, int position);
+	/// 右键「跳转到分支」：跳到某个 case 分支标签（0 基行 / 字符列）。
+	void caseBranchJumpRequested(int line, int column);
+	/// 右键「状态跳转图…」：line 为光标所在行（0 基），globalPos 用于弹窗定位。
+	void stateGraphRequested(int line, const QPoint &globalPos);
 	/// 工具栏/快捷键“追踪驱动/负载”：position 为符号起始字节位置。
 	void signalTraceRequested(const QString &symbol, int position, bool drivers);
 	/// 右键“加入模块图”：symbol 为光标处/选中的标识符。

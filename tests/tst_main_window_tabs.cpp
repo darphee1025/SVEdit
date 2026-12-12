@@ -14,6 +14,7 @@
 #include "app/PathBar.h"
 #include "app/CompareView.h"
 #include "diagram/ModuleDiagramWindow.h"
+#include "diagram/StateGraphView.h"
 #include "app/SearchWindow.h"
 #include "app/SignalPathWindow.h"
 #include "app/TracePopup.h"
@@ -42,6 +43,7 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QClipboard>
 #include <QAbstractButton>
 #include <QApplication>
@@ -11549,6 +11551,87 @@ private slots:
 		QVERIFY(sawDialog);
 		QCOMPARE(window.detachedWindowCount(), 1);
 		QCOMPARE(window.tabCount(), 2);
+	}
+
+	void stateGraphPopupExpandsToTab() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", QDir(dir.path()).filePath(QStringLiteral("state")).toLocal8Bit());
+		const QString path = QDir(dir.path()).filePath(QStringLiteral("fsm.sv"));
+		const QString text = QStringLiteral(
+			"module fsm;\n"
+			"always_comb begin\n"
+			"  case (state)\n"
+			"    IDLE: state_n = en ? RUN : IDLE;\n"
+			"    RUN: if (done) state_n = IDLE;\n"
+			"    default: state_n = RUN;\n"
+			"  endcase\n"
+			"end\n"
+			"endmodule\n");
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		file.write(text.toUtf8());
+		file.close();
+
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		window.show();
+		QVERIFY(window.openPath(path));
+		QTest::qWait(80);
+		EditorView *editor = window.currentEditor();
+		QVERIFY(editor);
+		const int index = text.indexOf(QStringLiteral("case (state)"));
+		const int line = text.left(index).count(QLatin1Char('\n'));
+		const int bytePos = text.left(index).toUtf8().size();
+		const int x = static_cast<int>(editor->send(SCI_POINTXFROMPOSITION, 0, bytePos));
+		const int y = static_cast<int>(editor->send(SCI_POINTYFROMPOSITION, 0, bytePos));
+		const int height = static_cast<int>(editor->send(SCI_TEXTHEIGHT, line));
+		const qreal storedScale = editor->viewport()->property("ScintillaScale").toDouble();
+		const qreal scale = storedScale > 0.0 ? storedScale : 1.0;
+		const QPoint point(qRound((x + 1) / scale), qRound((y + height / 2) / scale));
+		bool triggered = false;
+		QTimer menuTimer;
+		connect(&menuTimer, &QTimer::timeout, editor, [&] {
+			for (QMenu *menu : editor->findChildren<QMenu *>()) {
+				for (QAction *action : menu->actions()) {
+					if (action->text() == QStringLiteral("状态跳转图…")) {
+						action->trigger();
+						triggered = true;
+					}
+				}
+				if (menu->isVisible())
+					menu->close();
+			}
+		});
+		menuTimer.start(0);
+		QContextMenuEvent event(QContextMenuEvent::Mouse, point,
+			editor->viewport()->mapToGlobal(point));
+		QApplication::sendEvent(editor->viewport(), &event);
+		menuTimer.stop();
+		QVERIFY(triggered);
+		svedit::diagram::StateGraphView *view = nullptr;
+		for (int i = 0; i < 60 && !view; ++i) {
+			QTest::qWait(20);
+			view = window.findChild<svedit::diagram::StateGraphView *>();
+		}
+		QVERIFY(view);
+		QVERIFY(!view->tabMode());
+		QCOMPARE(view->conditionMode(),
+			static_cast<int>(svedit::diagram::StateGraphView::Indexed));
+		QCOMPARE(view->edgeCount(), 3);
+		QVERIFY(QMetaObject::invokeMethod(view, "expandRequested"));
+		for (int i = 0; i < 60 && !view->tabMode(); ++i)
+			QTest::qWait(20);
+		QVERIFY(view->tabMode());
+		QTabWidget *group = nullptr;
+		for (QTabWidget *tabs : window.findChildren<QTabWidget *>()) {
+			if (tabs->indexOf(view) >= 0) {
+				group = tabs;
+				break;
+			}
+		}
+		QVERIFY(group);
+		QVERIFY(group->tabText(group->indexOf(view)).contains(QStringLiteral("状态跳转图")));
 	}
 };
 

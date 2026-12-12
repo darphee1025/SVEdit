@@ -27,6 +27,7 @@
 #include <QByteArray>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QWidgetAction>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -1442,6 +1443,80 @@ private slots:
 			QCOMPARE(spy.at(0).at(2).toString(),
 				text.split(QLatin1Char('\n')).at(contextLine) + QLatin1Char('\n'));
 		}
+	}
+
+	void caseContextMenuOffersBranchJumpAndStateGraph() {
+		const QString text = QStringLiteral(
+			"module m;\n"
+			"always_comb begin\n"
+			"  case (state)\n"
+			"    IDLE: state_n = en ? RUN : IDLE;\n"
+			"    RUN: if (done) state_n = IDLE;\n"
+			"    default: state_n = RUN;\n"
+			"  endcase\n"
+			"end\n"
+			"endmodule\n");
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString filePath = dir.filePath(QStringLiteral("case_menu.sv"));
+		EditorView view;
+		view.resize(640, 320);
+		view.setFilePath(filePath);
+		QString error;
+		QVERIFY2(view.setLanguage(QStringLiteral("systemverilog"), &error), qPrintable(error));
+		view.setDocumentText(text);
+		view.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&view));
+		view.send(SCI_COLOURISE, 0, -1);
+
+		const int index = text.indexOf(QStringLiteral("RUN: if"));
+		QVERIFY(index >= 0);
+		const int line = text.left(index).count(QLatin1Char('\n'));
+		QCOMPARE(line, 4);
+		const int pos = toBytePosition(text, index);
+		const int x = static_cast<int>(view.send(SCI_POINTXFROMPOSITION, 0, pos));
+		const int y = static_cast<int>(view.send(SCI_POINTYFROMPOSITION, 0, pos));
+		const int height = static_cast<int>(view.send(SCI_TEXTHEIGHT, line));
+		const qreal storedScale = view.viewport()->property("ScintillaScale").toDouble();
+		const qreal scale = storedScale > 0.0 ? storedScale : 1.0;
+		const QPoint point(qRound((x + 1) / scale), qRound((y + height / 2) / scale));
+
+		QSignalSpy jumpSpy(&view, &EditorView::caseBranchJumpRequested);
+		QSignalSpy graphSpy(&view, &EditorView::stateGraphRequested);
+		QVERIFY(jumpSpy.isValid());
+		QVERIFY(graphSpy.isValid());
+		bool sawMenu = false;
+		QTimer closeMenu;
+		connect(&closeMenu, &QTimer::timeout, &view, [&] {
+			for (QMenu *menu : view.findChildren<QMenu *>()) {
+				for (QAction *action : menu->actions()) {
+					if (action->menu() && action->text() == QStringLiteral("跳转到分支")) {
+						QVector<QWidgetAction *> rows;
+						for (QAction *entry : action->menu()->actions()) {
+							if (auto *rowAction = qobject_cast<QWidgetAction *>(entry))
+								rows << rowAction;
+						}
+						QCOMPARE(rows.size(), 3);
+						rows.at(1)->trigger();
+						sawMenu = true;
+					} else if (action->text() == QStringLiteral("状态跳转图…")) {
+						action->trigger();
+					}
+				}
+				if (menu->isVisible())
+					menu->close();
+			}
+		});
+		closeMenu.start(0);
+		QContextMenuEvent event(QContextMenuEvent::Mouse, point,
+			view.viewport()->mapToGlobal(point));
+		QApplication::sendEvent(view.viewport(), &event);
+		closeMenu.stop();
+		QVERIFY(sawMenu);
+		QCOMPARE(jumpSpy.count(), 1);
+		QCOMPARE(jumpSpy.at(0).at(0).toInt(), 4);
+		QCOMPARE(graphSpy.count(), 1);
+		QCOMPARE(graphSpy.at(0).at(0).toInt(), 4);
 	}
 
 	void hoverSignalFiresAfterOneSecondAndClears() {

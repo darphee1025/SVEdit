@@ -6,6 +6,7 @@
 #include "app/CompareView.h"
 #include "app/FolderCompare.h"
 #include "diagram/ModuleDiagramWindow.h"
+#include "diagram/StateGraphView.h"
 #include "diagram/WireUpDialog.h"
 #include "diagram/WireUpPlan.h"
 #include "diagram/WireSchematic.h"
@@ -138,6 +139,7 @@
 #include "uvm/UvmHierarchyPanel.h"
 #include "uvm/UvmReceiver.h"
 #include "hdl/BuiltinMethods.h"
+#include "hdl/CaseGraph.h"
 #include "hdl/HdlStructure.h"
 #include "hdl/HdlSymbols.h"
 #include "hdl/SystemRoutines.h"
@@ -2928,6 +2930,17 @@ void MainWindow::wireEditor(EditorView *editor, DocumentService *document) {
 		[this, editor](const QString &symbol, int position) {
 			gotoHierarchyEnter(editor, symbol, position);
 		});
+	connect(editor, &EditorView::caseBranchJumpRequested, this,
+		[this, editor](int line, int column) {
+			navigateTo(editor->filePath(), line, column, true);
+		});
+	connect(editor, &EditorView::stateGraphRequested, this,
+		[this, editor](int line, const QPoint &globalPos) {
+			// 从菜单动作里直接开 Qt::Tool 会和正在收起的菜单抢焦点；等菜单关闭后再弹。
+			QTimer::singleShot(0, this, [this, editor, line, globalPos] {
+				showStateGraph(editor, line, globalPos);
+			});
+		});
 	// 任务标签高亮用设置里的同一份标签表（含自定义标签）。
 	editor->setTaskTags(m_settings.taskTags);
 	connect(editor, &EditorView::textCopied, this,
@@ -3060,6 +3073,10 @@ QTabWidget *MainWindow::createEditorGroup(QWidget *host) {
 			closeSignalPathTab(window);
 			return;
 		}
+		if (diagram::StateGraphView *view = stateGraphAt(group, index)) {
+			closeStateGraphTab(view);
+			return;
+		}
 		Tab *tab = tabAt(group, index);
 		if (!tab)
 			return;
@@ -3073,6 +3090,10 @@ QTabWidget *MainWindow::createEditorGroup(QWidget *host) {
 		}
 		if (SignalPathWindow *window = signalPathAt(group, index)) {
 			closeSignalPathTab(window);
+			return;
+		}
+		if (diagram::StateGraphView *view = stateGraphAt(group, index)) {
+			closeStateGraphTab(view);
 			return;
 		}
 		Tab *tab = tabAt(group, index);
@@ -3345,6 +3366,109 @@ void MainWindow::closeDiagramTab(diagram::ModuleDiagramWindow *window) {
 	refreshTasks();
 }
 
+diagram::StateGraphView *MainWindow::stateGraphAt(QTabWidget *group, int pageIndex) const
+{
+	if (!group || pageIndex < 0 || pageIndex >= group->count())
+		return nullptr;
+	QWidget *page = group->widget(pageIndex);
+	for (const StateGraphTab &tab : m_stateGraphTabs) {
+		if (tab.group == group && tab.view.data() == page)
+			return tab.view.data();
+	}
+	return nullptr;
+}
+
+void MainWindow::addStateGraphTab(diagram::StateGraphView *view)
+{
+	if (!view)
+		return;
+	QTabWidget *group = m_tabs ? m_tabs : activeTabs();
+	if (!group)
+		return;
+	if (m_stateGraphPopup == view)
+		m_stateGraphPopup = nullptr;
+	view->setTabMode(true);
+	const int at = insertionPosition(group, -1);
+	const int page = group->insertTab(at, view,
+		QStringLiteral("状态跳转图 · %1").arg(view->selector()));
+	group->setTabToolTip(page, view->filePath().isEmpty()
+		? QStringLiteral("状态跳转图") : QStringLiteral("%1:%2")
+			.arg(view->filePath()).arg(view->headerLine() + 1));
+	m_stateGraphTabs.append({view, group});
+	group->setCurrentIndex(page);
+	setActiveGroup(group);
+	view->show();
+	view->setFocus();
+}
+
+void MainWindow::closeStateGraphTab(diagram::StateGraphView *view)
+{
+	if (!view)
+		return;
+	for (int i = 0; i < m_stateGraphTabs.size(); ++i) {
+		if (m_stateGraphTabs.at(i).view.data() != view)
+			continue;
+		QTabWidget *group = m_stateGraphTabs.at(i).group;
+		m_stateGraphTabs.removeAt(i);
+		if (group) {
+			const int page = group->indexOf(view);
+			if (page >= 0)
+				group->removeTab(page);
+		}
+		break;
+	}
+	if (m_stateGraphPopup == view)
+		m_stateGraphPopup = nullptr;
+	view->deleteLater();
+	m_editor = currentEditor();
+	collapseEmptyGroups();
+	updateTitle();
+	updateStatusBar();
+	refreshOutline();
+	refreshTasks();
+}
+
+void MainWindow::showStateGraph(EditorView *editor, int line, const QPoint &globalPos)
+{
+	if (!editor)
+		return;
+	hdl::StateGraph graph;
+	if (!hdl::buildStateGraph(editor->documentText(), line, &graph)) {
+		onNotice(QStringLiteral("未在该 case 中找到状态寄存器赋值，无法绘制状态跳转图"));
+		return;
+	}
+	if (m_stateGraphPopup) {
+		m_stateGraphPopup->close();
+		m_stateGraphPopup->deleteLater();
+	}
+	const QString file = editor->filePath();
+	auto *view = new diagram::StateGraphView(graph, file, m_settings.theme, this);
+	QPointer<EditorView> guard(editor);
+	connect(view, &diagram::StateGraphView::branchActivated, this,
+		[this, guard, file](int targetLine) {
+			if (!file.isEmpty()) {
+				navigateTo(file, targetLine, 0, true);
+				return;
+			}
+			if (!guard)
+				return;
+			recordCurrentLocation();
+			guard->setCaretPosition(std::max(0, targetLine), 0);
+			guard->centerLine(std::max(0, targetLine));
+			guard->setFocus();
+			recordCurrentLocation();
+		});
+	connect(view, &diagram::StateGraphView::expandRequested, this,
+		[this, view] { addStateGraphTab(view); });
+	connect(view, &diagram::StateGraphView::closeRequested, this, [this, view] {
+		if (m_stateGraphPopup == view)
+			m_stateGraphPopup = nullptr;
+		view->deleteLater();
+	});
+	m_stateGraphPopup = view;
+	view->showAt(globalPos);
+}
+
 SignalPathWindow *MainWindow::signalPathAt(QTabWidget *group, int pageIndex) const {
 	if (!group || pageIndex < 0 || pageIndex >= group->count() || !m_signalPathWindow)
 		return nullptr;
@@ -3416,6 +3540,10 @@ void MainWindow::closeCurrentTab() {
 	}
 	if (SignalPathWindow *window = signalPathAt(group, group->currentIndex())) {
 		closeSignalPathTab(window);
+		return;
+	}
+	if (diagram::StateGraphView *view = stateGraphAt(group, group->currentIndex())) {
+		closeStateGraphTab(view);
 		return;
 	}
 	bool cancelled = false;
@@ -3982,6 +4110,10 @@ void MainWindow::closeTabsInGroup(QTabWidget *group, const QVector<int> &pageInd
 			closeSignalPathTab(window);
 			continue;
 		}
+		if (diagram::StateGraphView *view = stateGraphAt(group, page)) {
+			closeStateGraphTab(view);
+			continue;
+		}
 		Tab *tab = tabAt(group, page);
 		if (!tab)
 			continue;
@@ -4075,6 +4207,16 @@ QIcon MainWindow::pinnedTabIcon() const {
 }
 
 void MainWindow::showTabContextMenu(QTabWidget *group, int pageIndex, const QPoint &globalPos) {
+	if (diagram::StateGraphView *view = stateGraphAt(group, pageIndex)) {
+		group->setCurrentIndex(pageIndex);
+		setActiveGroup(group);
+		QMenu menu(this);
+		QAction *closeTabAction = menu.addAction(QStringLiteral("关闭当前标签页"));
+		const QAction *chosen = menu.exec(globalPos);
+		if (chosen == closeTabAction)
+			closeStateGraphTab(view);
+		return;
+	}
 	if (SignalPathWindow *window = signalPathAt(group, pageIndex)) {
 		group->setCurrentIndex(pageIndex);
 		setActiveGroup(group);
@@ -11453,6 +11595,12 @@ void MainWindow::applySettings(const AppSettings &settings) {
 		}
 		if (m_signalPathWindow)
 			m_signalPathWindow->applyTheme(m_settings.theme);
+		for (const StateGraphTab &tab : m_stateGraphTabs) {
+			if (tab.view)
+				tab.view->applyTheme(m_settings.theme);
+		}
+		if (m_stateGraphPopup)
+			m_stateGraphPopup->applyTheme(m_settings.theme);
 		// 对比窗口的 Scintilla 主题也是创建时写入的。
 		for (CompareView *view : findChildren<CompareView *>())
 			view->setSettings(m_settings);
@@ -14824,6 +14972,8 @@ QString MainWindow::syntaxHintKind() {
 			return QStringLiteral("diagram");
 		if (signalPathAt(tabs, page))
 			return QStringLiteral("signalpath");
+		if (stateGraphAt(tabs, page))
+			return QStringLiteral("stategraph");
 		if (qobject_cast<CompareView *>(tabs->currentWidget()))
 			return QStringLiteral("compare");
 	}
@@ -14864,6 +15014,9 @@ void MainWindow::updateSyntaxHintButton() {
 	} else if (kind == QLatin1String("signalpath")) {
 		tooltip = QStringLiteral("信号路径图：悬停查看源码片段；空白区滚轮缩放；"
 			"框头 X/N 切换路径（默认第 1 路）；折叠按钮可收起整侧或子树");
+	} else if (kind == QLatin1String("stategraph")) {
+		tooltip = QStringLiteral("状态跳转图：条件可切换具体/序号/智能；"
+			"点序号或对应连线在下方显示实际条件；点状态跳回分支源码");
 	} else if (kind == QLatin1String("compare")) {
 		tooltip = QStringLiteral("文件对比：差异行左右对齐，可忽略空白或同步滚动；"
 			"点击工具栏按钮切换显示方式");
@@ -15483,8 +15636,11 @@ void MainWindow::updateTitle() {
 	Tab *titleTab = tabForEditor(titleEditor);
 	DocumentService *document = titleTab ? titleTab->document : nullptr;
 	const bool pathTab = group && signalPathAt(group, group->currentIndex());
+	diagram::StateGraphView *graphTab = group
+		? stateGraphAt(group, group->currentIndex()) : nullptr;
 	const QString name = pathTab ? QStringLiteral("信号路径图")
-		: (document ? fileNameOrUntitled(document->filePath()) : QStringLiteral("未命名"));
+		: (graphTab ? QStringLiteral("状态跳转图 · %1").arg(graphTab->selector())
+			: (document ? fileNameOrUntitled(document->filePath()) : QStringLiteral("未命名")));
 	const bool dirty = document && document->isDirty();
 	QString title = QStringLiteral("%1%2 — SVEdit M1 开发版（%3 个标签）")
 		.arg(dirty ? QStringLiteral("! ") : QString(), name).arg(m_tabList.size());

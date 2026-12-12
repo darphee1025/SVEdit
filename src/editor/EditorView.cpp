@@ -12,6 +12,7 @@
 #include "editor/CompletionPopup.h"
 #include "editor/ConfigSyntax.h"
 #include "editor/Language.h"
+#include "hdl/CaseGraph.h"
 #include "hdl/HdlStructure.h"
 #include "hdl/SystemRoutines.h"
 #include "log/LogSyntax.h"
@@ -42,10 +43,13 @@
 #include <QFocusEvent>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QHash>
 #include <QInputMethod>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -64,6 +68,7 @@
 #include <QToolTip>
 #include <QWheelEvent>
 #include <QWidget>
+#include <QWidgetAction>
 
 #include <Scintilla.h>
 #include <SciLexer.h>
@@ -6662,6 +6667,55 @@ void EditorView::wheelEvent(QWheelEvent *event) {
 	ScintillaEditBase::wheelEvent(event);
 }
 
+namespace {
+
+/// 「跳转到分支」子菜单的一行：名字左、行号右；当前分支用选中底色 + 圆点 + 加粗。
+QWidget *caseBranchRow(const QString &label, int lineNumber, bool current,
+	const QPalette &palette, const QColor &muted, QWidget *parent)
+{
+	auto *row = new QWidget(parent);
+	row->setAttribute(Qt::WA_TransparentForMouseEvents);
+	if (current) {
+		row->setAutoFillBackground(true);
+		QPalette rowPalette = palette;
+		rowPalette.setColor(QPalette::Window, palette.color(QPalette::Highlight));
+		rowPalette.setColor(QPalette::WindowText, palette.color(QPalette::HighlightedText));
+		row->setPalette(rowPalette);
+	}
+	auto *layout = new QHBoxLayout(row);
+	layout->setContentsMargins(8, 4, 10, 4);
+	layout->setSpacing(8);
+	auto *mark = new QLabel(current ? QStringLiteral("●") : QString(), row);
+	mark->setFixedWidth(12);
+	mark->setAttribute(Qt::WA_TransparentForMouseEvents);
+	bool elided = false;
+	QString text = label;
+	const QFontMetrics metrics(row->font());
+	if (metrics.horizontalAdvance(text) > 250) {
+		text = metrics.elidedText(text, Qt::ElideRight, 250);
+		elided = true;
+	}
+	auto *name = new QLabel(text, row);
+	name->setAttribute(Qt::WA_TransparentForMouseEvents);
+	name->setToolTip(elided ? label : QString());
+	QFont nameFont = name->font();
+	nameFont.setBold(current);
+	name->setFont(nameFont);
+	auto *number = new QLabel(QString::number(lineNumber), row);
+	number->setAttribute(Qt::WA_TransparentForMouseEvents);
+	QPalette numberPalette = palette;
+	numberPalette.setColor(QPalette::WindowText, current
+		? palette.color(QPalette::HighlightedText) : muted);
+	number->setPalette(numberPalette);
+	layout->addWidget(mark);
+	layout->addWidget(name);
+	layout->addStretch(1);
+	layout->addWidget(number);
+	return row;
+}
+
+} // namespace
+
 void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 	clearHover();
 	hideCompletion();
@@ -6677,6 +6731,8 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 	int start = -1;
 	bool macro = false;
 	const QString symbol = position >= 0 ? symbolAt(position, &start, &macro) : QString();
+	const bool hdl = lang::isHdl(m_languageKey);
+	const int contextLine = position >= 0 ? lineAtPosition(position) : -1;
 
 	QMenu menu(this);
 	if (m_configStyled && position >= 0
@@ -6699,6 +6755,44 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 	hierarchyUp->setToolTip(QStringLiteral("端口：回父模块里信号被连接的位置；内部信号：回父模块例化行"));
 	QAction *hierarchyEnter = menu.addAction(QStringLiteral("进入子模块"));
 	hierarchyEnter->setToolTip(QStringLiteral("例化行：进入子模块定义；连接处：进入并落到被连接端口的声明"));
+	if (hdl && contextLine >= 0) {
+		const QString document = documentText();
+		hdl::CaseBlock caseBlock;
+		if (hdl::findCaseAt(document, contextLine, &caseBlock)
+			&& !caseBlock.items.isEmpty()) {
+			QMenu *caseMenu = menu.addMenu(QStringLiteral("跳转到分支"));
+			QString selector = caseBlock.selector.simplified();
+			if (selector.size() > 40)
+				selector = selector.left(39) + QLatin1Char('…');
+			QAction *caseHeader = caseMenu->addAction(QStringLiteral("case (%1)").arg(selector));
+			caseHeader->setEnabled(false);
+			caseMenu->addSeparator();
+			for (int i = 0; i < caseBlock.items.size(); ++i) {
+				const hdl::CaseItem &item = caseBlock.items.at(i);
+				const bool current = contextLine >= item.line && contextLine <= item.endLine;
+				auto *rowAction = new QWidgetAction(caseMenu);
+				rowAction->setDefaultWidget(caseBranchRow(item.label, item.line + 1,
+					current, menu.palette(), m_theme.comment, nullptr));
+				caseMenu->addAction(rowAction);
+				connect(rowAction, &QAction::triggered, this,
+					[this, line = item.line, column = item.column] {
+						emit caseBranchJumpRequested(line, column);
+					});
+			}
+			hdl::StateGraph graph;
+			const bool hasGraph = hdl::buildStateGraph(document, contextLine, &graph);
+			QAction *stateGraphAction = menu.addAction(QStringLiteral("状态跳转图…"));
+			stateGraphAction->setEnabled(hasGraph);
+			stateGraphAction->setToolTip(hasGraph
+				? QStringLiteral("按本 case 里的 state_n 赋值推导状态转移；"
+					"弹窗可 F2 固定、放大成标签页")
+				: QStringLiteral("本 case 未找到状态寄存器赋值，无法推导状态跳转图"));
+			connect(stateGraphAction, &QAction::triggered, this,
+				[this, contextLine, globalPos = event->globalPos()] {
+					emit stateGraphRequested(contextLine, globalPos);
+				});
+		}
+	}
 	QAction *traceDriver = menu.addAction(QStringLiteral("追踪信号驱动"));
 	traceDriver->setEnabled(!symbol.isEmpty());
 	QAction *traceLoad = menu.addAction(QStringLiteral("追踪信号负载"));
@@ -6719,7 +6813,6 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 	if (position >= 0)
 		emit uvmFieldEditorContextMenuRequested(&menu, position);
 	menu.addSeparator();
-	const bool hdl = lang::isHdl(m_languageKey);
 	QMenu *autoMenu = menu.addMenu(QStringLiteral("Verilog AUTO"));
 	QAction *autoEmacs = autoMenu->addAction(QStringLiteral("用 Emacs 生成/刷新"));
 	autoEmacs->setToolTip(QStringLiteral("调用系统 emacs 的 verilog-mode 展开 AUTO"

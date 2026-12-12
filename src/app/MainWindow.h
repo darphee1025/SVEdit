@@ -80,6 +80,7 @@ class ClipboardPopup;
 
 namespace diagram {
 class ModuleDiagramWindow;
+class StateGraphView;
 }
 
 namespace uvm {
@@ -950,6 +951,12 @@ private:
 		QTabWidget *group = nullptr;
 	};
 	QVector<DiagramTab> m_diagramTabs;
+	struct StateGraphTab {
+		QPointer<diagram::StateGraphView> view;
+		QTabWidget *group = nullptr;
+	};
+	QVector<StateGraphTab> m_stateGraphTabs;
+	QPointer<diagram::StateGraphView> m_stateGraphPopup;
 	QPointer<SignalPathWindow> m_signalPathWindow;
 	QPointer<FolderCompare> m_folderCompare;
 	QTabWidget *m_signalPathGroup = nullptr;
@@ -961,6 +968,10 @@ private:
 	void addDiagramTab(diagram::ModuleDiagramWindow *window, QTabWidget *group);
 	void activateDiagramTab(diagram::ModuleDiagramWindow *window);
 	void closeDiagramTab(diagram::ModuleDiagramWindow *window);
+	diagram::StateGraphView *stateGraphAt(QTabWidget *group, int pageIndex) const;
+	void addStateGraphTab(diagram::StateGraphView *view);
+	void closeStateGraphTab(diagram::StateGraphView *view);
+	void showStateGraph(EditorView *editor, int line, const QPoint &globalPos);
 	void closeCurrentTab();
 	struct PendingDiagramState {
 		QSet<QString> hidden;
