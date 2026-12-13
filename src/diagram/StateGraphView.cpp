@@ -12,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -104,6 +105,32 @@ QStringList wrapText(const QString &text, const QFont &font, qreal maxWidth)
 	return lines;
 }
 
+qreal distanceToSegment(const QPointF &p, const QPointF &a, const QPointF &b)
+{
+	const qreal vx = b.x() - a.x();
+	const qreal vy = b.y() - a.y();
+	const qreal wx = p.x() - a.x();
+	const qreal wy = p.y() - a.y();
+	const qreal l2 = vx * vx + vy * vy;
+	qreal t = 0;
+	if (l2 > 0)
+		t = std::clamp((wx * vx + wy * vy) / l2, 0.0, 1.0);
+	return QLineF(p, QPointF(a.x() + vx * t, a.y() + vy * t)).length();
+}
+
+QPointF rectBoundaryPoint(const QRectF &rect, const QPointF &center,
+	const QPointF &toward)
+{
+	const qreal dx = toward.x() - center.x();
+	const qreal dy = toward.y() - center.y();
+	if (qFuzzyIsNull(dx) && qFuzzyIsNull(dy))
+		return center;
+	const qreal tx = qFuzzyIsNull(dx) ? 1e9 : (rect.width() / 2) / std::abs(dx);
+	const qreal ty = qFuzzyIsNull(dy) ? 1e9 : (rect.height() / 2) / std::abs(dy);
+	const qreal t = std::min(tx, ty);
+	return center + QPointF(dx * t, dy * t);
+}
+
 void drawArrow(QPainter &painter, const QPainterPath &path, const QColor &color, qreal width)
 {
 	painter.setBrush(Qt::NoBrush);
@@ -149,6 +176,52 @@ public:
 		update();
 	}
 	int conditionMode() const { return m_conditionMode; }
+
+	void setLayoutMode(int mode)
+	{
+		if (m_layoutMode == mode)
+			return;
+		m_layoutMode = mode;
+		rebuild();
+		update();
+	}
+	int layoutMode() const { return m_layoutMode; }
+	bool loopLayoutActive() const { return m_loopActive; }
+
+	QPointF badgeCenter(int edgeIndex) const
+	{
+		for (const EdgeGeom &edge : m_edges) {
+			if (edge.index == edgeIndex)
+				return edge.numbered ? edge.labelRect.center() : QPointF();
+		}
+		return QPointF();
+	}
+
+	qreal badgeOwnLineDistance(int edgeIndex) const
+	{
+		for (const EdgeGeom &edge : m_edges) {
+			if (edge.index != edgeIndex || !edge.numbered)
+				continue;
+			return pathDistance(edge.path, edge.labelRect.center());
+		}
+		return -1;
+	}
+
+	qreal badgeOtherLineClearance(int edgeIndex) const
+	{
+		for (const EdgeGeom &edge : m_edges) {
+			if (edge.index != edgeIndex || !edge.numbered)
+				continue;
+			qreal best = 1e9;
+			for (const EdgeGeom &other : m_edges) {
+				if (other.index == edgeIndex)
+					continue;
+				best = std::min(best, pathDistance(other.path, edge.labelRect.center()));
+			}
+			return best;
+		}
+		return -1;
+	}
 
 	void applyTheme(const QString &themeId)
 	{
@@ -278,6 +351,24 @@ private:
 	};
 
 	void rebuild()
+	{
+		m_nodes.clear();
+		m_edges.clear();
+		m_loopActive = false;
+		m_bounds = QRectF();
+		m_legendTop = 0;
+		if (m_graph.nodes.isEmpty())
+			return;
+		if (m_layoutMode == StateGraphView::LoopLayout && buildLoopLayout()) {
+			fitTransform();
+			return;
+		}
+		m_nodes.clear();
+		m_edges.clear();
+		rebuildSimple();
+	}
+
+	void rebuildSimple()
 	{
 		m_nodes.clear();
 		m_edges.clear();
@@ -460,6 +551,423 @@ private:
 		fitTransform();
 	}
 
+	bool buildLoopLayout()
+	{
+		struct Cycle {
+			QVector<int> nodes;
+			QVector<int> edges;
+		};
+
+		const int nodeCount = int(m_graph.nodes.size());
+		const int edgeCount = int(m_graph.edges.size());
+		if (nodeCount < 4 || edgeCount < 4 || nodeCount > 100 || edgeCount > 300)
+			return false;
+
+		QVector<QVector<QPair<int, int>>> adjacency(nodeCount);
+		for (int i = 0; i < edgeCount; ++i) {
+			const hdl::StateEdge &edge = m_graph.edges.at(i);
+			if (edge.from >= 0 && edge.from < nodeCount && edge.to >= 0
+				&& edge.to < nodeCount && edge.from != edge.to) {
+				adjacency[edge.from].append(qMakePair(edge.to, i));
+			}
+		}
+
+		QVector<Cycle> cycles;
+		constexpr int kMaxCycles = 200;
+		constexpr int kMaxDfsSteps = 200000;
+		int dfsSteps = 0;
+		bool aborted = false;
+		std::function<void(int, int, QVector<int> &, QVector<int> &, QVector<bool> &)> dfs;
+		dfs = [&](int start, int current, QVector<int> &nodes, QVector<int> &edges,
+			QVector<bool> &onPath) {
+			if (aborted || cycles.size() >= kMaxCycles)
+				return;
+			if (++dfsSteps > kMaxDfsSteps) {
+				aborted = true;
+				return;
+			}
+			for (const QPair<int, int> &nextInfo : adjacency.at(current)) {
+				const int next = nextInfo.first;
+				const int edgeIndex = nextInfo.second;
+				if (next == start) {
+					if (edges.size() >= 2) {
+						Cycle cycle;
+						cycle.nodes = nodes;
+						cycle.edges = edges;
+						cycle.edges.append(edgeIndex);
+						cycles.append(cycle);
+					}
+					continue;
+				}
+				if (next < start || onPath.at(next) || nodes.size() >= nodeCount)
+					continue;
+				onPath[next] = true;
+				nodes.append(next);
+				edges.append(edgeIndex);
+				dfs(start, next, nodes, edges, onPath);
+				edges.removeLast();
+				nodes.removeLast();
+				onPath[next] = false;
+			}
+		};
+		for (int start = 0; start < nodeCount && cycles.size() < kMaxCycles; ++start) {
+			QVector<int> nodes;
+			nodes.append(start);
+			QVector<int> edges;
+			QVector<bool> onPath(nodeCount, false);
+			onPath[start] = true;
+			dfs(start, start, nodes, edges, onPath);
+		}
+		if (aborted)
+			return false;
+
+		int bestA = -1;
+		int bestB = -1;
+		int bestShared = -1;
+		int bestScore = -1;
+		for (int i = 0; i < cycles.size(); ++i) {
+			const Cycle &a = cycles.at(i);
+			if (a.edges.size() < 3)
+				continue;
+			for (int j = i + 1; j < cycles.size(); ++j) {
+				const Cycle &b = cycles.at(j);
+				if (b.edges.size() < 3)
+					continue;
+				int shared = -1;
+				int sharedCount = 0;
+				for (int edgeIndex : a.edges) {
+					if (b.edges.contains(edgeIndex)) {
+						shared = edgeIndex;
+						++sharedCount;
+						if (sharedCount > 1)
+							break;
+					}
+				}
+				if (sharedCount != 1)
+					continue;
+				const int score = int(a.edges.size() + b.edges.size());
+				if (score > bestScore) {
+					bestScore = score;
+					bestA = i;
+					bestB = j;
+					bestShared = shared;
+				}
+			}
+		}
+		if (bestA < 0 || bestB < 0 || bestShared < 0)
+			return false;
+
+		const Cycle &cycleA = cycles.at(bestA);
+		const Cycle &cycleB = cycles.at(bestB);
+		const bool aIsMain = cycleA.edges.size() >= cycleB.edges.size();
+		const Cycle &mainCycle = aIsMain ? cycleA : cycleB;
+		const Cycle &smallCycle = aIsMain ? cycleB : cycleA;
+		const hdl::StateEdge &sharedEdge = m_graph.edges.at(bestShared);
+		const int mainStart = sharedEdge.from;
+		const int sharedTo = sharedEdge.to;
+
+		auto chainNodes = [&](const Cycle &cycle, QVector<int> *chain) {
+			const int sharedPos = cycle.edges.indexOf(bestShared);
+			if (sharedPos < 0)
+				return false;
+			const int count = int(cycle.nodes.size());
+			chain->clear();
+			for (int k = 2; k < count; ++k)
+				chain->append(cycle.nodes.at((sharedPos + k) % count));
+			return true;
+		};
+		QVector<int> topChain;
+		QVector<int> bottomChain;
+		if (!chainNodes(mainCycle, &topChain)
+			|| !chainNodes(smallCycle, &bottomChain))
+			return false;
+		if (topChain.isEmpty() || bottomChain.isEmpty())
+			return false;
+
+		QSet<int> topSet;
+		for (int node : topChain)
+			topSet.insert(node);
+		QSet<int> covered;
+		covered.insert(mainStart);
+		covered.insert(sharedTo);
+		for (int node : topChain) {
+			if (node == mainStart || node == sharedTo)
+				return false;
+			covered.insert(node);
+		}
+		for (int node : bottomChain) {
+			if (node == mainStart || node == sharedTo || topSet.contains(node))
+				return false;
+			covered.insert(node);
+		}
+		if (covered.size() != nodeCount)
+			return false;
+
+		const QFont nameFont = uiFont(15, true);
+		const QFont smallFont = uiFont(10);
+		const QFontMetricsF nameMetrics(nameFont);
+		const QFontMetricsF smallMetrics(smallFont);
+		QVector<qreal> widths(nodeCount, 120.0);
+		qreal maxWidth = 120.0;
+		for (int i = 0; i < nodeCount; ++i) {
+			const hdl::StateNode &node = m_graph.nodes.at(i);
+			qreal width = std::max<qreal>(120.0,
+				nameMetrics.horizontalAdvance(node.name) + 32.0);
+			if (!node.tag.isEmpty())
+				width += smallMetrics.horizontalAdvance(node.tag) + 18.0;
+			width = std::min<qreal>(240.0, width);
+			widths[i] = width;
+			maxWidth = std::max(maxWidth, width);
+		}
+
+		constexpr qreal kBoxHeight = 40.0;
+		constexpr qreal kMargin = 40.0;
+		constexpr qreal kTopRowY = 70.0;
+		constexpr qreal kMiddleRowY = 180.0;
+		constexpr qreal kBottomRowY = 290.0;
+		const qreal pitch = maxWidth + 40.0;
+		const int columns = std::max(2, std::max(int(topChain.size()),
+			int(bottomChain.size())));
+		const qreal left = kMargin + maxWidth / 2.0;
+		auto columnX = [&](qreal column) { return left + column * pitch; };
+		auto addNode = [&](int graphIndex, qreal column, qreal y) {
+			NodeGeom node;
+			node.graphIndex = graphIndex;
+			node.rect = QRectF(columnX(column) - widths.at(graphIndex) / 2.0,
+				y - kBoxHeight / 2.0, widths.at(graphIndex), kBoxHeight);
+			node.top = qFuzzyCompare(y, kTopRowY);
+			m_nodes.append(node);
+		};
+		auto placeChain = [&](const QVector<int> &chain, qreal y) {
+			const int count = int(chain.size());
+			for (int i = 0; i < count; ++i) {
+				const qreal column = count == 1 ? (columns - 1) / 2.0
+					: i * (columns - 1) / qreal(count - 1);
+				addNode(chain.at(i), column, y);
+			}
+		};
+		placeChain(topChain, kTopRowY);
+		placeChain(bottomChain, kBottomRowY);
+		addNode(mainStart, columns - 1, kMiddleRowY);
+		addNode(sharedTo, 0, kMiddleRowY);
+
+		QSet<int> topEdges;
+		QSet<int> bottomEdges;
+		auto collectChainEdges = [&](const Cycle &cycle, QSet<int> *set) {
+			const int sharedPos = cycle.edges.indexOf(bestShared);
+			if (sharedPos < 0)
+				return;
+			const int count = int(cycle.edges.size());
+			for (int k = 1; k < count; ++k)
+				set->insert(cycle.edges.at((sharedPos + k) % count));
+		};
+		collectChainEdges(mainCycle, &topEdges);
+		collectChainEdges(smallCycle, &bottomEdges);
+
+		const int mainFinish = topChain.first();
+		auto colorFor = [&](int from, int to) {
+			if (to == mainFinish || from == mainFinish)
+				return m_colors.green;
+			if (to == mainStart)
+				return m_colors.warm;
+			return m_colors.blue;
+		};
+
+		QRectF bounds;
+		for (const NodeGeom &node : m_nodes)
+			bounds = bounds.isNull() ? node.rect : bounds.united(node.rect);
+
+		auto nodeHits = [&](const QPainterPath &path) {
+			int hits = 0;
+			for (int i = 0; i <= 32; ++i) {
+				const QPointF point = path.pointAtPercent(i / 32.0);
+				for (const NodeGeom &node : m_nodes) {
+					if (node.rect.adjusted(-4, -4, 4, 4).contains(point)) {
+						++hits;
+						break;
+					}
+				}
+			}
+			return hits;
+		};
+
+		int reverseCount = 0;
+		for (int i = 0; i < edgeCount; ++i) {
+			const hdl::StateEdge &edge = m_graph.edges.at(i);
+			if (edge.from == edge.to)
+				continue;
+			const NodeGeom *fromNode = nodeForGraphIndex(edge.from);
+			const NodeGeom *toNode = nodeForGraphIndex(edge.to);
+			if (!fromNode || !toNode)
+				continue;
+			const QPointF start = rectBoundaryPoint(fromNode->rect,
+				fromNode->rect.center(), toNode->rect.center());
+			const QPointF end = rectBoundaryPoint(toNode->rect,
+				toNode->rect.center(), fromNode->rect.center());
+			const QPointF middle((start.x() + end.x()) / 2.0,
+				(start.y() + end.y()) / 2.0);
+			QPainterPath path;
+			path.moveTo(start);
+			if (i == bestShared) {
+				path.quadTo(middle + QPointF(0, 4), end);
+			} else if (edge.from == sharedTo && edge.to == mainStart) {
+				path.quadTo(middle + QPointF(0, -45 - 12 * reverseCount), end);
+				++reverseCount;
+			} else if (topEdges.contains(i)) {
+				const bool fromTop = topSet.contains(edge.from);
+				const bool toTop = topSet.contains(edge.to);
+				QPointF control = middle;
+				if (fromTop && toTop)
+					control += QPointF(0, -14);
+				else if (edge.from == sharedTo || edge.to == sharedTo)
+					control += QPointF(-14, 0);
+				else
+					control += QPointF(14, 0);
+				path.quadTo(control, end);
+			} else if (bottomEdges.contains(i)) {
+				const bool fromBottom = !topSet.contains(edge.from)
+					&& edge.from != mainStart && edge.from != sharedTo;
+				const bool toBottom = !topSet.contains(edge.to)
+					&& edge.to != mainStart && edge.to != sharedTo;
+				QPointF control = middle;
+				if (fromBottom && toBottom)
+					control += QPointF(0, 14);
+				else if (edge.from == sharedTo || edge.to == sharedTo)
+					control += QPointF(-14, 0);
+				else
+					control += QPointF(14, 0);
+				path.quadTo(control, end);
+			} else {
+				const QLineF line(start, end);
+				const qreal length = line.length();
+				const QPointF perpendicular = length > 0
+					? QPointF(-(end.y() - start.y()) / length,
+						(end.x() - start.x()) / length)
+					: QPointF();
+				QPainterPath first;
+				first.moveTo(start);
+				first.quadTo(middle + perpendicular * 26.0, end);
+				QPainterPath second;
+				second.moveTo(start);
+				second.quadTo(middle - perpendicular * 26.0, end);
+				path = nodeHits(first) <= nodeHits(second) ? first : second;
+			}
+
+			EdgeGeom geom;
+			geom.index = i;
+			geom.path = path;
+			geom.color = colorFor(edge.from, edge.to);
+			geom.number = i + 1;
+			m_edges.append(geom);
+			bounds = bounds.united(path.controlPointRect());
+		}
+
+		QVector<QRectF> nodeObstacles;
+		for (const NodeGeom &node : m_nodes)
+			nodeObstacles << node.rect.adjusted(-6, -6, 6, 6);
+		QVector<QRectF> occupied = nodeObstacles;
+		QVector<QRectF> badgeRects;
+
+		for (EdgeGeom &edge : m_edges) {
+			const hdl::StateEdge &source = m_graph.edges.at(edge.index);
+			const QFont labelFont = uiFont(11);
+			const QString condition = source.condition.trimmed();
+			const bool fits = !condition.isEmpty()
+				&& QFontMetricsF(labelFont).horizontalAdvance(condition)
+					<= kSmartMaxWidth;
+			const bool numbered = m_conditionMode == StateGraphView::Indexed
+				|| (m_conditionMode == StateGraphView::Smart && !fits);
+			edge.numbered = numbered;
+			if (numbered) {
+				constexpr qreal kRadius = 9.5;
+				constexpr qreal kLineTarget = 28.0;
+				QPointF bestPoint;
+				qreal bestClearance = -1;
+				qreal bestMidDistance = 1e9;
+				for (int pass = 0; pass < 2 && bestClearance < 0; ++pass) {
+					for (int step = 4; step <= 28; ++step) {
+						const qreal percent = step / 32.0;
+						const QPointF point = edge.path.pointAtPercent(percent);
+						const QRectF rect(point.x() - kRadius, point.y() - kRadius,
+							kRadius * 2, kRadius * 2);
+						bool blocked = false;
+						for (const QRectF &obstacle : nodeObstacles) {
+							if (rect.intersects(obstacle)) {
+								blocked = true;
+								break;
+							}
+						}
+						if (blocked)
+							continue;
+						if (pass == 0) {
+							for (const QRectF &badge : badgeRects) {
+								if (rect.adjusted(-16, -16, 16, 16).intersects(badge)) {
+									blocked = true;
+									break;
+								}
+							}
+						}
+						if (blocked)
+							continue;
+						qreal clearance = 1e9;
+						for (const EdgeGeom &other : m_edges) {
+							if (other.index == edge.index)
+								continue;
+							clearance = std::min(clearance,
+								pathDistance(other.path, point));
+						}
+						const qreal midDistance = std::abs(percent - 0.5);
+						const bool better = bestClearance < 0
+							|| (clearance >= kLineTarget
+								&& (bestClearance < kLineTarget
+									|| midDistance < bestMidDistance))
+							|| (clearance < kLineTarget && bestClearance < kLineTarget
+								&& clearance > bestClearance);
+						if (better) {
+							bestPoint = point;
+							bestClearance = clearance;
+							bestMidDistance = midDistance;
+						}
+					}
+				}
+				if (bestClearance < 0)
+					bestPoint = edge.path.pointAtPercent(0.5);
+				edge.labelRect = QRectF(bestPoint.x() - kRadius,
+					bestPoint.y() - kRadius, kRadius * 2, kRadius * 2);
+				edge.labelPoint = bestPoint;
+				edge.lines = QStringList{QString::number(edge.number)};
+				badgeRects << edge.labelRect;
+				occupied << edge.labelRect.adjusted(-16, -16, 16, 16);
+			} else {
+				const QString text = condition.isEmpty() ? QStringLiteral("—")
+					: condition;
+				edge.lines = wrapText(text, labelFont, 210);
+				const QFontMetricsF metrics(labelFont);
+				qreal width = 0;
+				for (const QString &line : edge.lines)
+					width = std::max(width, metrics.horizontalAdvance(line));
+				const qreal height = edge.lines.size() * metrics.height() + 6;
+				QVector<QRectF> candidates;
+				for (qreal t : {0.5, 0.38, 0.62, 0.28, 0.72}) {
+					const QPointF center = edge.path.pointAtPercent(t);
+					candidates << QRectF(center.x() - width / 2 - 6,
+						center.y() - height / 2, width + 12, height);
+				}
+				edge.labelRect = freeLabelRect(candidates, occupied);
+				edge.labelPoint = edge.labelRect.center();
+				occupied << edge.labelRect.adjusted(-3, -3, 3, 3);
+			}
+			bounds = bounds.united(edge.labelRect);
+		}
+
+		bounds = bounds.adjusted(-24, -24, 24, 24);
+		m_legendTop = bounds.bottom() + 22;
+		bounds.setBottom(m_legendTop + 22);
+		m_bounds = bounds;
+		m_loopActive = true;
+		return true;
+	}
+
 	void fitTransform()
 	{
 		if (m_bounds.isNull() || width() <= 0 || height() <= 0) {
@@ -499,6 +1007,21 @@ private:
 		return bases.isEmpty() ? QRectF() : bases.first();
 	}
 
+	qreal pathDistance(const QPainterPath &path, const QPointF &point) const
+	{
+		if (path.isEmpty())
+			return 1e9;
+		qreal best = 1e9;
+		QPointF previous = path.pointAtPercent(0.0);
+		constexpr int kSamples = 48;
+		for (int i = 1; i <= kSamples; ++i) {
+			const QPointF current = path.pointAtPercent(i / qreal(kSamples));
+			best = std::min(best, distanceToSegment(point, previous, current));
+			previous = current;
+		}
+		return best;
+	}
+
 	const NodeGeom *nodeForGraphIndex(int graphIndex) const
 	{
 		for (const NodeGeom &node : m_nodes) {
@@ -511,9 +1034,34 @@ private:
 	void drawNode(QPainter &painter, const NodeGeom &node) const
 	{
 		const hdl::StateNode &state = m_graph.nodes.at(node.graphIndex);
+		const bool loop = m_layoutMode == StateGraphView::LoopLayout && m_loopActive;
 		painter.setPen(QPen(m_colors.border, 1.1));
 		painter.setBrush(m_colors.panel);
-		painter.drawRoundedRect(node.rect, 4, 4);
+		painter.drawRoundedRect(node.rect, loop ? 16 : 4, loop ? 16 : 4);
+		if (loop) {
+			QFont nameFont = uiFont(15, true);
+			QFont smallFont = uiFont(10);
+			QFontMetricsF nameMetrics(nameFont);
+			QFontMetricsF smallMetrics(smallFont);
+			QRectF nameRect(node.rect.left() + 16, node.rect.top(),
+				node.rect.width() - 32, node.rect.height());
+			if (!state.tag.isEmpty()) {
+				const qreal tagWidth = smallMetrics.horizontalAdvance(state.tag);
+				nameRect.setRight(node.rect.right() - 16 - tagWidth - 10);
+				painter.setFont(smallFont);
+				painter.setPen(m_colors.muted);
+				painter.drawText(QRectF(node.rect.right() - 16 - tagWidth,
+					node.rect.top(), tagWidth, node.rect.height()),
+					Qt::AlignRight | Qt::AlignVCenter, state.tag);
+			}
+			QString shown = state.name;
+			if (nameMetrics.horizontalAdvance(shown) > nameRect.width())
+				shown = nameMetrics.elidedText(shown, Qt::ElideRight, nameRect.width());
+			painter.setFont(nameFont);
+			painter.setPen(m_colors.text);
+			painter.drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter, shown);
+			return;
+		}
 		QFont nameFont = uiFont(13, true);
 		QFontMetricsF metrics(nameFont);
 		const qreal maxWidth = node.rect.width() - 20;
@@ -627,6 +1175,8 @@ private:
 	QString m_themeId;
 	CanvasColors m_colors;
 	int m_conditionMode = StateGraphView::Indexed;
+	int m_layoutMode = StateGraphView::LoopLayout;
+	bool m_loopActive = false;
 	int m_selected = -1;
 	qreal m_scale = 1.0;
 	QPointF m_offset;
@@ -723,6 +1273,19 @@ void StateGraphView::buildUi()
 	metaLayout->addWidget(m_subtitle);
 	metaLayout->addStretch(1);
 
+	auto *layoutLabel = new QLabel(QStringLiteral("布局"), m_metaRow);
+	metaLayout->addWidget(layoutLabel);
+	m_layoutCombo = new QComboBox(m_metaRow);
+	m_layoutCombo->setObjectName(QStringLiteral("stateGraphLayout"));
+	m_layoutCombo->addItem(QStringLiteral("简单布局"));
+	m_layoutCombo->addItem(QStringLiteral("环路布局"));
+	m_layoutCombo->setCurrentIndex(LoopLayout);
+	m_layoutCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	m_layoutCombo->setMinimumWidth(m_layoutCombo->sizeHint().width() + 16);
+	m_layoutCombo->setToolTip(QStringLiteral(
+		"布局：简单布局 / 环路布局（双环 8 字；无共享边时回退简单布局）"));
+	metaLayout->addWidget(m_layoutCombo);
+
 	auto *modeLabel = new QLabel(QStringLiteral("条件"), m_metaRow);
 	metaLayout->addWidget(modeLabel);
 	m_modeCombo = new QComboBox(m_metaRow);
@@ -769,6 +1332,11 @@ void StateGraphView::buildUi()
 	m_sizeGrip->resize(14, 14);
 	m_sizeGrip->raise();
 
+	connect(m_layoutCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+		this, [this](int index) {
+			if (m_canvas)
+				m_canvas->setLayoutMode(index);
+		});
 	connect(m_modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
 		this, [this](int index) {
 			m_canvas->setConditionMode(index);
@@ -839,6 +1407,38 @@ void StateGraphView::setConditionMode(int mode)
 	if (mode < FullConditions || mode > Smart)
 		return;
 	m_modeCombo->setCurrentIndex(mode);
+}
+
+int StateGraphView::layoutMode() const
+{
+	return m_canvas ? m_canvas->layoutMode() : m_layoutCombo->currentIndex();
+}
+
+void StateGraphView::setLayoutMode(int mode)
+{
+	if (mode < SimpleLayout || mode > LoopLayout)
+		return;
+	m_layoutCombo->setCurrentIndex(mode);
+}
+
+bool StateGraphView::loopLayoutActive() const
+{
+	return m_canvas && m_canvas->loopLayoutActive();
+}
+
+QPointF StateGraphView::badgeCenter(int edgeIndex) const
+{
+	return m_canvas ? m_canvas->badgeCenter(edgeIndex) : QPointF();
+}
+
+qreal StateGraphView::badgeOwnLineDistance(int edgeIndex) const
+{
+	return m_canvas ? m_canvas->badgeOwnLineDistance(edgeIndex) : -1;
+}
+
+qreal StateGraphView::badgeOtherLineClearance(int edgeIndex) const
+{
+	return m_canvas ? m_canvas->badgeOtherLineClearance(edgeIndex) : -1;
 }
 
 void StateGraphView::showAt(const QPoint &globalPos)

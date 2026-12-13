@@ -1,6 +1,7 @@
-// 状态跳转图：弹窗/标签页两种形态，模块图配色，条件支持具体/序号/智能三档。
+// 状态跳转图：弹窗/标签页两种形态，模块图配色，布局支持环路/简单，条件支持具体/序号/智能三档。
 #pragma once
 
+#include <QPointF>
 #include <QPointer>
 #include <QWidget>
 
@@ -26,6 +27,11 @@ public:
 		Smart = 2,
 	};
 
+	enum LayoutMode {
+		SimpleLayout = 0,
+		LoopLayout = 1,
+	};
+
 	StateGraphView(const hdl::StateGraph &graph, const QString &filePath,
 		const QString &themeId, QWidget *parent = nullptr);
 	~StateGraphView() override;
@@ -37,6 +43,13 @@ public:
 
 	int conditionMode() const;
 	void setConditionMode(int mode);
+
+	int layoutMode() const;
+	void setLayoutMode(int mode);
+	bool loopLayoutActive() const;
+	QPointF badgeCenter(int edgeIndex) const;
+	qreal badgeOwnLineDistance(int edgeIndex) const;
+	qreal badgeOtherLineClearance(int edgeIndex) const;
 
 	void showAt(const QPoint &globalPos);
 	bool pinned() const { return m_pinned; }
@@ -84,6 +97,7 @@ private:
 	QWidget *m_metaRow = nullptr;
 	QLabel *m_title = nullptr;
 	QLabel *m_subtitle = nullptr;
+	QComboBox *m_layoutCombo = nullptr;
 	QComboBox *m_modeCombo = nullptr;
 	QToolButton *m_pinButton = nullptr;
 	QToolButton *m_expandButton = nullptr;

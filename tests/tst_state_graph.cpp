@@ -1,4 +1,4 @@
-// 状态跳转图视窗：默认序号模式、三档切换、信息窗显示实际条件、弹窗→标签页。
+// 状态跳转图视窗：默认环路布局、默认序号模式、三档切换、信息窗、弹窗→标签页。
 #include "diagram/StateGraphView.h"
 #include "hdl/CaseGraph.h"
 
@@ -23,12 +23,107 @@ const QString kFsm = QStringLiteral(
 	"end\n"
 	"endmodule\n");
 
+hdl::StateGraph loopGraph()
+{
+	hdl::StateGraph graph;
+	graph.selector = QStringLiteral("state");
+	graph.headerLine = 3;
+	graph.signal = QStringLiteral("state_n");
+	const auto node = [&](const QString &name, int line, const QString &tag = QString()) {
+		hdl::StateNode item;
+		item.name = name;
+		item.line = line;
+		item.tag = tag;
+		item.explicitItem = true;
+		graph.nodes.append(item);
+	};
+	node(QStringLiteral("SB_IDLE"), 4);
+	node(QStringLiteral("SB_PREP"), 7);
+	node(QStringLiteral("SB_MBSTART"), 10);
+	node(QStringLiteral("SB_WAITMBDONE"), 13);
+	node(QStringLiteral("SB_MBLP2START"), 22);
+	node(QStringLiteral("SB_WAITMBLP2DONE"), 25);
+	node(QStringLiteral("SB_CLEAN"), 30, QStringLiteral("default"));
+	const auto edge = [&](int from, int to, const QString &condition, int line) {
+		hdl::StateEdge item;
+		item.from = from;
+		item.to = to;
+		item.condition = condition;
+		item.line = line;
+		graph.edges.append(item);
+	};
+	edge(0, 1, QStringLiteral("RX0C08_EN"), 5);
+	edge(1, 2, QStringLiteral("SB_PREP_rdy"), 8);
+	edge(2, 3, QStringLiteral("(~mbfifo_empty)&(~MBstart_stall)"), 11);
+	edge(3, 4, QStringLiteral("MBLOOP_Done & need_loop_inPicBot"), 15);
+	edge(3, 6, QStringLiteral("MBLOOP_Done & !need_loop_inPicBot & MB_islastInSB"), 17);
+	edge(3, 2, QStringLiteral("MBLOOP_Done & !need_loop_inPicBot & !MB_islastInSB"), 19);
+	edge(4, 5, QStringLiteral("(~MBstart_stall)"), 23);
+	edge(5, 6, QStringLiteral("MBLOOP_Done & MB_islastInSB"), 27);
+	edge(5, 2, QStringLiteral("MBLOOP_Done & !MB_islastInSB"), 28);
+	edge(6, 0, QStringLiteral("SB_cleanDone"), 31);
+	return graph;
+}
+
 } // namespace
 
 class TestStateGraph : public QObject {
 	Q_OBJECT
 
 private slots:
+	void defaultLayoutIsLoopAndComboSitsLeftOfCondition() {
+		const hdl::StateGraph graph = loopGraph();
+		diagram::StateGraphView view(graph, QStringLiteral("m.sv"),
+			QStringLiteral("sepia"));
+		QCOMPARE(view.layoutMode(), static_cast<int>(diagram::StateGraphView::LoopLayout));
+		QVERIFY(view.loopLayoutActive());
+		auto *layoutCombo = view.findChild<QComboBox *>(QStringLiteral("stateGraphLayout"));
+		auto *modeCombo = view.findChild<QComboBox *>(QStringLiteral("stateGraphMode"));
+		QVERIFY(layoutCombo && modeCombo);
+		QCOMPARE(layoutCombo->currentIndex(), 1);
+		QCOMPARE(layoutCombo->itemText(0), QStringLiteral("简单布局"));
+		QCOMPARE(layoutCombo->itemText(1), QStringLiteral("环路布局"));
+		view.resize(1000, 660);
+		view.show();
+		QTest::qWait(30);
+		QVERIFY(layoutCombo->mapTo(&view, QPoint(0, 0)).x()
+			< modeCombo->mapTo(&view, QPoint(0, 0)).x());
+		view.setLayoutMode(diagram::StateGraphView::SimpleLayout);
+		QCOMPARE(view.layoutMode(), static_cast<int>(diagram::StateGraphView::SimpleLayout));
+		QVERIFY(!view.loopLayoutActive());
+		QVERIFY(!view.grab().isNull());
+		view.setLayoutMode(diagram::StateGraphView::LoopLayout);
+		QVERIFY(view.loopLayoutActive());
+	}
+
+	void loopLayoutKeepsNumberedBadgesOnTheirEdgesAndClearOfOtherLines() {
+		const hdl::StateGraph graph = loopGraph();
+		diagram::StateGraphView view(graph, QStringLiteral("m.sv"),
+			QStringLiteral("sepia"));
+		QVERIFY(view.loopLayoutActive());
+		QCOMPARE(view.conditionMode(), static_cast<int>(diagram::StateGraphView::Indexed));
+		const int waistEdge = 2;
+		const int chordEdge = 7;
+		QVERIFY(view.badgeCenter(waistEdge) != QPointF());
+		QVERIFY(view.badgeOwnLineDistance(waistEdge) >= 0.0);
+		QVERIFY(view.badgeOwnLineDistance(waistEdge) < 0.8);
+		QVERIFY(view.badgeOwnLineDistance(chordEdge) >= 0.0);
+		QVERIFY(view.badgeOwnLineDistance(chordEdge) < 0.8);
+		QVERIFY(view.badgeOtherLineClearance(waistEdge) > 18.0);
+		QVERIFY(view.badgeOtherLineClearance(chordEdge) > 25.0);
+		QVERIFY(!view.grab().isNull());
+	}
+
+	void smallGraphFallsBackToSimpleUnderLoopMode() {
+		hdl::StateGraph graph;
+		QVERIFY(hdl::buildStateGraph(kFsm, 3, &graph));
+		diagram::StateGraphView view(graph, QStringLiteral("m.sv"),
+			QStringLiteral("sepia"));
+		QCOMPARE(view.layoutMode(), static_cast<int>(diagram::StateGraphView::LoopLayout));
+		QVERIFY(!view.loopLayoutActive());
+		QVERIFY(!view.grab().isNull());
+	}
+
 	void defaultsToIndexedAndShowsConditionOnSelect() {
 		hdl::StateGraph graph;
 		QVERIFY(hdl::buildStateGraph(kFsm, 3, &graph));
