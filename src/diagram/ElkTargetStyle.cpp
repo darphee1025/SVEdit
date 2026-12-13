@@ -822,4 +822,11 @@ ElkTargetStyleResult elkTargetStyleLayout(const QVector<ElkStyleBlock> &blocks,
 	return out;
 }
 
+QColor moduleLineColorAt(int index)
+{
+	if (index < 0)
+		index = 0;
+	return kPalette[index % 9];
+}
+
 } // namespace svedit::diagram

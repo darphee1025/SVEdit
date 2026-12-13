@@ -78,4 +78,7 @@ inline QColor elkStyleOutputColor() { return QColor(0x3f, 0xa4, 0x55); }
 inline QColor elkStyleSquareColor() { return QColor(0x74, 0x77, 0xd6); }
 inline QColor elkStyleSquareEdge() { return QColor(0x3d, 0x4b, 0x78); }
 
+/// 模块图目标风格的源模块线色盘（同一源模块同色；回绕 9 色）。
+QColor moduleLineColorAt(int index);
+
 } // namespace svedit::diagram

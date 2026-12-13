@@ -1,6 +1,7 @@
 // 状态跳转图：弹窗/标签页两种形态，模块图配色，布局支持环路/简单，条件支持具体/序号/智能三档。
 #pragma once
 
+#include <QColor>
 #include <QPointF>
 #include <QPointer>
 #include <QWidget>
@@ -47,6 +48,13 @@ public:
 	int layoutMode() const;
 	void setLayoutMode(int mode);
 	bool loopLayoutActive() const;
+	int simpleLayoutCrossingCount() const;
+	int simpleLayoutBridgeCount() const;
+	QColor edgeColor(int edgeIndex) const;
+	int focusedNode() const;
+	int focusStep() const;
+	void focusStateNode(int node);
+	void clearNodeFocus();
 	QPointF badgeCenter(int edgeIndex) const;
 	qreal badgeOwnLineDistance(int edgeIndex) const;
 	qreal badgeOtherLineClearance(int edgeIndex) const;

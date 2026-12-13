@@ -114,6 +114,43 @@ private slots:
 		QVERIFY(!view.grab().isNull());
 	}
 
+	void edgeColorsFollowSourceStateAndFocusToggles() {
+		const hdl::StateGraph graph = loopGraph();
+		diagram::StateGraphView view(graph, QStringLiteral("m.sv"),
+			QStringLiteral("sepia"));
+		QCOMPARE(view.edgeColor(3), view.edgeColor(4));
+		QCOMPARE(view.edgeColor(3), view.edgeColor(5));
+		QVERIFY(view.edgeColor(3) != view.edgeColor(2));
+		QCOMPARE(view.focusedNode(), -1);
+		view.focusStateNode(3);
+		QCOMPARE(view.focusedNode(), 3);
+		QCOMPARE(view.focusStep(), 1);
+		view.focusStateNode(3);
+		QCOMPARE(view.focusStep(), 2);
+		view.focusStateNode(3);
+		QCOMPARE(view.focusStep(), 3);
+		view.focusStateNode(3);
+		QCOMPARE(view.focusedNode(), -1);
+		QCOMPARE(view.focusStep(), 0);
+		view.focusStateNode(3);
+		view.focusStateNode(4);
+		QCOMPARE(view.focusedNode(), 4);
+		QCOMPARE(view.focusStep(), 1);
+		view.clearNodeFocus();
+		QCOMPARE(view.focusedNode(), -1);
+		QVERIFY(!view.grab().isNull());
+	}
+
+	void simpleLayoutMinimizesCrossings() {
+		const hdl::StateGraph graph = loopGraph();
+		diagram::StateGraphView view(graph, QStringLiteral("m.sv"),
+			QStringLiteral("sepia"));
+		view.setLayoutMode(diagram::StateGraphView::SimpleLayout);
+		QCOMPARE(view.simpleLayoutCrossingCount(), 0);
+		QVERIFY(view.simpleLayoutBridgeCount() >= 1);
+		QVERIFY(!view.grab().isNull());
+	}
+
 	void smallGraphFallsBackToSimpleUnderLoopMode() {
 		hdl::StateGraph graph;
 		QVERIFY(hdl::buildStateGraph(kFsm, 3, &graph));
