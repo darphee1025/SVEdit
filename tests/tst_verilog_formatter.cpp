@@ -1353,6 +1353,147 @@ private slots:
 		QCOMPARE(again.changedLines, 0);
 	}
 
+	// case 标签单独占一行时，语句体比标签再缩进一级；同行语句/同行 begin 不再加一级。
+	void caseItemBodyIndentsOneLevelWhenLabelAlone() {
+		const QString input = QStringLiteral(
+			"module m;\n"
+			"always_comb begin\n"
+			"case (state)\n"
+			"IDLE:\n"
+			"if (a) next = RUN;\n"
+			"else if (b) next = IDLE;\n"
+			"else next = HOLD;\n"
+			"RUN: next = IDLE;\n"
+			"default: // 注释\n"
+			"next = IDLE;\n"
+			"endcase\n"
+			"end\n"
+			"endmodule\n");
+		const QString expected = QStringLiteral(
+			"module m;\n"
+			"    always_comb begin\n"
+			"        case (state)\n"
+			"            IDLE:\n"
+			"                if (a) next = RUN;\n"
+			"                else if (b) next = IDLE;\n"
+			"                else next = HOLD;\n"
+			"            RUN: next = IDLE;\n"
+			"            default: // 注释\n"
+			"                next = IDLE;\n"
+			"        endcase\n"
+			"    end\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		QCOMPARE(result.text, expected);
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, expected);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	void caseItemBeginOnNextLineKeepsBlockIndent() {
+		const QString input = QStringLiteral(
+			"module m;\n"
+			"always_comb begin\n"
+			"case (op)\n"
+			"A:\n"
+			"begin\n"
+			"x = 1;\n"
+			"end\n"
+			"B: begin\n"
+			"x = 2;\n"
+			"end\n"
+			"C: x = 3;\n"
+			"endcase\n"
+			"end\n"
+			"endmodule\n");
+		const QString expected = QStringLiteral(
+			"module m;\n"
+			"    always_comb begin\n"
+			"        case (op)\n"
+			"            A:\n"
+			"                begin\n"
+			"                    x = 1;\n"
+			"                end\n"
+			"            B: begin\n"
+			"                x = 2;\n"
+			"            end\n"
+			"            C: x = 3;\n"
+			"        endcase\n"
+			"    end\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		QCOMPARE(result.text, expected);
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, expected);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	void caseItemBlockCommentAfterLabelCountsAsOwnLine() {
+		const QString input = QStringLiteral(
+			"module m;\n"
+			"always_comb begin\n"
+			"case (op)\n"
+			"A: /* note */\n"
+			"x = 1;\n"
+			"B: /* note */ x = 2;\n"
+			"endcase\n"
+			"end\n"
+			"endmodule\n");
+		const QString expected = QStringLiteral(
+			"module m;\n"
+			"    always_comb begin\n"
+			"        case (op)\n"
+			"            A: /* note */\n"
+			"                x = 1;\n"
+			"            B: /* note */ x = 2;\n"
+			"        endcase\n"
+			"    end\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		QCOMPARE(result.text, expected);
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, expected);
+		QCOMPARE(again.changedLines, 0);
+	}
+
+	void nestedCaseItemBodiesStackExtraLevels() {
+		const QString input = QStringLiteral(
+			"module m;\n"
+			"always_comb begin\n"
+			"case (outer)\n"
+			"OUT:\n"
+			"case (inner)\n"
+			"A:\n"
+			"x = 1;\n"
+			"default:\n"
+			"x = 2;\n"
+			"endcase\n"
+			"LAST: y = 0;\n"
+			"endcase\n"
+			"end\n"
+			"endmodule\n");
+		const QString expected = QStringLiteral(
+			"module m;\n"
+			"    always_comb begin\n"
+			"        case (outer)\n"
+			"            OUT:\n"
+			"                case (inner)\n"
+			"                    A:\n"
+			"                        x = 1;\n"
+			"                    default:\n"
+			"                        x = 2;\n"
+			"                endcase\n"
+			"            LAST: y = 0;\n"
+			"        endcase\n"
+			"    end\n"
+			"endmodule\n");
+		const FormatResult result = formatVerilog(input, 4, false);
+		QCOMPARE(result.text, expected);
+		const FormatResult again = formatVerilog(result.text, 4, false);
+		QCOMPARE(again.text, expected);
+		QCOMPARE(again.changedLines, 0);
+	}
+
 	// constraint / struct / with 的花括号是语句块，不按拼接列表对齐。
 	void keepsStatementBraceBlocksIndented() {
 		const QString input = QStringLiteral(

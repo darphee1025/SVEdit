@@ -1639,6 +1639,138 @@ void alignAssignmentContinuations(QStringList &lines, int indentWidth, bool useT
 	}
 }
 
+/// case 项标签（标签行冒号后没有语句）：用于「标签单独占行时，语句体再缩进一级」。
+/// 返回 false 表示不是 case 标签；bodyOnSameLine 表示冒号后同一行还有语句。
+bool caseItemLabelLine(const QString &line, bool *bodyOnSameLine)
+{
+	static const QSet<QString> rejectedHeads{
+		QStringLiteral("begin"), QStringLiteral("end"), QStringLiteral("if"),
+		QStringLiteral("else"), QStringLiteral("for"), QStringLiteral("foreach"),
+		QStringLiteral("while"), QStringLiteral("repeat"), QStringLiteral("forever"),
+		QStringLiteral("case"), QStringLiteral("casex"), QStringLiteral("casez"),
+		QStringLiteral("endcase"), QStringLiteral("return"), QStringLiteral("assign"),
+		QStringLiteral("always"), QStringLiteral("always_comb"), QStringLiteral("always_ff"),
+		QStringLiteral("always_latch"), QStringLiteral("initial"), QStringLiteral("final"),
+		QStringLiteral("task"), QStringLiteral("function"), QStringLiteral("module"),
+		QStringLiteral("class"), QStringLiteral("interface"), QStringLiteral("package"),
+		QStringLiteral("program"), QStringLiteral("generate")
+	};
+	int depth = 0;
+	bool question = false;
+	bool inString = false;
+	bool escaped = false;
+	int colon = -1;
+	for (int i = 0; i < line.size(); ++i) {
+		const QChar ch = line.at(i);
+		if (inString) {
+			if (escaped)
+				escaped = false;
+			else if (ch == QLatin1Char('\\'))
+				escaped = true;
+			else if (ch == QLatin1Char('"'))
+				inString = false;
+			continue;
+		}
+		if (ch == QLatin1Char('"')) {
+			inString = true;
+			continue;
+		}
+		if (ch == QLatin1Char('/') && i + 1 < line.size()
+			&& line.at(i + 1) == QLatin1Char('/'))
+			break;
+		if (ch == QLatin1Char('/') && i + 1 < line.size()
+			&& line.at(i + 1) == QLatin1Char('*')) {
+			const int end = line.indexOf(QStringLiteral("*/"), i + 2);
+			if (end < 0)
+				break;
+			i = end + 1;
+			continue;
+		}
+		if (ch == QLatin1Char('(') || ch == QLatin1Char('[') || ch == QLatin1Char('{')) {
+			++depth;
+			continue;
+		}
+		if (ch == QLatin1Char(')') || ch == QLatin1Char(']') || ch == QLatin1Char('}')) {
+			depth = std::max(0, depth - 1);
+			continue;
+		}
+		if (depth != 0)
+			continue;
+		if (ch == QLatin1Char('?'))
+			question = true;
+		if (ch == QLatin1Char(';'))
+			return false;
+		if (ch == QLatin1Char(':')) {
+			if (i + 1 < line.size() && line.at(i + 1) == QLatin1Char(':')) {
+				++i;
+				continue;
+			}
+			if (i > 0 && line.at(i - 1) == QLatin1Char(':'))
+				continue;
+			if (question)
+				return false;
+			colon = i;
+			break;
+		}
+		if (ch == QLatin1Char('=')) {
+			const QChar prev = i > 0 ? line.at(i - 1) : QChar();
+			const QChar next = i + 1 < line.size() ? line.at(i + 1) : QChar();
+			if (next != QLatin1Char('=') && prev != QLatin1Char('!')
+				&& prev != QLatin1Char('<') && prev != QLatin1Char('>')
+				&& prev != QLatin1Char('='))
+				return false;
+		}
+	}
+	if (colon < 0)
+		return false;
+	int first = 0;
+	while (first < colon && line.at(first).isSpace())
+		++first;
+	if (first >= colon)
+		return false;
+	int wordEnd = first;
+	while (wordEnd < colon && isWordChar(line.at(wordEnd)))
+		++wordEnd;
+	if (wordEnd == first)
+		return false;
+	const QString head = line.mid(first, wordEnd - first).toLower();
+	if (rejectedHeads.contains(head))
+		return false;
+	int after = colon + 1;
+	while (after < line.size() && line.at(after).isSpace())
+		++after;
+	if (after >= line.size()) {
+		*bodyOnSameLine = false;
+		return true;
+	}
+	for (;;) {
+		if (line.at(after) == QLatin1Char('/') && after + 1 < line.size()
+			&& line.at(after + 1) == QLatin1Char('/')) {
+			*bodyOnSameLine = false;
+			return true;
+		}
+		if (line.at(after) == QLatin1Char('/') && after + 1 < line.size()
+			&& line.at(after + 1) == QLatin1Char('*')) {
+			const int end = line.indexOf(QStringLiteral("*/"), after + 2);
+			if (end < 0) {
+				*bodyOnSameLine = false;
+				return true;
+			}
+			after = end + 2;
+			while (after < line.size() && line.at(after).isSpace())
+				++after;
+			if (after >= line.size()) {
+				*bodyOnSameLine = false;
+				return true;
+			}
+			continue;
+		}
+		break;
+	}
+	*bodyOnSameLine = true;
+	return true;
+}
+
 /// 多行 parameter/localparam 声明块的一行：名字、`=`、值、终止符与行尾注释。
 struct ParamBlockRow {
 	int lineIndex = -1;
@@ -1969,6 +2101,12 @@ FormatResult formatVerilog(const QString &text, int indentWidth, bool useTabs) {
 		int closerColumn = -1;
 	};
 	QVector<AlignFrame> alignFrames;
+	// case 项标签单独占行时，它的语句体再缩进一级；嵌套 case 各压一帧。
+	struct CaseItemFrame {
+		int bodyDepth = 0; ///< case 体所在结构层级（depth）
+		bool extra = false; ///< 当前分支标签单独占行，语句体 +1
+	};
+	QVector<CaseItemFrame> caseItemFrames;
 	bool instanceStatement = false;
 	// `类型 #(...)` 的参数块先闭合，实例名与端口表在后面的行：参数块收尾时不能退出实例。
 	bool instancePortListSeen = true;
@@ -2101,11 +2239,47 @@ FormatResult formatVerilog(const QString &text, int indentWidth, bool useTabs) {
 			continue;
 		}
 
+		const int startDepth = depth;
 		const int startDelimiterDepth = delimiterDepth;
 		const int leadingStruct = leadingStructuralClosers(tokens);
 		const int leadingDelims = leadingDelimiterClosers(tokens);
 		const bool closesPendingHeader = pendingHeader
 			&& hasTopLevelSemicolon(tokens, startDelimiterDepth);
+		int caseOpens = 0;
+		int closeExisting = 0;
+		int sameLineCases = 0;
+		for (const QString &token : tokens) {
+			const QString lower = token.toLower();
+			if (lower == QLatin1String("case") || lower == QLatin1String("casex")
+				|| lower == QLatin1String("casez")) {
+				++caseOpens;
+				++sameLineCases;
+			} else if (lower == QLatin1String("endcase")) {
+				if (sameLineCases > 0)
+					--sameLineCases;
+				else
+					++closeExisting;
+			}
+		}
+		bool labelLine = false;
+		bool labelOwnLine = false;
+		if (!caseItemFrames.isEmpty() && caseOpens == 0 && closeExisting == 0
+			&& startDelimiterDepth == 0
+			&& startDepth == caseItemFrames.last().bodyDepth) {
+			bool bodyOnSameLine = false;
+			if (caseItemLabelLine(original, &bodyOnSameLine)) {
+				labelLine = true;
+				labelOwnLine = !bodyOnSameLine;
+				caseItemFrames.last().extra = false;
+			}
+		}
+		int caseExtra = 0;
+		for (int i = 0; i < caseItemFrames.size(); ++i) {
+			if (i >= caseItemFrames.size() - closeExisting)
+				continue;
+			if (caseItemFrames.at(i).extra)
+				++caseExtra;
+		}
 		int level = std::max(0, depth - leadingStruct);
 		if (startDelimiterDepth > 0)
 			level += std::max(0, startDelimiterDepth - leadingDelims);
@@ -2115,6 +2289,7 @@ FormatResult formatVerilog(const QString &text, int indentWidth, bool useTabs) {
 			// `; assign ...` 这类同一行还有内容的，仍按语句缩进。
 			level += 1;
 		level += extra;
+		level += caseExtra;
 
 		// 本行是否是某个单语句帧的第一行体；带 begin 的体把块归属到该帧。
 		bool bodyStartLine = false;
@@ -2375,6 +2550,15 @@ FormatResult formatVerilog(const QString &text, int indentWidth, bool useTabs) {
 					top.bodyDone = true;
 				}
 			}
+		}
+		if (labelLine && !caseItemFrames.isEmpty())
+			caseItemFrames.last().extra = labelOwnLine;
+		for (int i = 0; i < closeExisting && !caseItemFrames.isEmpty(); ++i)
+			caseItemFrames.removeLast();
+		for (int i = 0; i < sameLineCases; ++i) {
+			CaseItemFrame frame;
+			frame.bodyDepth = depth - (sameLineCases - 1 - i);
+			caseItemFrames.append(frame);
 		}
 	}
 
