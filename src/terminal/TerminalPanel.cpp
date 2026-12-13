@@ -46,7 +46,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#ifdef Q_OS_MACOS
+#include <util.h>
+#include <libproc.h>
+#else
 #include <pty.h>
+#endif
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
@@ -1081,11 +1086,22 @@ void TerminalPanel::setProjectRootProvider(std::function<QString()> provider)
 	m_projectRootProvider = std::move(provider);
 }
 
+static QString shellDirectory(qint64 pid)
+{
+#ifdef Q_OS_MACOS
+	proc_vnodepathinfo paths{};
+	if (proc_pidinfo(int(pid), PROC_PIDVNODEPATHINFO, 0, &paths, sizeof(paths)) != sizeof(paths))
+		return {};
+	return QFile::decodeName(paths.pvi_cdir.vip_path);
+#else
+	return QFileInfo(QStringLiteral("/proc/%1/cwd").arg(pid)).symLinkTarget();
+#endif
+}
+
 QString TerminalPanel::sessionDirectory(GhosttyTerminalView *view) const
 {
 	if (view && view->childPid() > 0) {
-		const QFileInfo cwd(QStringLiteral("/proc/%1/cwd").arg(view->childPid()));
-		const QString target = cwd.symLinkTarget();
+		const QString target = shellDirectory(view->childPid());
 		if (!target.isEmpty() && QFileInfo(target).isDir())
 			return target;
 	}
@@ -1108,8 +1124,7 @@ QString TerminalPanel::currentDirectory() const
 			pid = view->childPid();
 	}
 	if (pid > 0) {
-		const QFileInfo cwd(QStringLiteral("/proc/%1/cwd").arg(pid));
-		const QString target = cwd.symLinkTarget();
+		const QString target = shellDirectory(pid);
 		if (!target.isEmpty() && QFileInfo(target).isDir())
 			return target;
 	}

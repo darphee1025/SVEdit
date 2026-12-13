@@ -29,7 +29,11 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#ifdef Q_OS_MACOS
+#include <util.h>
+#else
 #include <pty.h>
+#endif
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
@@ -1262,7 +1266,7 @@ QString GhosttyTerminalView::normalizedTitle(const QString &raw)
 {
 	const QString title = sanitizedTitle(raw);
 	// bash 的默认标题是 `\u@\h: \w`（deepin 默认就开了）。本机上 user@host 纯属冗余，
-	// 还会把真正有用的路径挤掉（120px 胶囊只显示得出 “shilin@shilin-deepi…”）。
+	// 还会把真正有用的路径挤掉（120px 胶囊只显示得出 “demo@demo-deepi…”）。
 	static const QRegularExpression promptTitle(
 		QStringLiteral("^([^@\\s]+)@([^:\\s]+):\\s*(.+)$"));
 	const QRegularExpressionMatch match = promptTitle.match(title);

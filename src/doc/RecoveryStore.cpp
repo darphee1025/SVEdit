@@ -12,8 +12,16 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 
+#ifdef Q_OS_MACOS
+#include <libproc.h>
+#include <sys/proc.h>
+#endif
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#else
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -31,7 +39,7 @@ QString safeId(const QString &filePath) {
 	return QString::fromLatin1(digest.toHex().left(32));
 }
 
-#if defined(Q_OS_LINUX)
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
 struct ProcInfo {
 	bool readable = false;
 	bool zombie = false;
@@ -44,6 +52,14 @@ ProcInfo readProcInfo(qint64 pid) {
 	ProcInfo info;
 	if (pid <= 0)
 		return info;
+#ifdef Q_OS_MACOS
+	proc_bsdinfo process{};
+	if (proc_pidinfo(int(pid), PROC_PIDTBSDINFO, 0, &process, sizeof(process)) == sizeof(process)) {
+		info.readable = true;
+		info.zombie = process.pbi_status == SZOMB;
+		info.startTicks = qint64(process.pbi_start_tvsec) * 1000000 + process.pbi_start_tvusec;
+	}
+#else
 	QFile file(QStringLiteral("/proc/%1/stat").arg(pid));
 	if (!file.open(QIODevice::ReadOnly))
 		return info;
@@ -61,12 +77,28 @@ ProcInfo readProcInfo(qint64 pid) {
 	info.startTicks = fields.at(19).toLongLong(&ok);
 	if (!ok)
 		info.startTicks = 0;
+#endif
 	return info;
 }
 #endif
 
-void tightenPermissions(const QString &path, mode_t mode) {
+#ifdef Q_OS_WIN
+qint64 creationTicks(HANDLE process) {
+	FILETIME created, exited, kernel, user;
+	if (!GetProcessTimes(process, &created, &exited, &kernel, &user))
+		return 0;
+	return (qint64(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+}
+#endif
+
+void tightenPermissions(const QString &path, int mode) {
+#ifdef Q_OS_WIN
+	// Windows files inherit the portable directory's ACL.
+	Q_UNUSED(path);
+	Q_UNUSED(mode);
+#else
 	::chmod(path.toLocal8Bit().constData(), mode);
+#endif
 }
 
 QJsonObject recordToJson(const RecoveryRecord &record) {
@@ -111,8 +143,10 @@ QString RecoveryStore::defaultRoot() {
 }
 
 qint64 RecoveryStore::currentProcessStartTicks() {
-#if defined(Q_OS_LINUX)
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
 	return readProcInfo(::getpid()).startTicks;
+#elif defined(Q_OS_WIN)
+	return creationTicks(GetCurrentProcess());
 #else
 	return 0;
 #endif
@@ -122,7 +156,7 @@ bool RecoveryStore::isOwnerAlive(const RecoveryRecord &record) {
 	// 旧版快照没有 owner 信息，无法证明还有实例持有它，按崩溃遗留处理。
 	if (record.ownerPid <= 0)
 		return false;
-#if defined(Q_OS_LINUX)
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
 	const ProcInfo info = readProcInfo(record.ownerPid);
 	if (!info.readable) {
 		// hidepid 等环境读不到 /proc/<pid>/stat 时退回 kill(0)：
@@ -136,6 +170,14 @@ bool RecoveryStore::isOwnerAlive(const RecoveryRecord &record) {
 	if (record.ownerStartTicks > 0 && info.startTicks > 0)
 		return info.startTicks == record.ownerStartTicks;
 	return true;
+#elif defined(Q_OS_WIN)
+	HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, DWORD(record.ownerPid));
+	if (!process)
+		return GetLastError() != ERROR_INVALID_PARAMETER;
+	const qint64 created = creationTicks(process);
+	const bool alive = WaitForSingleObject(process, 0) != WAIT_OBJECT_0;
+	CloseHandle(process);
+	return alive && (!created || !record.ownerStartTicks || record.ownerStartTicks == created);
 #else
 	if (::kill(static_cast<pid_t>(record.ownerPid), 0) == 0)
 		return true;
@@ -247,6 +289,9 @@ void RecoveryStore::removeAll() {
 }
 
 bool RecoveryStore::isPrivate() const {
+#ifdef Q_OS_WIN
+	return false; // POSIX permissions cannot prove an exclusive Windows ACL.
+#else
 	QFileInfo info(m_root);
 	if (!info.exists())
 		return false;
@@ -262,6 +307,7 @@ bool RecoveryStore::isPrivate() const {
 			return false;
 	}
 	return true;
+#endif
 }
 
 QByteArray SessionState::toJson() const {

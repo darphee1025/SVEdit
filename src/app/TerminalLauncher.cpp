@@ -11,6 +11,10 @@
 #include <QStandardPaths>
 #include <QTextStream>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 namespace svedit::terminal {
 namespace {
 
@@ -95,6 +99,10 @@ QStringList genericArguments(const QString &directory,
 
 QStringList argumentsFor(const QString &program, const QString &directory,
 	const QString &script, const QStringList &initialCommand) {
+#ifdef Q_OS_MACOS
+	if (program == QStringLiteral("/usr/bin/open"))
+		return { QStringLiteral("-a"), QStringLiteral("Terminal"), script.isEmpty() ? directory : script };
+#endif
 	if (script.isEmpty() && !initialCommand.isEmpty())
 		return genericArguments(directory, initialCommand);
 	const QString base = QFileInfo(program).fileName().toLower();
@@ -175,6 +183,26 @@ QVector<LaunchSpec> buildCandidates(const QString &directory, const QString &ove
 	QStringList *notes, const QMap<QString, QString> &extraEnv,
 	const QStringList &initialCommand) {
 	QVector<LaunchSpec> candidates;
+#ifdef Q_OS_WIN
+	Q_UNUSED(directory);
+	Q_UNUSED(extraEnv);
+	Q_UNUSED(notes);
+	if (!initialCommand.isEmpty()) {
+		const auto program = resolveProgram(initialCommand.first());
+		if (!program.isEmpty())
+			candidates.append(LaunchSpec{program, initialCommand.mid(1)});
+		return candidates;
+	}
+	const QDir system(qEnvironmentVariable("SystemRoot") + "/System32");
+	const QStringList names = overrideProgram.isEmpty()
+		? QStringList{system.filePath("WindowsPowerShell/v1.0/powershell.exe"), system.filePath("cmd.exe")}
+		: QStringList{overrideProgram};
+	for (const auto &name : names) {
+		const auto program = resolveProgram(QDir::fromNativeSeparators(name));
+		if (!program.isEmpty())
+			candidates.append(LaunchSpec{program, {}});
+	}
+#else
 	QSet<QString> seen;
 	const QString script = (extraEnv.isEmpty() && initialCommand.isEmpty())
 		? QString() : writeLauncherScript(directory, extraEnv, initialCommand);
@@ -210,6 +238,10 @@ QVector<LaunchSpec> buildCandidates(const QString &directory, const QString &ove
 	if (!envTerminal.isEmpty())
 		add(envTerminal);
 
+#ifdef Q_OS_MACOS
+	if (!script.isEmpty() || (extraEnv.isEmpty() && initialCommand.isEmpty()))
+		add(QStringLiteral("/usr/bin/open"));
+#endif
 	QStringList order = desktopOrder();
 	order << QStringLiteral("deepin-terminal") << QStringLiteral("gnome-terminal")
 		<< QStringLiteral("konsole") << QStringLiteral("xfce4-terminal")
@@ -220,6 +252,7 @@ QVector<LaunchSpec> buildCandidates(const QString &directory, const QString &ove
 		<< QStringLiteral("xterm");
 	for (const QString &name : order)
 		add(name);
+#endif
 	return candidates;
 }
 
@@ -251,9 +284,42 @@ LaunchResult launchAt(const QString &directory, const QString &overrideProgram,
 			if (isEnvName(it.key()))
 				environment.insert(it.key(), it.value());
 		}
+#ifdef Q_OS_WIN
+		// Pass argv directly to a new console. Never interpolate paths into shell code.
+		QStringList args{QDir::toNativeSeparators(candidate.program)};
+		args += candidate.arguments;
+		for (QString &arg : args) {
+			QString quoted = QStringLiteral("\"");
+			int slashes = 0;
+			for (QChar c : arg) {
+				if (c == QLatin1Char('\\')) {
+					++slashes;
+					continue;
+				}
+				quoted += QString(c == QLatin1Char('"') ? 2 * slashes + 1 : slashes, QLatin1Char('\\'));
+				quoted += c;
+				slashes = 0;
+			}
+			arg = quoted + QString(2 * slashes, QLatin1Char('\\')) + QLatin1Char('"');
+		}
+		auto command = args.join(' ').toStdWString();
+		auto block = environment.toStringList();
+		block.sort(Qt::CaseInsensitive);
+		auto env = (block.join(QChar(0)) + QChar(0)).toStdWString();
+		STARTUPINFOW startup{};
+		startup.cb = sizeof(startup);
+		PROCESS_INFORMATION child{};
+		if (CreateProcessW(QDir::toNativeSeparators(candidate.program).toStdWString().c_str(),
+			command.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT,
+			env.data(), QDir::toNativeSeparators(directory).toStdWString().c_str(),
+			&startup, &child)) {
+			CloseHandle(child.hThread);
+			CloseHandle(child.hProcess);
+#else
 		process.setProcessEnvironment(environment);
 		if (process.startDetached(candidate.program, candidate.arguments,
 			directoryInfo.absoluteFilePath())) {
+#endif
 			result.started = true;
 			result.program = candidate.program;
 			return result;

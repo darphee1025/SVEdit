@@ -263,8 +263,8 @@ release 说明里的自动变更日志来自 `cnbcool/changelog`，首个 tag �
 4. **annotated tag 并推送**：`git tag -a vYYMMDD.N -m "<摘要>"` → `git push origin main vYYMMDD.N`。
    验证远端 refs：`git ls-remote origin refs/heads/main refs/tags/vYYMMDD.N`（tag 对象与
    `vYYMMDD.N^{}` 指向的提交都应对得上）。
-5. **确认流水线**：`cnb build get-build-logs --repo linshi-2026/svedit --sourceRef <tag>` 取 `sn`，
-   再用 `cnb build get-build-status --repo linshi-2026/svedit --sn <sn>` 看各 stage；失败时
+5. **确认流水线**：`cnb build get-build-logs --repo <owner>/<repo> --sourceRef <tag>` 取 `sn`，
+   再用 `cnb build get-build-status --repo <owner>/<repo> --sn <sn>` 看各 stage；失败时
    `cnb build get-build-stage --repo … --sn … --pipelineId … --stageId stage-N` 直接取该 stage 日志。
 6. **以流水线产物为准**：tag 后流水线会生成带正确版本串的两份 tar.gz、DEB 与 SHA-256，并完成
    clean deepin 25 DEB 安装冒烟。若还需要本地 `dist/`，可分别重跑

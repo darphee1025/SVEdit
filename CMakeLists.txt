@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 project(SVEdit
     VERSION 0.1.0
-    DESCRIPTION "Verilog / SystemVerilog / UVM code editor for Linux desktop"
+    DESCRIPTION "Verilog / SystemVerilog / UVM code editor for Linux, macOS and Windows"
     LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -179,15 +179,25 @@ file(GLOB_RECURSE SVEDIT_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
 list(FILTER SVEDIT_SOURCES EXCLUDE REGEX "/main\\.cpp$")
 
+if(WIN32)
+    list(FILTER SVEDIT_SOURCES EXCLUDE REGEX "/terminal/")
+    target_compile_definitions(scintilla_qt PUBLIC EXPORT_IMPORT_API=)
+    add_compile_options(-Wa,-mbig-obj)
+endif()
 add_library(svedit_core STATIC ${SVEDIT_SOURCES})
 target_include_directories(svedit_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(svedit_core PUBLIC scintilla_qt lexilla quickjs Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Gui Qt${QT_VERSION_MAJOR}::Core)
 set_target_properties(svedit_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+if(NOT WIN32)
 # 内嵌终端用 forkpty：glibc ≥ 2.34 已并入 libc，CentOS 7 基线仍在 libutil。
 include(CheckLibraryExists)
 include(CheckSymbolExists)
-check_symbol_exists(forkpty "pty.h" SVEDIT_FORKPTY_IN_LIBC)
+if(APPLE)
+    check_symbol_exists(forkpty "util.h" SVEDIT_FORKPTY_IN_LIBC)
+else()
+    check_symbol_exists(forkpty "pty.h" SVEDIT_FORKPTY_IN_LIBC)
+endif()
 if(NOT SVEDIT_FORKPTY_IN_LIBC)
     check_library_exists(util forkpty "" SVEDIT_FORKPTY_IN_UTIL)
     if(SVEDIT_FORKPTY_IN_UTIL)
@@ -197,13 +207,18 @@ endif()
 
 # 完整终端后端：libghostty-vt（无界面 VT 内核，MIT）。静态库构建参数与
 # 版本/哈希见 third_party/libghostty-vt/README.md；随仓库提供，缺失即配置失败。
-set(SVEDIT_GHOSTTY_VT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libghostty-vt")
+if(APPLE)
+    set(SVEDIT_GHOSTTY_VT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build-ghostty-macos")
+else()
+    set(SVEDIT_GHOSTTY_VT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libghostty-vt")
+endif()
+set(SVEDIT_GHOSTTY_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libghostty-vt/include")
 if(EXISTS "${SVEDIT_GHOSTTY_VT_DIR}/lib/libghostty-vt.a"
-    AND EXISTS "${SVEDIT_GHOSTTY_VT_DIR}/include/ghostty/vt.h")
+    AND EXISTS "${SVEDIT_GHOSTTY_HEADERS}/ghostty/vt.h")
     add_library(ghostty_vt STATIC IMPORTED)
     set_target_properties(ghostty_vt PROPERTIES
         IMPORTED_LOCATION "${SVEDIT_GHOSTTY_VT_DIR}/lib/libghostty-vt.a"
-        INTERFACE_INCLUDE_DIRECTORIES "${SVEDIT_GHOSTTY_VT_DIR}/include")
+        INTERFACE_INCLUDE_DIRECTORIES "${SVEDIT_GHOSTTY_HEADERS}")
     target_link_libraries(svedit_core PUBLIC ghostty_vt m)
     target_compile_definitions(svedit_core PUBLIC SVEDIT_HAVE_GHOSTTY_VT=1)
     # glibc < 2.34：shm_open/shm_unlink 在 librt（CentOS 7 基线）。
@@ -213,8 +228,10 @@ if(EXISTS "${SVEDIT_GHOSTTY_VT_DIR}/lib/libghostty-vt.a"
     endif()
     message(STATUS "libghostty-vt: full terminal backend enabled")
 else()
-    message(FATAL_ERROR "third_party/libghostty-vt 缺失（见该目录 README.md 的重新生成说明）")
+    message(FATAL_ERROR "${SVEDIT_GHOSTTY_VT_DIR} 缺失，请按 third_party/libghostty-vt/README.md 生成")
 endif()
+
+endif() # NOT WIN32
 
 # 开发构建下允许从源码树 resources/ 读取随包资源；发布包按可执行文件相对路径查找。
 target_compile_definitions(svedit_core PUBLIC
@@ -225,6 +242,16 @@ target_compile_definitions(svedit_core PUBLIC
 
 add_executable(svedit "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 target_link_libraries(svedit PRIVATE svedit_core)
+if(WIN32)
+    target_sources(svedit PRIVATE packaging/windows/SVEdit.rc)
+    target_include_directories(svedit PRIVATE packaging/windows)
+    target_precompile_headers(svedit_core PRIVATE <QtWidgets>)
+    set_target_properties(svedit PROPERTIES WIN32_EXECUTABLE TRUE OUTPUT_NAME SVEdit)
+elseif(APPLE)
+    set_target_properties(svedit PROPERTIES MACOSX_BUNDLE TRUE OUTPUT_NAME SVEdit
+        MACOSX_BUNDLE_BUNDLE_NAME "SVEdit" MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}" MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "org.svedit.editor" MACOSX_BUNDLE_ICON_FILE "SVEdit.icns")
+endif()
 
 # 内置拼音的二进制索引在构建期生成：运行时只做哈希校验与反序列化，
 # 不再对 40 万词条重复排序。TSV 仍是权威数据源，缓存缺失/损坏时引擎自动回退。
@@ -241,10 +268,12 @@ add_executable(svedit_pinyin_index
 target_include_directories(svedit_pinyin_index PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(svedit_pinyin_index PRIVATE Qt${QT_VERSION_MAJOR}::Core)
 # 调试符号留在构建机没有收益；目标机只需要可执行文件与其 Qt5Core/标准运行库。
+if(NOT APPLE)
 add_custom_command(TARGET svedit_pinyin_index POST_BUILD
 	COMMAND "${CMAKE_STRIP}" --strip-debug "$<TARGET_FILE:svedit_pinyin_index>"
 	COMMENT "剥离拼音索引生成器调试信息"
 	VERBATIM)
+endif()
 add_custom_command(
 	OUTPUT "${SVEDIT_PINYIN_INDEX}"
 	COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/resources/data"

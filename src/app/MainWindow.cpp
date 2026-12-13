@@ -1,3 +1,4 @@
+#include "compat/StateDirectory.h"
 #include "app/MainWindow.h"
 #include "app/EditorTabBar.h"
 #include "app/DetachedEditorWindow.h"
@@ -128,7 +129,9 @@
 #include "hierarchy/HierarchyPanel.h"
 #include "issues/IssuesPanel.h"
 #include "log/LogPanel.h"
+#ifndef Q_OS_WIN
 #include "terminal/TerminalPanel.h"
+#endif
 #include "log/RunLog.h"
 #include "clipboard/ClipboardHistory.h"
 #include "clipboard/ClipboardPopup.h"
@@ -155,8 +158,10 @@
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
+#ifndef Q_OS_WIN
 #include <sys/resource.h>
 #include <unistd.h>
+#endif
 #include <cstdio>
 #include <functional>
 
@@ -204,11 +209,15 @@ bool dockPageVisible(QDockWidget *dock)
 /// 进程累计 CPU 时间（微秒，含全部线程）：衡量解析的平均并行度。
 qint64 processCpuMicros()
 {
+#ifndef Q_OS_WIN
 	struct rusage usage;
 	if (getrusage(RUSAGE_SELF, &usage) != 0)
 		return -1;
 	return (qint64(usage.ru_utime.tv_sec) + usage.ru_stime.tv_sec) * 1000000
 		+ usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
+#else
+	return -1;
+#endif
 }
 
 /// 批量读盘/解码：文件 IO 与 UTF-8 校验放工作线程，结果回到调用线程统一套标签。
@@ -241,6 +250,7 @@ QVector<PreparedLoad> prepareLoads(const QStringList &paths)
 
 qint64 currentRssBytes()
 {
+#ifndef Q_OS_WIN
 	QFile file(QStringLiteral("/proc/self/statm"));
 	if (!file.open(QIODevice::ReadOnly))
 		return -1;
@@ -253,6 +263,9 @@ qint64 currentRssBytes()
 		return -1;
 	const long pageSize = sysconf(_SC_PAGESIZE);
 	return pages * qint64(pageSize > 0 ? pageSize : 4096);
+#else
+	return -1;
+#endif
 }
 
 qint64 peakRssBytes()
@@ -546,8 +559,7 @@ hdl::SymbolLocation resolveUvmSymbol(const uvm::UvmIndex &index, const QString &
 
 /// SVEDIT_STATE_DIR：把恢复快照与会话重定向到指定目录（测试隔离与便携模式用）。
 QString stateDirOverride() {
-	const QByteArray fromEnv = qgetenv("SVEDIT_STATE_DIR");
-	return fromEnv.isEmpty() ? QString() : QString::fromLocal8Bit(fromEnv);
+	return stateDirectoryOverride();
 }
 
 QString recoveryRootOverride() {
@@ -1352,9 +1364,9 @@ void MainWindow::createActions() {
 	actChangelog->setToolTip(QStringLiteral("查看各版本的主要更新内容，最新版本在最前"));
 	connect(actChangelog, &QAction::triggered, this, &MainWindow::showChangelogDialog);
 	QAction *actAbout = new QAction(
-		QStringLiteral("关于与赞助（%1）…").arg(versionString()), this);
+		QStringLiteral("关于 SVEdit（%1）…").arg(versionString()), this);
 	actAbout->setObjectName(QStringLiteral("actionAbout"));
-	actAbout->setToolTip(QStringLiteral("查看版本、开源仓库与作者的赞助方式"));
+	actAbout->setToolTip(QStringLiteral("查看 SVEdit 和 Qt 版本"));
 	connect(actAbout, &QAction::triggered, this, &MainWindow::showAboutDialog);
 
 	for (QAction *action : {m_actOpen, m_actOpenFolder, m_actNewProject, m_actOpenProject,
@@ -11547,6 +11559,7 @@ void MainWindow::applySettings(const AppSettings &settings) {
 			button->setPalette(buttonPalette);
 		}
 	}
+#ifndef Q_OS_WIN
 	if (m_terminalPanel) {
 		m_terminalPanel->setShellOverride(m_settings.terminalShell);
 		m_terminalPanel->setBackend(m_settings.terminalBackend);
@@ -11555,6 +11568,7 @@ void MainWindow::applySettings(const AppSettings &settings) {
 		m_terminalPanel->setTabsMode(m_settings.terminalTabsMode);
 		m_terminalPanel->applyTheme();
 	}
+#endif
 	if (m_logPanel) {
 		m_logPanel->applyPreferences(m_settings.logAutoScroll,
 			m_settings.logAppendSameSource, m_settings.logHighlightColor);
@@ -12808,11 +12822,15 @@ void MainWindow::createIssuesPanel() {
 	m_logPanel->setObjectName(QStringLiteral("logPanel"));
 	m_outputStack = new QStackedWidget(this);
 	m_outputStack->setObjectName(QStringLiteral("issuesOutputStack"));
+#ifndef Q_OS_WIN
 	m_terminalPanel = new TerminalPanel(this);
 	m_terminalPanel->setObjectName(QStringLiteral("terminalPanel"));
+#endif
 	m_outputStack->addWidget(m_issuesPanel);
 	m_outputStack->addWidget(m_logPanel);
+#ifndef Q_OS_WIN
 	m_outputStack->addWidget(m_terminalPanel);
+#endif
 	m_outputStack->setCurrentWidget(m_issuesPanel);
 	m_issuesDock = new QDockWidget(QStringLiteral("底栏"), this);
 	m_issuesDock->setObjectName(QStringLiteral("issuesDock"));
@@ -12824,7 +12842,9 @@ void MainWindow::createIssuesPanel() {
 	m_issuesDock->raise();
 	m_issuesPanel->setPanelDock(m_issuesDock);
 	m_logPanel->setPanelDock(m_issuesDock);
+#ifndef Q_OS_WIN
 	m_terminalPanel->setPanelDock(m_issuesDock);
+#endif
 	m_issuesPanel->setProjectAvailable(m_hasProject);
 	m_issuesPanel->setHiddenColumns(m_settings.issueHiddenColumns);
 	m_logPanel->setIssueCount(0);
@@ -12832,12 +12852,15 @@ void MainWindow::createIssuesPanel() {
 	connect(m_issuesPanel, &IssuesPanel::terminalRequested, this, &MainWindow::showTerminalView);
 	connect(m_logPanel, &LogPanel::issuesRequested, this, &MainWindow::showIssuesView);
 	connect(m_logPanel, &LogPanel::terminalRequested, this, &MainWindow::showTerminalView);
+#ifndef Q_OS_WIN
 	connect(m_terminalPanel, &TerminalPanel::issuesRequested, this, &MainWindow::showIssuesView);
+#endif
 	connect(m_issuesPanel, &IssuesPanel::dockSettingsRequested, this,
 		[this](QWidget *anchor) {
 			if (m_logPanel)
 				m_logPanel->showSettingsPopup(anchor);
 		});
+#ifndef Q_OS_WIN
 	connect(m_terminalPanel, &TerminalPanel::dockSettingsRequested, this,
 		[this](QWidget *anchor) {
 			if (m_logPanel)
@@ -12859,6 +12882,7 @@ void MainWindow::createIssuesPanel() {
 			return m_fileTree->rootDirectory();
 		return m_settings.workspaceRoot;
 	});
+#endif
 	connect(m_issuesPanel, &IssuesPanel::logLocateRequested, this, &MainWindow::locateIssueInLog);
 	connect(m_logPanel, &LogPanel::preferencesChanged, this, [this] {
 		if (!m_logPanel)
@@ -12872,6 +12896,7 @@ void MainWindow::createIssuesPanel() {
 		m_settings.terminalTabsMode = m_logPanel->terminalTabsMode();
 		m_settings.terminalFontFamily = m_logPanel->terminalFontFamily();
 		m_settings.terminalFontSize = m_logPanel->terminalFontSize();
+#ifndef Q_OS_WIN
 		if (m_terminalPanel) {
 			m_terminalPanel->setShellOverride(m_settings.terminalShell);
 			m_terminalPanel->setBackend(m_settings.terminalBackend);
@@ -12879,6 +12904,7 @@ void MainWindow::createIssuesPanel() {
 			m_terminalPanel->setTerminalFontSize(m_settings.terminalFontSize);
 			m_terminalPanel->setTabsMode(m_settings.terminalTabsMode);
 			}
+#endif
 		saveSettings();
 	});
 	connect(m_logPanel, &LogPanel::notice, this, &MainWindow::onNotice);
@@ -15044,6 +15070,7 @@ void MainWindow::updateSyntaxHintButton() {
 
 void MainWindow::appendTerminalHint(QMenu &menu) {
 	// 终端页可见时才有：悬停不再弹窗，路径操作说明收进“提示”菜单（2026-11-19 用户选定）。
+#ifndef Q_OS_WIN
 	if (!m_outputStack || !m_terminalPanel || !m_issuesDock || !m_issuesDock->isVisible()
 		|| m_outputStack->currentWidget() != m_terminalPanel)
 		return;
@@ -15051,6 +15078,9 @@ void MainWindow::appendTerminalHint(QMenu &menu) {
 	QAction *action = menu.addAction(
 		QStringLiteral("Ctrl+点击打开；应用占用鼠标时 Shift+右键菜单"));
 	action->setEnabled(false);
+#else
+	Q_UNUSED(menu);
+#endif
 }
 
 void MainWindow::showSyntaxHintMenu() {
@@ -15479,6 +15509,7 @@ void MainWindow::locateIssueInLog(const QString &origin, const QString &message)
 }
 
 void MainWindow::showTerminalView() {
+#ifndef Q_OS_WIN
 	if (!m_outputStack || !m_terminalPanel)
 		return;
 	m_outputStack->setCurrentWidget(m_terminalPanel);
@@ -15486,15 +15517,22 @@ void MainWindow::showTerminalView() {
 	// 只是切页时不打断已有 shell；未启动才按当前目录起一个。
 	if (!m_terminalPanel->running())
 		m_terminalPanel->startShell(terminalDirectory());
+#else
+	openTerminalAt(terminalDirectory(), true);
+#endif
 }
 
 void MainWindow::openTerminalAt(const QString &directory, bool forceExternal) {
+#ifndef Q_OS_WIN
 	if (!m_outputStack || !m_terminalPanel)
 		return;
 	if (!forceExternal) {
 		m_outputStack->setCurrentWidget(m_terminalPanel);
 		showOutputDock();
 	}
+#else
+	Q_UNUSED(forceExternal);
+#endif
 	QString target = directory;
 	if (target.isEmpty() || !QFileInfo(target).isDir())
 		target = QDir::homePath();
@@ -15509,6 +15547,7 @@ void MainWindow::openTerminalAt(const QString &directory, bool forceExternal) {
 		if (!client->user.trimmed().isEmpty())
 			env.insert(QStringLiteral("P4USER"), client->user.trimmed());
 	}
+#ifndef Q_OS_WIN
 	if (!forceExternal && m_settings.terminalOpenMode == QLatin1String("embedded")) {
 		// 在输出坞的终端页里起 shell（已运行时由面板发 cd）。
 		m_terminalPanel->startShell(target, env);
@@ -15519,6 +15558,7 @@ void MainWindow::openTerminalAt(const QString &directory, bool forceExternal) {
 					env.value(QStringLiteral("P4CLIENT"))));
 		return;
 	}
+#endif
 	// 终端页“独立窗口”或设置显式选择独立终端窗口。
 	const terminal::LaunchResult result = terminal::launchAt(target,
 		terminalProgramOverride(m_settings), env);

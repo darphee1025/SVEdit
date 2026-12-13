@@ -15,7 +15,7 @@ class TestTerminalLauncher : public QObject {
 private slots:
 	void envScriptExportsBeforeLoginShell() {
 		QMap<QString, QString> env;
-		env.insert(QStringLiteral("P4CLIENT"), QStringLiteral("shilin_linux"));
+		env.insert(QStringLiteral("P4CLIENT"), QStringLiteral("demo_linux"));
 		env.insert(QStringLiteral("P4PORT"), QStringLiteral("ssl:perforce.example:1666"));
 		env.insert(QStringLiteral("P4USER"), QStringLiteral("o'hare"));
 		env.insert(QStringLiteral("bad-name"), QStringLiteral("skip me"));
@@ -35,7 +35,7 @@ private slots:
 			const QString text = QString::fromUtf8(file.readAll());
 			// 目录与变量值都走单引号包裹，值里的单引号按 sh 规则转义。
 			QVERIFY2(text.contains(QStringLiteral("cd '/tmp'")), text.toUtf8());
-			QVERIFY(text.contains(QStringLiteral("export P4CLIENT='shilin_linux'")));
+			QVERIFY(text.contains(QStringLiteral("export P4CLIENT='demo_linux'")));
 			QVERIFY(text.contains(QStringLiteral("export P4PORT='ssl:perforce.example:1666'")));
 			QVERIFY(text.contains(QStringLiteral("export P4USER='o'\\''hare'")));
 			QVERIFY(text.contains(QStringLiteral("exec \"${SHELL:-sh}\"")));

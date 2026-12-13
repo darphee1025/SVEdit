@@ -1,3 +1,5 @@
+#include <QDesktopServices>
+#include <QUrl>
 #include "app/FileManagerLauncher.h"
 
 #include <QDir>
@@ -217,6 +219,9 @@ QVector<LaunchSpec> buildCandidates(const QString &directory, QStringList *notes
 		}
 	}
 
+#ifdef Q_OS_MACOS
+	add(QStringLiteral("/usr/bin/open"));
+#endif
 	const QString defaultDesktop = defaultDesktopFile();
 	if (!defaultDesktop.isEmpty()) {
 		const QString exec = stripDesktopFieldCodes(desktopExecLine(defaultDesktop));
@@ -244,6 +249,9 @@ bool reveal(const QString &directory, const QString &targetPath, QStringList *no
 			*notes << QStringLiteral("目录不存在：%1").arg(directory);
 		return false;
 	}
+#ifdef Q_OS_WIN
+	return QDesktopServices::openUrl(QUrl::fromLocalFile(directory));
+#else
 	for (const LaunchSpec &spec : buildCandidates(directory, notes)) {
 		if (QProcess::startDetached(spec.program, spec.arguments))
 			return true;
@@ -251,6 +259,7 @@ bool reveal(const QString &directory, const QString &targetPath, QStringList *no
 			*notes << QStringLiteral("无法启动 %1").arg(spec.program);
 	}
 	return false;
+#endif
 }
 
 } // namespace svedit::filemanager

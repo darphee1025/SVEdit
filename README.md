@@ -1,14 +1,43 @@
 # SVEdit
 
-SVEdit 是一个面向 RTL / UVM 工程师的 Linux 原生代码编辑器，专注 Verilog / SystemVerilog / UVM
+SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代码编辑器，专注 Verilog / SystemVerilog / UVM
 的日常阅读、搜索、跳转与信号追踪。它不是完整的 IDE，也不替代仿真、综合或时序分析工具。
 
-- **两种免安装包**：CentOS 7.9 / Rocky 8.10 与 deepin 25 各自提供包含依赖的目录包，解压即运行；deepin 25 另提供使用系统 Qt 的 DEB。
+## 下载与源码
+
+本仓库基于 [linshi-2026/svedit](https://cnb.cool/linshi-2026/svedit) 的 v261213.0，保留上游提交历史。感谢原作者 shilin、linshi 及各位贡献者。本分支的 SVEdit 主程序采用 [MIT 许可证](LICENSE)。第三方代码、字体、词库与运行库沿用各自许可证，见[组件清单](packaging/bundle/LICENSES-INDEX.md)。
+
+[下载五个版本并查看校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261213.0)
+
+| 平台 | 下载格式 | 说明 |
+|---|---|---|
+| Windows x64 | ZIP | 开发预览版，解压后运行 SVEdit.exe，使用独立终端 |
+| macOS Apple Silicon | DMG 或 ZIP | 本地签名，未公证 |
+| CentOS 7.9 / Rocky 8.10 x64 | tar.gz | 上游原版，含 Qt5 |
+| deepin 25 x64 | tar.gz | 上游原版，含 Qt6 |
+
+跨平台源码请使用 main 分支或 Release 附件 SVEdit-cross-platform-source.tar.gz。GitHub 自动生成的 Source code 对应上游 Linux 标签。Linux 包保留上游版本的界面和资源。
+
+## 主要功能
+
+- **Linux 免安装包**：CentOS 7.9 / Rocky 8.10 与 deepin 25 各自提供包含依赖的目录包，解压即运行；deepin 25 另提供使用系统 Qt 的 DEB。
 - **双 Qt 基线**：Qt 5.15 基线覆盖 CentOS 7.9 与 Rocky 8.10；deepin 25 使用 Qt 6 构建。
 - **为 HDL 阅读而做**：词法高亮、语义配色、模块层次、大纲、代码地图、F3 跳转与类型感知补全。
 - **工程导航**：`.svedit-project` / `.f` 文件列表、UVM 静态层次（成员可切「仅本类 / 加用户父类 / 全部」三档，列可调可隐藏、父类来源分色）、驱动/负载追踪与只读模块图。
 - **本地工作流**：整个项目搜索、任务/问题/Lint、文件对比（可忽略空白与注释）、文件夹对比、Perforce、终端与可选外部 gvim；左栏与底栏可分别隐藏，保留页面和运行状态。
 - **双平台验证**：Qt6 宿主与 Qt5/CentOS 7 基线分别构建和测试；真机桌面验收仍按验收指南执行。
+
+## macOS 本机构建
+
+安装 Xcode Command Line Tools、Homebrew 和 Zig 0.17.x。在仓库根目录运行：
+
+```sh
+brew install qtbase cmake ninja
+ZIG=/absolute/path/to/zig ./packaging/macos/build_app.sh
+open dist/SVEdit.app
+```
+
+首次构建下载并校验 Ghostty 1.0.1 源码和依赖。后续复用本机静态库。切换架构或升级 Ghostty 时先按 [终端库说明](third_party/libghostty-vt/README.md) 重建。非 Homebrew Qt 可设置 `QT_PREFIX`。生成的应用只面向当前架构，使用本地临时签名，未做 Apple 公证。Finder 启动时 PATH 可能和登录 shell 不同，外部 EDA 工具建议配置绝对路径。
 
 ## 主要功能
 
@@ -108,11 +137,6 @@ SVEdit 站在这些开源项目之上：
 [随包许可清单](packaging/bundle/LICENSES-INDEX.md) 和包内 `share/svedit/licenses/`。
 Perforce 是 Perforce Software, Inc. 的商标；本项目只调用其命令行客户端。
 
-## 联系与赞赏
+## Windows x64 绿色版
 
-欢迎关注我的小红书：
-![小红书](https://cnb.cool/linshi-2026/wavedrom-gui/-/git/raw/main/images/xhs.png)
-
-如果觉得有用，也欢迎微信赞赏，无论是否赞赏，工具都是开源免费的，愉快的用起来！
-
-![微信赞赏](https://cnb.cool/linshi-2026/wavedrom-gui/-/git/raw/main/images/wxzsm.png)
+完整解压 ZIP 到可写目录，双击 SVEdit.exe。配置和恢复数据默认保存在程序旁的 data 文件夹。Windows 使用独立 PowerShell 或 CMD，未包含内嵌终端和外部 EDA 工具。参阅 [便携说明](docs/使用指南/43-Windows便携版.md) 和 [构建步骤](packaging/windows/README.md)。

@@ -542,6 +542,9 @@ void LogPanel::buildSettingsPopup()
 	}
 	layout->addLayout(colorRow);
 
+#ifdef Q_OS_WIN
+	layout->addWidget(new QLabel(QStringLiteral("Windows 便携版使用独立终端窗口。"), popup));
+#else
 	auto *openModeRow = new QHBoxLayout;
 	openModeRow->setSpacing(8);
 	openModeRow->addWidget(new QLabel(QStringLiteral("终端打开方式："), popup));
@@ -721,6 +724,7 @@ void LogPanel::buildSettingsPopup()
 	hint->setWordWrap(true);
 	hint->setForegroundRole(QPalette::PlaceholderText);
 	layout->addWidget(hint);
+#endif
 
 	m_settingsPopup = popup;
 	updateSwatchSelection();

@@ -31,7 +31,11 @@ QStringList candidateRoots() {
 	const QDir appDir(QCoreApplication::applicationDirPath());
 	roots << appDir.absolutePath();
 	roots << appDir.filePath("resources");
+#ifdef Q_OS_MACOS
+	roots << appDir.absoluteFilePath("../Resources");
+#else
 	roots << appDir.absoluteFilePath("../resources");
+#endif
 	roots << appDir.absoluteFilePath("../share/svedit");
 
 #ifdef SVEDIT_SOURCE_RESOURCE_DIR
@@ -74,11 +78,6 @@ QString ResourcePaths::fontDirectory() {
 QString ResourcePaths::dataDirectory() {
 	const QString r = root();
 	return r.isEmpty() ? QString() : QDir(r).filePath(QStringLiteral("data"));
-}
-
-QString ResourcePaths::imageDirectory() {
-	const QString r = root();
-	return r.isEmpty() ? QString() : QDir(r).filePath(QStringLiteral("images"));
 }
 
 QString ResourcePaths::bundledMonoFontFile() {
@@ -154,6 +153,10 @@ QString ResourcePaths::usageGuideFile() {
 	if (!fromEnv.isEmpty())
 		candidates << QString::fromLocal8Bit(fromEnv);
 
+#ifdef Q_OS_MACOS
+	candidates << QDir(QCoreApplication::applicationDirPath())
+		.absoluteFilePath(QStringLiteral("../Resources/usage-guide.html"));
+#endif
 #ifdef SVEDIT_GENERATED_RESOURCE_DIR
 	candidates << QDir(QStringLiteral(SVEDIT_GENERATED_RESOURCE_DIR))
 		.filePath(QStringLiteral("usage-guide.html"));

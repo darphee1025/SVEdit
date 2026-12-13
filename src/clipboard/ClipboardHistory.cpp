@@ -1,3 +1,4 @@
+#include "compat/StateDirectory.h"
 #include "clipboard/ClipboardHistory.h"
 
 #include <QDir>
@@ -43,7 +44,7 @@ ClipboardHistory::ClipboardHistory(QString storePath)
 }
 
 QString ClipboardHistory::defaultStorePath() {
-	const QString stateDir = qEnvironmentVariable("SVEDIT_STATE_DIR");
+	const QString stateDir = stateDirectoryOverride();
 	if (!stateDir.isEmpty())
 		return QDir(stateDir).filePath(QStringLiteral("clipboard-pins.json"));
 	const QString config = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);

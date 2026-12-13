@@ -51,3 +51,6 @@ zig build \
 - 静态库需要 `-lm`；glibc < 2.34 上 `shm_open`/`shm_unlink` 在 `librt`，CMake 会探测后链接 `rt`。
 - libghostty-vt 自己会做运行期 CPU 分派（Google Highway / simdutf），旧 CPU 不会执行 AVX 路径。
 - C ABI 从 1.0 起稳定；升级时替换 `include/` 与 `lib/` 并更新本文件版本/哈希。
+## macOS
+
+在本目录运行 `ZIG=/absolute/path/to/zig ./rebuild.sh`。Darwin 使用 native 目标，生成到仓库根目录的 `build-ghostty-macos/`，保留随仓库提供的 Linux 库。需 Zig 0.17.x 和 Xcode Command Line Tools。

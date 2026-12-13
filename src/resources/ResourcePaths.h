@@ -8,13 +8,11 @@ namespace svedit {
 
 class ResourcePaths {
 public:
-	/** 资源根目录（包含 fonts/、data/、images/、licenses/）。找不到时返回空字符串。 */
+	/** 资源根目录（包含 fonts/、data/、licenses/）。找不到时返回空字符串。 */
 	static QString root();
 
 	static QString fontDirectory();
 	static QString dataDirectory();
-	/** 关于与赞助页使用的图片（xhs.png / wxzsm.png）所在目录。 */
-	static QString imageDirectory();
 
 	/** 随包等宽字体文件路径；不存在时返回空字符串。 */
 	static QString bundledMonoFontFile();

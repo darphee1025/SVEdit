@@ -114,6 +114,10 @@ QStringList searchDirectories() {
 		return overrides;
 
 	QStringList dirs;
+#ifdef Q_OS_MACOS
+	dirs << QStringLiteral("/System/Library/Fonts") << QStringLiteral("/Library/Fonts")
+		<< QDir::homePath() + QStringLiteral("/Library/Fonts");
+#endif
 	dirs << QStringLiteral("/usr/share/fonts") << QStringLiteral("/usr/local/share/fonts");
 	const QString dataHome = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
 	if (!dataHome.isEmpty())

@@ -54,7 +54,7 @@ install -Dm644 "$ROOT/packaging/bundle/README-离线使用.txt" "$PKG/usr/share/
 
 cat > "$META/debian/control" <<'CONTROL'
 Source: svedit
-Maintainer: linshi <imysl@126.com>
+Maintainer: Local Build <local@localhost.invalid>
 
 Package: svedit
 Architecture: any
@@ -91,10 +91,9 @@ cat > "$PKG/DEBIAN/control" <<CONTROL
 Package: svedit
 Version: $DEB_VERSION
 Architecture: $ARCH
-Maintainer: linshi <imysl@126.com>
+Maintainer: Local Build <local@localhost.invalid>
 Installed-Size: $INSTALLED_SIZE
 Depends: $DEPENDS
-Homepage: https://cnb.cool/linshi-2026/svedit
 Section: editors
 Priority: optional
 Description: Verilog/SystemVerilog/UVM editor for RTL design

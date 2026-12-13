@@ -316,7 +316,7 @@ private slots:
 				QVERIFY2(category != QChar::Other_PrivateUse
 					&& (category != QChar::Other_NotAssigned || assignedButOldQt5Unassigned),
 					qPrintable(QStringLiteral("第 %1 行含私有区/未赋码字符 U+%2")
-						.arg(lineNumber).arg(ch.unicode(), 4, 16, QLatin1Char('0'))));
+						.arg(lineNumber).arg(uint(ch.unicode()), 4, 16, QLatin1Char('0'))));
 			}
 		}
 	}

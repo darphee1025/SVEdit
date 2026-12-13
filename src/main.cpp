@@ -1,3 +1,6 @@
+#include <QMessageBox>
+#include <QTemporaryFile>
+#include "compat/StateDirectory.h"
 #include "app/ButtonFocusStyle.h"
 #include "app/MainWindow.h"
 #include "app/QtMessageFilter.h"
@@ -10,6 +13,32 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QFileInfo>
+#ifdef Q_OS_MACOS
+#include <QFileOpenEvent>
+class MacApplication final : public QApplication {
+public:
+	using QApplication::QApplication;
+	svedit::MainWindow *editor = nullptr;
+	QStringList pending;
+protected:
+	bool event(QEvent *event) override {
+		if (event->type() != QEvent::FileOpen)
+			return QApplication::event(event);
+		const QString path = static_cast<QFileOpenEvent *>(event)->file();
+		if (path.isEmpty())
+			return false;
+		if (!editor)
+			pending.append(path);
+		else {
+			editor->setStartupChooserEnabled(false);
+			editor->openPathOrWorkspace(path);
+			editor->raise();
+			editor->activateWindow();
+		}
+		return true;
+	}
+};
+#endif
 
 #include <cstdio>
 #include <QPixmap>
@@ -25,7 +54,21 @@ using svedit::ResourcePaths;
 int main(int argc, char *argv[]) {
 	// 供 AT-18 计时使用：进程起点；只有设置 SVEDIT_TIMING 时才输出，正常使用无额外开销。
 	const qint64 processStartMs = QDateTime::currentMSecsSinceEpoch();
+#ifdef Q_OS_MACOS
+	MacApplication application(argc, argv);
+#else
 	QApplication application(argc, argv);
+#endif
+#ifdef Q_OS_WIN
+	{
+		const QDir data(svedit::stateDirectoryOverride());
+		QTemporaryFile probe(data.filePath(QStringLiteral(".write-XXXXXX")));
+		if (!data.mkpath(".") || !probe.open()) {
+			QMessageBox::critical(nullptr, "SVEdit", QStringLiteral("无法写入 %1，请将软件解压到可写目录。").arg(data.path()));
+			return 1;
+		}
+	}
+#endif
 	// 必须在任何控件创建之前装：Qt6 + deepin chameleon 会把焦点圈画到按钮文字上，
 	// 圈要在应用样式这一层掐掉（见 app/ButtonFocusStyle.h）。Qt5 基线不动。
 	svedit::installButtonFocusRingSuppressStyle();
@@ -64,6 +107,10 @@ int main(int argc, char *argv[]) {
 	QString compareDirLeft;
 	QString compareDirRight;
 	QStringList positional;
+#ifdef Q_OS_MACOS
+	application.editor = &window;
+	positional.swap(application.pending);
+#endif
 	for (int i = 1; i < arguments.size(); ++i) {
 		const QString &argument = arguments.at(i);
 		if (argument == QStringLiteral("--builtin-pinyin")) {
@@ -124,7 +171,7 @@ int main(int argc, char *argv[]) {
 
 	// SVEDIT_SNAPSHOT=/path.png：到时抓取窗口，作为跨环境显示验收的证据文件。
 	if (qEnvironmentVariableIsSet("SVEDIT_SNAPSHOT")) {
-		const QString path = QString::fromLocal8Bit(qgetenv("SVEDIT_SNAPSHOT"));
+		const QString path = qEnvironmentVariable("SVEDIT_SNAPSHOT");
 		const int delay = qEnvironmentVariableIsSet("SVEDIT_SNAPSHOT_MS")
 			? qEnvironmentVariableIntValue("SVEDIT_SNAPSHOT_MS") : 1200;
 		QTimer::singleShot(delay > 0 ? delay : 1200, [&window, path] {

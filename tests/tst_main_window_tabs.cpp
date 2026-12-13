@@ -1338,12 +1338,12 @@ private slots:
 		QVERIFY2(about->text().contains(version), qPrintable(about->text()));
 	}
 
-	void aboutDialogShowsSponsorQrCodes() {
+	void aboutDialogShowsVersions() {
 		MainWindow window;
 		window.setRestoreOnStartup(false);
 		QAction *about = window.findChild<QAction *>(QStringLiteral("actionAbout"));
 		QVERIFY(about != nullptr);
-		QVERIFY2(about->text().contains(QStringLiteral("关于与赞助")),
+		QVERIFY2(about->text().contains(QStringLiteral("关于 SVEdit")),
 			qPrintable(about->text()));
 
 		about->trigger();
@@ -1351,63 +1351,12 @@ private slots:
 		QVERIFY(dialog != nullptr);
 		QVERIFY(dialog->isVisible());
 
-		for (const QString &name : {QStringLiteral("aboutXhsQr"),
-				QStringLiteral("aboutWechatQr")}) {
-			auto *image = dialog->findChild<QLabel *>(name);
-			QVERIFY2(image != nullptr, qPrintable(name));
-			QVERIFY2(image->property("imageLoaded").toBool(),
-				qPrintable(QStringLiteral("%1 未加载到二维码图片").arg(name)));
-		}
-		auto *xhsCaption = dialog->findChild<QLabel *>(QStringLiteral("aboutXhsCaption"));
-		auto *wechatCaption = dialog->findChild<QLabel *>(
-			QStringLiteral("aboutWechatCaption"));
-		QVERIFY(xhsCaption && xhsCaption->text() == QStringLiteral("小红书"));
-		QVERIFY(wechatCaption && wechatCaption->text() == QStringLiteral("微信赞赏"));
-		// 图片区与标题必须上下相接而不是互相覆盖（Qt5 字体度量下也要成立）。
-		for (const auto &pair : {
-				std::make_pair(QStringLiteral("aboutXhsQr"), QStringLiteral("aboutXhsCaption")),
-				std::make_pair(QStringLiteral("aboutWechatQr"),
-					QStringLiteral("aboutWechatCaption"))}) {
-			auto *image = dialog->findChild<QLabel *>(pair.first);
-			auto *caption = dialog->findChild<QLabel *>(pair.second);
-			QVERIFY(image && caption);
-			const QRect imageRect = image->geometry();
-			const QRect captionRect = caption->geometry();
-			QVERIFY2(captionRect.top() >= imageRect.bottom(),
-				qPrintable(QStringLiteral("%1/%2 重叠：image=%3,%4 %5x%6 caption=%7,%8")
-					.arg(pair.first, pair.second)
-					.arg(imageRect.x()).arg(imageRect.y())
-					.arg(imageRect.width()).arg(imageRect.height())
-					.arg(captionRect.x()).arg(captionRect.y())));
-		}
-		auto *repository = dialog->findChild<QLabel *>(QStringLiteral("aboutRepository"));
-		QVERIFY(repository != nullptr);
-		QVERIFY2(repository->text().contains(QStringLiteral("cnb.cool/linshi-2026/svedit")),
-			qPrintable(repository->text()));
-		// 卡片整体不能压到仓库地址与关闭按钮（无窗口管理器时窗口不会被最小尺寸撑大）。
-		auto *closeButton = dialog->findChild<QPushButton *>(
-			QStringLiteral("aboutCloseButton"));
-		QVERIFY(closeButton != nullptr);
-		for (const QString &cardName : {QStringLiteral("aboutXhsQrCard"),
-				QStringLiteral("aboutWechatQrCard")}) {
-			auto *card = dialog->findChild<QFrame *>(cardName);
-			QVERIFY2(card != nullptr, qPrintable(cardName));
-			const int cardBottom = card->mapTo(dialog, QPoint(0, card->height())).y();
-			const int repoTop = repository->mapTo(dialog, QPoint(0, 0)).y();
-			QVERIFY2(cardBottom <= repoTop,
-				qPrintable(QStringLiteral("%1 压住仓库地址：dialog=%2x%3 card=%4..%5 repo=%6..%7")
-					.arg(cardName)
-					.arg(dialog->width()).arg(dialog->height())
-					.arg(card->geometry().y()).arg(cardBottom)
-					.arg(repoTop).arg(repository->geometry().height())));
-		}
-		QVERIFY2(repository->mapTo(dialog, QPoint(0, repository->height())).y()
-				<= closeButton->mapTo(dialog, QPoint(0, 0)).y(),
-			qPrintable(QStringLiteral("仓库地址压住关闭按钮：repo=%1..%2 button=%3..%4")
-				.arg(repository->geometry().y())
-				.arg(repository->geometry().bottom())
-				.arg(closeButton->geometry().y())
-				.arg(closeButton->geometry().bottom())));
+		auto *title = dialog->findChild<QLabel *>(QStringLiteral("aboutTitle"));
+		auto *details = dialog->findChild<QLabel *>(QStringLiteral("aboutDescription"));
+		QVERIFY(title && title->text().contains(svedit::versionString()));
+		QVERIFY(details && details->text().contains(QString::fromLatin1(qVersion())));
+		QCOMPARE(dialog->findChildren<QLabel *>().size(), 2);
+		QVERIFY(dialog->findChild<QPushButton *>(QStringLiteral("aboutCloseButton")));
 
 		// 单实例：再次触发只提到最前，不堆叠第二个窗口。
 		about->trigger();

@@ -1289,10 +1289,10 @@ private slots:
 
 		// 本地 bash 的默认标题 `user@host: 路径`：本机去掉冗余的 user@host，远端保留 host。
 		QCOMPARE(GhosttyTerminalView::normalizedTitle(
-			QStringLiteral("shilin@%1: ~/rtl/top").arg(QSysInfo::machineHostName())),
+			QStringLiteral("demo@%1: ~/rtl/top").arg(QSysInfo::machineHostName())),
 			QStringLiteral("~/rtl/top"));
 		QCOMPARE(GhosttyTerminalView::normalizedTitle(
-			QStringLiteral("shilin@build01.invalid: ~/sim")),
+			QStringLiteral("demo@build01.invalid: ~/sim")),
 			QStringLiteral("build01.invalid: ~/sim"));
 		// 程序自己的标题（vim/make/tmux）不含 user@host，原样保留。
 		QCOMPARE(GhosttyTerminalView::normalizedTitle(
@@ -1552,6 +1552,8 @@ private slots:
 		QVERIFY(panel.running());
 		panel.startShell(second.path());
 		QVERIFY(panel.running());
+		// cd 的回显可能包含 /var 软链接，提示符也可能只显示末级目录。
+		panel.sendBytes(QByteArrayLiteral("pwd -P\n"));
 		const QString expected = QDir(second.path()).canonicalPath();
 		QTRY_VERIFY2(panel.plainText().contains(expected), qPrintable(panel.plainText()));
 		panel.stopShell();

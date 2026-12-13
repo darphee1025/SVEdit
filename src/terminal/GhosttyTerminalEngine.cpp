@@ -377,10 +377,10 @@ GhosttyTerminalEngine::Frame GhosttyTerminalEngine::frame()
 		return result;
 	}
 	while (ghostty_render_state_row_iterator_next(rowIter)) {
-		uint16_t y = 0;
+		int32_t y = 0;
 		ghostty_render_state_row_get(rowIter,
 			GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &y);
-		if (y >= rows)
+		if (y < 0 || y >= rows)
 			continue;
 		GhosttyRenderStateRowCells cells = m_cells;
 		if (ghostty_render_state_row_get(rowIter,

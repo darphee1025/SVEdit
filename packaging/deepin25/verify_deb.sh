@@ -42,8 +42,6 @@ for path in \
 	usr/lib/svedit/bin/svedit_pinyin_index \
 	usr/share/svedit/fonts/LXGWWenKaiMono-Medium.ttf \
 	usr/share/svedit/data/pinyin_full.tsv \
-	usr/share/svedit/images/xhs.png \
-	usr/share/svedit/images/wxzsm.png \
 	usr/share/svedit/usage-guide.html \
 	usr/share/svedit/licenses/INDEX.md \
 	usr/share/applications/svedit-qt6.desktop \

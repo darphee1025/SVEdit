@@ -5422,7 +5422,7 @@ void EditorView::applySnippet(const QString &snippetTemplate, int prefixStart, i
 				}
 				const QString name = raw.mid(i + 2, close - i - 2);
 				if (!name.isEmpty())
-					placeholders.append({expanded.size(), name});
+					placeholders.append({int(expanded.size()), name});
 				expanded += name;
 				i = close + 1;
 			} else {
@@ -6763,7 +6763,7 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 			QMenu *caseMenu = menu.addMenu(QStringLiteral("跳转到分支"));
 			QString selector = caseBlock.selector.simplified();
 			if (selector.size() > 40)
-				selector = selector.left(39) + QLatin1Char('…');
+				selector = selector.left(39) + QChar(0x2026);
 			QAction *caseHeader = caseMenu->addAction(QStringLiteral("case (%1)").arg(selector));
 			caseHeader->setEnabled(false);
 			caseMenu->addSeparator();

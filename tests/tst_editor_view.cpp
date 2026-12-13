@@ -749,7 +749,7 @@ private slots:
 		} guard;
 		qputenv("SVEDIT_SYSTEM_FONT_DIRS", dir.path().toLocal8Bit());
 		const QStringList files = svedit::SystemFonts::monoFontFiles();
-		QVERIFY2(files.contains(copied), qPrintable(files.join(QStringLiteral(", "))));
+		QVERIFY2(files.contains(QFileInfo(copied).canonicalFilePath()), qPrintable(files.join(QStringLiteral(", "))));
 		QVERIFY(!files.contains(dir.filePath(QStringLiteral("readme.txt"))));
 		const QStringList families = svedit::SystemFonts::registerMonoFonts();
 		QVERIFY2(families.contains(QStringLiteral("LXGW WenKai Mono"), Qt::CaseInsensitive),

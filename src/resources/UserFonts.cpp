@@ -1,3 +1,4 @@
+#include "compat/StateDirectory.h"
 #include "resources/UserFonts.h"
 
 #include <QDir>
@@ -25,6 +26,10 @@ bool isFontFile(const QFileInfo &info) {
 QString UserFonts::fontDirectory() {
 	const QString override = qEnvironmentVariable("SVEDIT_FONT_DIR").trimmed();
 	QString path = override;
+#ifdef Q_OS_WIN
+	if (path.isEmpty())
+		path = QDir(stateDirectoryOverride()).filePath(QStringLiteral("fonts"));
+#endif
 	if (path.isEmpty()) {
 		const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
 		path = QDir(data).filePath(QStringLiteral("svedit/fonts"));

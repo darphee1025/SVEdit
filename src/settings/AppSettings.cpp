@@ -1,3 +1,4 @@
+#include "compat/StateDirectory.h"
 #include "settings/AppSettings.h"
 
 #include "editor/Language.h"
@@ -716,7 +717,7 @@ bool AppSettings::operator==(const AppSettings &other) const {
 }
 
 QString SettingsStore::defaultPath() {
-	const QString stateDir = qEnvironmentVariable("SVEDIT_STATE_DIR");
+	const QString stateDir = stateDirectoryOverride();
 	if (!stateDir.isEmpty())
 		return QDir(stateDir).filePath(QStringLiteral("settings.json"));
 	const QString config = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);

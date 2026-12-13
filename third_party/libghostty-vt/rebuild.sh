@@ -7,7 +7,14 @@ set -eu
 VERSION=1.0.1
 ROOT=$(cd "$(dirname "$0")" && pwd)
 ZIG=${ZIG:?需要设置 ZIG=/path/to/zig（0.17.x）}
+target=x86_64-linux-gnu.2.17
+if [ "$(uname -s)" = Darwin ]; then
+    target=native
+    ROOT="$ROOT/../../build-ghostty-macos"
+    mkdir -p "$ROOT"
+fi
 WORK=$(mktemp -d)
+WORK=$(cd "$WORK" && pwd -P)
 trap 'rm -rf "$WORK"' EXIT
 
 SRC_SHA=333dfce97641ef9b536bb9e08907ad86abaaada50e8f7417b70d9284adef37aa
@@ -33,12 +40,11 @@ tar -C "$WORK" -xzf "$WORK/libghostty-vt-$VERSION-deps.tar.gz"
         --prefix "$WORK/install" \
         --system "$WORK/libghostty-vt-$VERSION-deps" \
         -Doptimize=ReleaseFast -Dcpu=baseline -Dstrip=true \
-        -Dtarget=x86_64-linux-gnu.2.17
+        -Dtarget="$target"
 )
 
-rm -rf "$ROOT/include" "$ROOT/lib"
+mkdir -p "$ROOT/include" "$ROOT/lib"
 cp -r "$WORK/install/include/ghostty" "$ROOT/include/"
-mkdir -p "$ROOT/lib"
 cp "$WORK/install/lib/libghostty-vt.a" "$ROOT/lib/"
 cp "$WORK/libghostty-vt-$VERSION/LICENSE" "$ROOT/LICENSE"
 echo "done: $ROOT/lib/libghostty-vt.a"
