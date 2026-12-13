@@ -117,6 +117,8 @@ public:
 	bool repairAndSave(const QVector<EncodingRepairEdit> &edits, const QString &backupPath,
 		QString *error, bool force = false, QString *warning = nullptr);
 
+	static bool binaryPreviewPath(const QString &path);
+	bool binaryPreview() const { return binaryPreviewPath(m_filePath); }
 	void setFilePath(const QString &path) { m_filePath = path; }
 	QString filePath() const { return m_filePath; }
 

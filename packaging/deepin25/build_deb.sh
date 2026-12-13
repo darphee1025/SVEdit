@@ -37,6 +37,7 @@ mkdir -p "$PKG/DEBIAN" "$PKG/usr/lib/svedit/bin" "$PKG/usr/bin" \
 	"$PKG/usr/share/applications" "$PKG/usr/share/doc/svedit" "$META/debian"
 
 install -Dm755 "$BUILD/bin/svedit" "$PKG/usr/lib/svedit/bin/svedit"
+install -Dm644 "$BUILD/bin/libpdfium.so" "$PKG/usr/lib/svedit/bin/libpdfium.so"
 install -Dm755 "$BUILD/bin/svedit_pinyin_index" "$PKG/usr/lib/svedit/bin/svedit_pinyin_index"
 patchelf --remove-rpath "$PKG/usr/lib/svedit/bin/svedit" "$PKG/usr/lib/svedit/bin/svedit_pinyin_index"
 cp -a "$BUNDLE/share/svedit" "$PKG/usr/share/svedit"

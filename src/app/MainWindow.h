@@ -72,6 +72,7 @@ class QTabWidget;
 class QToolButton;
 
 namespace svedit {
+class MarkdownEditor;
 
 namespace clipboard {
 class ClipboardHistory;
@@ -774,6 +775,11 @@ private:
 	/// 只清理 ownerToken 属于本实例的记录，不误删其他运行实例或未确认的旧快照。
 	void discardSnapshotFor(int index);
 
+	void syncMarkdownEditor();
+	QPointer<MarkdownEditor> m_markdownEditor;
+	void syncMediaPreview(EditorView *editor, const QByteArray &raw);
+	QAction *m_svgAction = nullptr;
+	QAction *m_markdownAction = nullptr;
 	QSplitter *m_editorSplit = nullptr;
 	QVector<DetachedEditorWindow *> m_detachedWindows; ///< 独立编辑窗口（标签已搬出主分栏）
 	QTabWidget *m_tabs = nullptr;          ///< 主标签栏

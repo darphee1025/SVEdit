@@ -5,7 +5,7 @@ $old = @{}
 try {
     Expand-Archive -LiteralPath $Zip -DestinationPath $dir
     $app = "$dir/SVEdit"
-    foreach ($file in 'SVEdit.exe','platforms/qwindows.dll','resources/usage-guide.html','resources/data/pinyin_full.index','resources/elk/elk.bundled.js') {
+    foreach ($file in 'SVEdit.exe','pdfium.dll','platforms/qwindows.dll','resources/usage-guide.html','resources/data/pinyin_full.index','resources/elk/elk.bundled.js') {
         if (!(Test-Path "$app/$file")) { throw "Missing $file" }
     }
     if (Test-Path "$app/data") { throw 'User state found in archive' }

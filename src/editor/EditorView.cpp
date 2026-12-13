@@ -1861,6 +1861,22 @@ void EditorView::applyTheme() {
 		send(SCI_STYLESETBACK, kPortKeywordStyle, styleColour(c.background));
 		send(SCI_STYLESETBOLD, kPortKeywordStyle, 1);
 		send(SCI_STYLESETITALIC, kPortKeywordStyle, 0);
+	} else if (m_languageKey == QLatin1String("markdown")) {
+		for (int i = SCE_MARKDOWN_HEADER1; i <= SCE_MARKDOWN_HEADER6; ++i) {
+			send(SCI_STYLESETFORE, i, styleColour(c.keyword));
+			send(SCI_STYLESETBOLD, i, 1);
+		}
+		applyStyles({
+			{ SCE_MARKDOWN_STRONG1, c.foreground, true, false },
+			{ SCE_MARKDOWN_STRONG2, c.foreground, true, false },
+			{ SCE_MARKDOWN_EM1, c.foreground, false, true },
+			{ SCE_MARKDOWN_EM2, c.foreground, false, true },
+			{ SCE_MARKDOWN_LINK, c.keyword2, false, false },
+			{ SCE_MARKDOWN_BLOCKQUOTE, c.comment, false, true },
+			{ SCE_MARKDOWN_CODE, c.string, false, false },
+			{ SCE_MARKDOWN_CODE2, c.string, false, false },
+			{ SCE_MARKDOWN_CODEBK, c.string, false, false },
+		});
 	} else if (m_languageKey == QLatin1String("python")) {
 		applyStyles({
 			{ SCE_P_DEFAULT, c.foreground, false, false },

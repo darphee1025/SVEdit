@@ -73,6 +73,7 @@ public:
 	/// 测试与键盘操作用：激活当前项。目录不触发 fileActivated。
 	void activateCurrent();
 	/// 在树中定位并展开到指定文件；成功返回 true。
+	void revealDocument(const QString &path);
 	bool selectPath(const QString &path);
 	/// 供测试/状态查询：当前选中的文件或目录路径。
 	QString selectedPath() const { return currentTargetPath(); }

@@ -1,0 +1,56 @@
+#pragma once
+
+#include <QWidget>
+#include <QVector>
+
+class QAction;
+class QTabWidget;
+class QTreeWidget;
+class QTreeWidgetItem;
+class QLabel;
+class QTextEdit;
+class QTimer;
+
+namespace svedit {
+class EditorView;
+
+// The Scintilla buffer owns undo, dirty state and disk I/O in both modes.
+class MarkdownEditor final : public QWidget {
+	Q_OBJECT
+public:
+	void setOpenFiles(const QStringList &files);
+	void jumpTo(const QString &fragment);
+signals:
+	void openDocument(const QString &file, const QString &fragment);
+public:
+	MarkdownEditor(EditorView *editor, QAction *mode);
+	void refresh(const QString &theme);
+	void focusText();
+	bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+	void mapSource();
+	bool range(int from, int to, int &start, int &end) const;
+	void changed(int pos, int removed, int added);
+	bool replace(int start, int end, const QString &text);
+	void format(const QString &marker);
+	void rejectEdit();
+	EditorView *m_editor;
+	QTabWidget *m_navigation;
+	QTreeWidget *m_files;
+	QStringList m_paths;
+	QPoint m_pressPos;
+	QTreeWidget *m_outline;
+	QVector<QTreeWidgetItem *> m_items;
+	QString m_searchable, m_pressed;
+	void follow(const QString &href);
+	void insertMarkup(const QString &kind);
+	QString displaySource();
+	QTextEdit *m_reader;
+	QLabel *m_notice;
+	QTimer *m_refresh;
+	QString m_source, m_rendered, m_theme;
+	QVector<int> m_offsets;
+	bool m_busy = false;
+};
+}

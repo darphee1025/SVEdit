@@ -10,7 +10,8 @@ cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DSVEDIT_QT_MAJOR=6 -DCMAKE_PREFIX_PATH="$qt"
 cmake --build "$build" --target svedit -j8
 
-mkdir -p dist
+out=${OUTPUT_DIR:-dist}
+mkdir -p "$out"
 stage=$(mktemp -d "$build/mac.XXXXXX")
 app="$stage/SVEdit.app"
 ditto "$build/bin/SVEdit.app" "$app"
@@ -30,12 +31,13 @@ cp "$build/resources/usage-guide.html" "$res/"
     }
     print pack("a4N", "icns", 8 + length($body)), $body;
 ' > "$res/SVEdit.icns"
-plutil -insert CFBundleDocumentTypes -json '[{"CFBundleTypeName":"HDL source","CFBundleTypeRole":"Editor","LSHandlerRank":"Alternate","CFBundleTypeExtensions":["v","vh","sv","svh"]}]' "$app/Contents/Info.plist"
+plutil -insert CFBundleDocumentTypes -json '[{"CFBundleTypeName":"HDL source","CFBundleTypeRole":"Editor","LSHandlerRank":"Alternate","CFBundleTypeExtensions":["v","vh","sv","svh"]},{"CFBundleTypeName":"PDF and images","CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","CFBundleTypeExtensions":["pdf","png","svg"]}]' "$app/Contents/Info.plist"
 "$qt/bin/macdeployqt" "$app" -no-strip -always-overwrite
+test -f "$app/Contents/Frameworks/libpdfium.dylib"
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
-if [[ -e dist/SVEdit.app ]]; then
-    mv dist/SVEdit.app "$stage/previous.app"
+if [[ -e "$out/SVEdit.app" ]]; then
+    mv "$out/SVEdit.app" "$stage/previous.app"
 fi
-mv "$app" dist/SVEdit.app
-echo "Built $PWD/dist/SVEdit.app"
+mv "$app" "$out/SVEdit.app"
+echo "Built $out/SVEdit.app"

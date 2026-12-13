@@ -7,25 +7,24 @@ SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代�
 
 本仓库基于 [linshi-2026/svedit](https://cnb.cool/linshi-2026/svedit) 的 v261213.0，保留上游提交历史。感谢原作者 shilin、linshi 及各位贡献者。本分支的 SVEdit 主程序采用 [MIT 许可证](LICENSE)。第三方代码、字体、词库与运行库沿用各自许可证，见[组件清单](packaging/bundle/LICENSES-INDEX.md)。
 
-[下载五个版本并查看校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261213.0)
+[下载 v261213.1 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261213.1) · [查看本次更新和截图](docs/releases/v261213.1/README.md)
 
-| 平台 | 下载格式 | 说明 |
+| 平台 | 下载文件 | 使用方式 |
 |---|---|---|
-| Windows x64 | ZIP | 开发预览版，解压后运行 SVEdit.exe，使用独立终端 |
-| macOS Apple Silicon | DMG 或 ZIP | 本地签名，未公证 |
-| CentOS 7.9 / Rocky 8.10 x64 | tar.gz | 上游原版，含 Qt5 |
-| deepin 25 x64 | tar.gz | 上游原版，含 Qt6 |
+| macOS Apple Silicon | [SVEdit-v261213.1-macOS-arm64.zip](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-v261213.1-macOS-arm64.zip) | 解压后打开 SVEdit.app。本地签名，未公证 |
+| Linux x86_64，CentOS 7.9 基线 | [svedit-centos7-v261213.1.tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-centos7-v261213.1.tar.gz) | 解压后运行目录中的 `./svedit`，自带 Qt 5.15 |
 
-跨平台源码请使用 main 分支或 Release 附件 SVEdit-cross-platform-source.tar.gz。GitHub 自动生成的 Source code 对应上游 Linux 标签。Linux 包保留上游版本的界面和资源。
+本次 GitHub 发布提供以上两个平台的二进制包和[对应源码](https://github.com/darphee1025/SVEdit/tree/v261213.1)。Windows x64 和 deepin 25 的[上一版安装包](https://github.com/darphee1025/SVEdit/releases/tag/v261213.0)不含本次更新。
 
-## 主要功能
+## v261213.1 新增文档阅读和编辑
 
-- **Linux 免安装包**：CentOS 7.9 / Rocky 8.10 与 deepin 25 各自提供包含依赖的目录包，解压即运行；deepin 25 另提供使用系统 Qt 的 DEB。
-- **双 Qt 基线**：Qt 5.15 基线覆盖 CentOS 7.9 与 Rocky 8.10；deepin 25 使用 Qt 6 构建。
-- **为 HDL 阅读而做**：词法高亮、语义配色、模块层次、大纲、代码地图、F3 跳转与类型感知补全。
-- **工程导航**：`.svedit-project` / `.f` 文件列表、UVM 静态层次（成员可切「仅本类 / 加用户父类 / 全部」三档，列可调可隐藏、父类来源分色）、驱动/负载追踪与只读模块图。
-- **本地工作流**：整个项目搜索、任务/问题/Lint、文件对比（可忽略空白与注释）、文件夹对比、Perforce、终端与可选外部 gvim；左栏与底栏可分别隐藏，保留页面和运行状态。
-- **双平台验证**：Qt6 宿主与 Qt5/CentOS 7 基线分别构建和测试；真机桌面验收仍按验收指南执行。
+把数据手册拖到 RTL 标签旁边，查找寄存器名、复制位域描述，或对照架构图阅读代码。重新生成的图纸会随磁盘检查刷新。
+
+- **PDF** 支持书签目录、跳页、全文查找、文字选择与复制。恢复会话时回到上次阅读的页码。
+- **SVG 和 PNG** 支持缩放、平移和适应窗口。SVG 可以在图形与源码之间切换，直接预览未保存的修改。[阅读操作指南](docs/使用指南/45-文档与图片预览.md)
+- **Markdown** 支持排版编辑、标题大纲、表格、寄存器卡片和 RTL 代码高亮。本地 PDF、SVG、PNG 链接可在新标签中打开。[Markdown 操作指南](docs/使用指南/44-Markdown.md)
+
+![在 SVEdit 中阅读 PDF 数据手册](docs/releases/v261213.1/pdf.png)
 
 ## macOS 本机构建
 
@@ -66,7 +65,7 @@ open dist/SVEdit.app
 
 ## 运行
 
-每次发布 tag 会自动产出三类文件及各自 `.sha256`：
+下表列出 Linux 打包脚本支持的格式。当前 GitHub 版本提供的文件见[下载与源码](#下载与源码)。
 
 | 系统 | 下载文件 | 依赖方式 |
 |---|---|---|
@@ -96,7 +95,7 @@ svedit
 ## 从源码构建
 
 依赖 CMake ≥ 3.22、C++17、Qt 5.15 或 Qt 6（Widgets/Test）与 X11 开发库。Scintilla、Lexilla、
-字体和词库已随仓库提供。
+字体和词库已随仓库提供。PDFium 原生库和 LunaSVG 源码由 CMake 从仓库内的[离线依赖](third_party/reader/SOURCES.md)提取，无需安装 Python。
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSVEDIT_QT_MAJOR=6

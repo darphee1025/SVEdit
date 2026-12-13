@@ -23,6 +23,7 @@ try {
         Copy-Item "resources/$item" "$app/resources" -Recurse
     }
     Copy-Item "$Build/resources/usage-guide.html" "$app/resources"
+    Copy-Item "$Build/bin/pdfium.dll" $app
     Copy-Item "$Build/resources/data/pinyin_full.index" "$app/resources/data"
     foreach ($name in 'lexilla','scintilla') {
         Copy-Item "third_party/$name/License.txt" "$app/resources/licenses/$name.txt"

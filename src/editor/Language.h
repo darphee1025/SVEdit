@@ -22,6 +22,7 @@ enum class Id {
 	DumpStruct,
 	ProjectConfig,
 	FileList,
+	Markdown,
 };
 
 struct Language {

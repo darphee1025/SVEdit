@@ -39,6 +39,7 @@ for path in \
 	usr/bin/svedit \
 	usr/lib/svedit/svedit \
 	usr/lib/svedit/bin/svedit \
+	usr/lib/svedit/bin/libpdfium.so \
 	usr/lib/svedit/bin/svedit_pinyin_index \
 	usr/share/svedit/fonts/LXGWWenKaiMono-Medium.ttf \
 	usr/share/svedit/data/pinyin_full.tsv \

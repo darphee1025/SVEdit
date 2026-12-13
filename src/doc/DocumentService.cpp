@@ -46,6 +46,10 @@ DocumentService::DocumentService(QObject *parent)
 	: QObject(parent) {
 }
 
+bool DocumentService::binaryPreviewPath(const QString &path) {
+	return path.endsWith(".pdf", Qt::CaseInsensitive) || path.endsWith(".png", Qt::CaseInsensitive);
+}
+
 void DocumentService::setDirty(bool dirty) {
 	if (m_dirty == dirty)
 		return;
@@ -165,6 +169,11 @@ PreparedLoad DocumentService::prepareLoad(const QString &path,
 
 	report.bytes = raw.size();
 	report.fileEmpty = raw.isEmpty();
+	// Media tabs share disk baselines and session paths, never a text buffer.
+	if (binaryPreviewPath(path)) {
+		report.ok = true;
+		return out;
+	}
 
 	QByteArray body = raw;
 	if (body.startsWith("\xEF\xBB\xBF")) {
@@ -292,6 +301,11 @@ bool DocumentService::save(const QString &path, const QString &text, QString *er
 	QString *warning) {
 	if (warning)
 		warning->clear();
+	if (binaryPreview() || binaryPreviewPath(path)) {
+		if (error)
+			*error = QStringLiteral("不能将文本写入 PDF 或 PNG 文件");
+		return false;
+	}
 	if (!mayOverwrite(path)) {
 		if (error)
 			*error = QStringLiteral("该文件上次未能按 UTF-8 可靠解码，已禁止覆写；请先用“修复编码问题…”处理: %1").arg(path);

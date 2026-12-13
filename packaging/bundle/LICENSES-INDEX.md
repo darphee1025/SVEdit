@@ -14,6 +14,8 @@
 | 拼音词库（词条） | — | MIT | `phrase-pinyin-data-MIT.txt` | <https://github.com/mozillazg/phrase-pinyin-data> |
 | 拼音词库（单字读音） | — | MIT | `pinyin-data-MIT.txt` | <https://github.com/mozillazg/pinyin-data> |
 | 拼音词库（词频） | — | MIT | `jieba-MIT.txt` | <https://github.com/fxsjy/jieba> |
+| PDFium | 151.0.7891.0 | BSD 及各组件许可证 | `reader/BUILD_LICENSES/` | 从 pypdfium2 5.10.1 提取的原生动态库，未启用 V8/XFA |
+| LunaSVG / PlutoVG | 3.5.0 / 1.3.1 | MIT、FreeType License | `reader/lunasvg.txt`、`reader/plutovg.txt`、`reader/FTL.TXT` | 静态链接，关闭外部图片读取 |
 | QuickJS | 2025-04-26 | MIT | `quickjs-MIT.txt` | <https://bellard.org/quickjs/>；模块图 ELK 布局引擎的宿主解释器，静态链接进主程序；源码随仓库 `third_party/quickjs/`，本地修改见 `PATCHES.md` |
 | libghostty-vt | 1.0.1 | MIT | `libghostty-vt-MIT.txt` | <https://lib.ghostty.org/>；完整终端后端（输出坞“终端后端”可选），静态链接进主程序；版本/源码 tarball 哈希/构建参数见 `third_party/libghostty-vt/README.md` |
 | elkjs（Eclipse Layout Kernel 的 GWT 转译） | 0.12.1 | EPL-2.0 | `elkjs-EPL-2.0.txt` | <https://github.com/kieler/elkjs>；随包脚本 `elk/elk.bundled.js`，未修改；上游源码 <https://github.com/eclipse/elk> |

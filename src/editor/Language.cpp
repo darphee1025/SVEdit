@@ -24,6 +24,7 @@ const QVector<Language> &languages() {
 		{Id::ProjectConfig, QStringLiteral("svedit-project"),
 			QStringLiteral("SVEdit 项目配置"), QString()},
 		{Id::FileList, QStringLiteral("filelist"), QStringLiteral("文件列表"), QString()},
+		{Id::Markdown, QStringLiteral("markdown"), QStringLiteral("Markdown"), QStringLiteral("markdown")},
 	};
 	return value;
 }
@@ -104,6 +105,9 @@ QMap<QString, QString> defaultSuffixMap() {
 		{QStringLiteral(".csh"), QStringLiteral("shell")},
 		{QStringLiteral(".cshrc"), QStringLiteral("shell")},
 		{QStringLiteral(".tcsh"), QStringLiteral("shell")},
+		{QStringLiteral(".md"), QStringLiteral("markdown")},
+		{QStringLiteral(".markdown"), QStringLiteral("markdown")},
+		{QStringLiteral(".mdown"), QStringLiteral("markdown")},
 		{QStringLiteral(".yaml"), QStringLiteral("yaml")},
 		{QStringLiteral(".yml"), QStringLiteral("yaml")},
 		{QStringLiteral(".log"), QStringLiteral("log")},

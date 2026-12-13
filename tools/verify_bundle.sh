@@ -20,7 +20,7 @@ ok()  { printf '  [OK]   %s\n' "$*"; PASS=$((PASS+1)); }
 bad() { printf '  [失败] %s\n' "$*"; FAIL=$((FAIL+1)); }
 
 echo "== 1. 结构 =="
-for f in "bin/svedit" "bin/svedit_pinyin_index" "svedit" "plugins/platforms/libqxcb.so" "bin/qt.conf"; do
+for f in "bin/svedit" "bin/libpdfium.so" "bin/svedit_pinyin_index" "svedit" "plugins/platforms/libqxcb.so" "bin/qt.conf"; do
 	[ -e "$BUNDLE/$f" ] && ok "存在 $f" || bad "缺少 $f"
 done
 [ -x "$BUNDLE/svedit" ] && ok "启动入口可执行" || bad "启动入口不可执行（会失去键盘路径保护）"
@@ -265,7 +265,7 @@ for runtime in libstdc++.so.6 libgcc_s.so.1; do
 done
 
 if [ -x "$ROOT/tools/check_glibc.sh" ]; then
-	if "$ROOT/tools/check_glibc.sh" "$BASELINE" "$BUNDLE/bin/svedit" "$BUNDLE/bin/svedit_pinyin_index" >/tmp/svedit_verify_glibc.log 2>&1; then
+	if "$ROOT/tools/check_glibc.sh" "$BASELINE" "$BUNDLE/bin/svedit" "$BUNDLE/bin/svedit_pinyin_index" "$BUNDLE/bin/libpdfium.so" >/tmp/svedit_verify_glibc.log 2>&1; then
 		ok "glibc 闸门（$BASELINE）通过"
 	else
 		bad "glibc 闸门（$BASELINE）不通过："; tail -3 /tmp/svedit_verify_glibc.log | sed 's/^/         /'

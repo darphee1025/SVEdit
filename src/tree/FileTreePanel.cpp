@@ -3409,6 +3409,13 @@ bool FileTreePanel::pasteFromClipboard(const QString &targetDirectory, QString *
 	return true;
 }
 
+void FileTreePanel::revealDocument(const QString &path) {
+	if (m_iconMode || m_trashMode || m_externalMode || m_view->model() != m_filterProxy
+		|| (m_quickFilter && !m_quickFilter->text().isEmpty()) || path.isEmpty())
+		return;
+	selectPath(path);
+}
+
 bool FileTreePanel::selectPath(const QString &path) {
 	if (m_root.isEmpty() || !isInsideRoot(m_root, path))
 		return false;

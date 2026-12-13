@@ -52,6 +52,7 @@ LIB_ABS="$OUT_ABS/lib"
 
 # 1) 可执行文件与资源
 cp -a "$EXE" "$BIN/svedit"
+cp -a "$BUILD/bin/libpdfium.so" "$BIN/"
 GENERATOR="$BUILD/bin/svedit_pinyin_index"
 [ -x "$GENERATOR" ] || { echo "找不到拼音索引生成器 $GENERATOR（先完整构建）"; exit 2; }
 cp -a "$GENERATOR" "$BIN/svedit_pinyin_index"

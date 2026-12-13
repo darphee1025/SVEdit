@@ -15,7 +15,7 @@ private slots:
 			QStringLiteral("systemverilog"), QStringLiteral("uvm"), QStringLiteral("python"),
 			QStringLiteral("tcl"), QStringLiteral("shell"), QStringLiteral("yaml"),
 			QStringLiteral("log"), QStringLiteral("dumpstruct"),
-			QStringLiteral("svedit-project"), QStringLiteral("filelist") };
+			QStringLiteral("svedit-project"), QStringLiteral("filelist"), QStringLiteral("markdown") };
 		QStringList keys;
 		for (const lang::Language &language : lang::languages())
 			keys << language.key;

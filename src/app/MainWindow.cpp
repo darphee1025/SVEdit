@@ -1,3 +1,5 @@
+#include "app/MarkdownEditor.h"
+#include "app/MediaPreview.h"
 #include "compat/StateDirectory.h"
 #include "app/MainWindow.h"
 #include "app/EditorTabBar.h"
@@ -1009,7 +1011,12 @@ void MainWindow::createActions() {
 	connect(m_actUndo, &QAction::triggered, this, [this] {
 		if (EditorView *editor = currentEditor()) {
 			editor->send(SCI_UNDO);
-			editor->setFocus();
+			if (m_markdownEditor) {
+				m_markdownEditor->refresh(m_settings.theme);
+				m_markdownEditor->focusText();
+			} else {
+				editor->setFocus();
+			}
 			updateEditActions();
 		}
 	});
@@ -1022,7 +1029,12 @@ void MainWindow::createActions() {
 	connect(m_actRedo, &QAction::triggered, this, [this] {
 		if (EditorView *editor = currentEditor()) {
 			editor->send(SCI_REDO);
-			editor->setFocus();
+			if (m_markdownEditor) {
+				m_markdownEditor->refresh(m_settings.theme);
+				m_markdownEditor->focusText();
+			} else {
+				editor->setFocus();
+			}
 			updateEditActions();
 		}
 	});
@@ -1237,6 +1249,11 @@ void MainWindow::createActions() {
 	m_actFind = new QAction(QStringLiteral("查找…"), this);
 	m_actFind->setShortcut(QKeySequence::Find);
 	connect(m_actFind, &QAction::triggered, this, [this] {
+		if (auto *editor = currentEditor()) {
+			auto *view = editor->findChild<MediaPreview *>();
+			if (view && !view->isHidden() && view->focusSearch())
+				return;
+		}
 		m_searchPanel->setCurrentTab(0);
 		showSearchPanel();
 		m_searchPanel->focusSearchField();
@@ -1614,6 +1631,21 @@ void MainWindow::createMenus() {
 	if (m_issuesDock)
 		viewMenu->addAction(m_issuesDock->toggleViewAction());
 	viewMenu->addSeparator();
+	m_svgAction = viewMenu->addAction(QStringLiteral("SVG 预览 / 源码"));
+	m_svgAction->setObjectName("svgMode");
+	m_svgAction->setVisible(false);
+	connect(m_svgAction, &QAction::triggered, this, [this] {
+		if (auto *editor = currentEditor()) {
+			if (auto *view = editor->findChild<MediaPreview *>())
+				view->toggleSource();
+		}
+	});
+	m_markdownAction = viewMenu->addAction(QStringLiteral("Markdown 排版编辑"));
+	m_markdownAction->setObjectName(QStringLiteral("markdownMode"));
+	m_markdownAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+M")));
+	m_markdownAction->setCheckable(true);
+	m_markdownAction->setChecked(true);
+	connect(m_markdownAction, &QAction::toggled, this, &MainWindow::updateTitle);
 	m_languageMenu = viewMenu->addMenu(QStringLiteral("语言模式(&L)"));
 	m_languageMenu->setToolTip(QStringLiteral("仅对当前标签临时生效；默认按文件后缀自动识别"));
 	connect(m_languageMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildLanguageMenu);
@@ -2041,6 +2073,9 @@ void MainWindow::createToolBar() {
 	add(m_actSave, "document-save");
 	add(m_actUndo, "edit-undo");
 	add(m_actRedo, "edit-redo");
+	m_markdownAction->setIconText(QStringLiteral("排版"));
+	m_toolBar->addAction(m_markdownAction);
+	m_markdownAction->setVisible(false);
 	m_toolBar->addSeparator();
 	add(m_actHistoryBack, "go-previous");
 	add(m_actHistoryForward, "go-next");
@@ -2735,11 +2770,13 @@ void MainWindow::wireInput() {
 void MainWindow::wireEditor(EditorView *editor, DocumentService *document) {
 	editor->setInputController(&m_input);
 	editor->setFilePath(document->filePath());
-	if (document->isLossy())
+	if (document->binaryPreview() || document->isLossy())
 		editor->setWriteProtected(true);
 	else if (!document->filePath().isEmpty())
 		editor->setWriteProtected(p4::isReadOnly(document->filePath()));
 	editor->setWriteUnlockHandler([this, editor, document]() -> bool {
+		if (document && document->binaryPreview())
+			return false;
 		if (document && document->isLossy()) {
 			// 编码坏字节不能用“强制可写”绕过；必须先修复，修复后会重新加载并解除保护。
 			openEncodingRepairForDocument(document);
@@ -3969,6 +4006,8 @@ void MainWindow::requestCloseDetached(DetachedEditorWindow *win) {
 QString MainWindow::encodingSummary(DocumentService *document) const {
 	if (!document)
 		return QStringLiteral("UTF-8 · LF");
+	if (document->binaryPreview())
+		return QStringLiteral("只读预览");
 	const LoadReport &report = document->lastLoad();
 	const QString eol = report.lineEnding == LineEnding::CrLf ? QStringLiteral("CRLF")
 		: (report.lineEnding == LineEnding::Cr ? QStringLiteral("CR") : QStringLiteral("LF"));
@@ -3985,6 +4024,8 @@ QString MainWindow::languageSummaryForEditor(EditorView *editor) const {
 	const int index = indexOfEditor(editor);
 	if (index < 0)
 		return QString();
+	if (editor->findChild<MediaPreview *>())
+		return QFileInfo(editor->filePath()).suffix().toUpper();
 	const QString key = effectiveLanguageKey(index);
 	QString text = lang::languageTitle(key);
 	if (index < m_tabList.size()) {
@@ -4474,6 +4515,8 @@ bool MainWindow::closeTab(int index, bool *cancelled) {
 }
 
 bool MainWindow::saveDocumentAs(DocumentService &document, EditorView *editor) {
+	if (document.binaryPreview())
+		return false;
 	if (document.isLossy()) {
 		openEncodingRepairForDocument(&document);
 		return false;
@@ -4495,7 +4538,7 @@ bool MainWindow::saveDocumentAsPath(DocumentService &document, const QString &pa
 
 bool MainWindow::saveDocumentToPath(DocumentService &document, EditorView *editor,
 	const QString &path) {
-	if (path.isEmpty())
+	if (path.isEmpty() || document.binaryPreview())
 		return false;
 	if (document.isLossy()) {
 		// 只读视图里的 U+FFFD 不是原文件内容，不能另存成新文件。
@@ -4509,6 +4552,7 @@ bool MainWindow::saveDocumentToPath(DocumentService &document, EditorView *edito
 		return false;
 	}
 	editor->setFilePath(document.filePath());
+	syncMediaPreview(editor, {});
 	editor->send(SCI_SETSAVEPOINT);
 	document.markClean();
 	if (!document.filePath().isEmpty())
@@ -4580,7 +4624,8 @@ bool MainWindow::reloadDocumentFromDisk(int index, bool refreshProjectContext) {
 	const int caret = static_cast<int>(tab.editor->send(SCI_GETCURRENTPOS));
 	const int firstLine = static_cast<int>(tab.editor->send(SCI_GETFIRSTVISIBLELINE));
 	QString text;
-	const LoadReport report = tab.document->load(path, &text, true);
+	const auto prepared = DocumentService::prepareLoad(path, true);
+	const LoadReport report = tab.document->applyLoad(prepared, &text);
 	if (!report.ok) {
 		onNotice(QStringLiteral("重新加载失败：%1").arg(report.error));
 		return false;
@@ -4588,6 +4633,7 @@ bool MainWindow::reloadDocumentFromDisk(int index, bool refreshProjectContext) {
 
 	m_analysisIndexStaleFiles.insert(QFileInfo(path).absoluteFilePath());
 	tab.editor->setDocumentText(text);
+	syncMediaPreview(tab.editor, prepared.raw);
 	refreshAutoLanguage(index);
 	if (report.lossy) {
 		tab.editor->setWriteProtected(true);
@@ -4777,6 +4823,7 @@ bool MainWindow::openPathPrepared(const QString &target, const PreparedLoad &pre
 	}
 
 	m_tabList[index].editor->setDocumentText(text);
+	syncMediaPreview(m_tabList[index].editor, prepared.raw);
 	refreshAutoLanguage(index);
 	m_tabList[index].document->markClean();
 	recordRecentFile(target);
@@ -4818,11 +4865,15 @@ bool MainWindow::openPathPrepared(const QString &target, const PreparedLoad &pre
 	const QString eolName = report.lineEnding == LineEnding::CrLf
 		? QStringLiteral("CRLF")
 		: (report.lineEnding == LineEnding::Cr ? QStringLiteral("CR") : QStringLiteral("LF"));
-	onNotice(QStringLiteral("已打开 %1（%2 字节，UTF-8%3，%4）")
-		.arg(QFileInfo(target).fileName())
-		.arg(report.bytes)
-		.arg(report.hadBom ? QStringLiteral("+BOM") : QString())
-		.arg(eolName));
+	if (DocumentService::binaryPreviewPath(target)) {
+		onNotice(QStringLiteral("已打开 %1（%2 字节）").arg(QFileInfo(target).fileName()).arg(report.bytes));
+	} else {
+		onNotice(QStringLiteral("已打开 %1（%2 字节，UTF-8%3，%4）")
+			.arg(QFileInfo(target).fileName())
+			.arg(report.bytes)
+			.arg(report.hadBom ? QStringLiteral("+BOM") : QString())
+			.arg(eolName));
+	}
 	updateTitle();
 	updateStatusBar();
 	return true;
@@ -8932,6 +8983,8 @@ void MainWindow::applyLanguageForTab(int index) {
 	QString error;
 	if (!editor->setLanguage(effectiveLanguageKey(index), &error) && !error.isEmpty())
 		onNotice(QStringLiteral("语言高亮不可用：%1").arg(error));
+	if (editor == currentEditor())
+		syncMarkdownEditor();
 }
 
 void MainWindow::refreshAutoLanguage(int index) {
@@ -10725,6 +10778,8 @@ void MainWindow::openEncodingRepairForDocument(DocumentService *document) {
 }
 
 void MainWindow::saveFile() {
+	if (currentDocument() && currentDocument()->binaryPreview())
+		return;
 	DocumentService *document = currentDocument();
 	EditorView *editor = currentEditor();
 	if (!document || !editor)
@@ -10812,6 +10867,10 @@ SessionState MainWindow::currentSessionState() const {
 		entry.filePath = path;
 		entry.caret = static_cast<int>(m_tabList[i].editor->send(SCI_GETCURRENTPOS, 0, 0));
 		entry.scrollLine = static_cast<int>(m_tabList[i].editor->send(SCI_GETFIRSTVISIBLELINE, 0, 0));
+		// PDF 的纵向位置以零基页号记录，沿用会话中的 scrollLine。
+		if (auto *view = m_tabList[i].editor->findChild<MediaPreview *>())
+			if (m_tabList[i].document->binaryPreview())
+				entry.scrollLine = view->pageIndex();
 		entry.active = (i == current);
 		state.documents.append(entry);
 		if (entry.active)
@@ -10887,6 +10946,9 @@ void MainWindow::restoreSession() {
 		QString text;
 		const LoadReport report = m_tabList[index].document->applyLoad(prep, &text);
 		m_tabList[index].editor->setDocumentText(text);
+		syncMediaPreview(m_tabList[index].editor, prep.raw);
+		if (auto *view = m_tabList[index].editor->findChild<MediaPreview *>())
+			view->restorePage(entry.scrollLine);
 		refreshAutoLanguage(index);
 		m_tabList[index].document->markClean();
 		if (report.lossy) {
@@ -11586,6 +11648,8 @@ void MainWindow::applySettings(const AppSettings &settings) {
 		lintButton->setTextColor(palette.color(QPalette::ButtonText));
 	}
 	if (previousTheme != m_settings.theme) {
+		if (m_markdownEditor)
+			m_markdownEditor->refresh(m_settings.theme);
 		// 状态行/状态标签的颜色来自档位色，主题变了要重发一次。
 		if (m_hierarchy)
 			m_hierarchy->refreshStatusColor();
@@ -12506,14 +12570,17 @@ void MainWindow::refreshReadOnlyState(DocumentService *document) {
 		return;
 	const QString path = document->filePath();
 	const bool lossy = document->isLossy();
-	const bool readOnly = lossy || (!path.isEmpty() && p4::isReadOnly(path));
+	const bool readOnly = document->binaryPreview() || lossy || (!path.isEmpty() && p4::isReadOnly(path));
 	const int index = indexOfDocument(document);
 	if (index >= 0 && index < m_tabList.size() && m_tabList.at(index).editor)
 		m_tabList.at(index).editor->setWriteProtected(readOnly);
 	if (document != currentDocument() || !m_labelReadOnly)
 		return;
 	m_labelReadOnly->setVisible(readOnly);
-	if (lossy) {
+	if (document->binaryPreview()) {
+		m_labelReadOnly->setText(QStringLiteral("只读 · 预览"));
+		m_labelReadOnly->setToolTip(QStringLiteral("PDF 和 PNG 仅供阅读"));
+	} else if (lossy) {
 		m_labelReadOnly->setText(QStringLiteral("只读 · 编码问题"));
 		m_labelReadOnly->setToolTip(QStringLiteral(
 			"文件含非 UTF-8 字节；请用“文件 → 修复编码问题…”逐处修复并覆盖原文件"));
@@ -14926,6 +14993,11 @@ void MainWindow::updateStatusBar() {
 	m_labelMode->setText(m_actBuiltinPinyin->isChecked()
 		? QStringLiteral("内置拼音")
 		: QStringLiteral("系统输入法"));
+	const bool binary = currentDocument() && currentDocument()->binaryPreview();
+	m_labelPosition->setVisible(!binary);
+	m_labelCarets->setVisible(!binary);
+	m_labelEncoding->setVisible(!binary);
+	m_labelFont->setVisible(!binary);
 	m_labelPosition->setText(editor ? editor->caretLineColumnText() : QStringLiteral("行 -, 列 -"));
 	if (DocumentService *document = currentDocument(); document && m_labelEncoding) {
 		const LoadReport &report = document->lastLoad();
@@ -14947,19 +15019,8 @@ void MainWindow::updateStatusBar() {
 		m_labelEncoding->setToolTip(QString());
 	}
 	m_labelCarets->setText(QStringLiteral("光标 %1").arg(editor ? editor->selectionCount() : 0));
-	if (m_labelLanguage) {
-		const int index = currentGlobalIndex();
-		const QString key = effectiveLanguageKey(index);
-		QString text = lang::languageTitle(key);
-		if (index >= 0 && index < m_tabList.size()) {
-			const Tab &tab = m_tabList.at(index);
-			if (!tab.languageOverride.isEmpty())
-				text += QStringLiteral("（临时）");
-			else if (key == QLatin1String("plain") && !tab.document->filePath().isEmpty())
-				text += QStringLiteral("（未识别）");
-		}
-		m_labelLanguage->setText(text);
-	}
+	if (m_labelLanguage)
+		m_labelLanguage->setText(editor ? languageSummaryForEditor(editor) : lang::languageTitle("plain"));
 	m_labelFont->setText(editor
 		? QStringLiteral("%1 %2pt / 行距 %3").arg(editor->resolvedFontFamily())
 			.arg(editor->pointSize()).arg(editor->lineSpacingFactor(), 0, 'f', 2)
@@ -14978,8 +15039,11 @@ void MainWindow::updateEditActions() {
 		DocumentService *document = currentDocument();
 		m_actOpenInGvim->setEnabled(document && !document->filePath().isEmpty());
 	}
+	const bool canSave = hasEditor && currentDocument() && !currentDocument()->binaryPreview();
 	if (m_actSave)
-		m_actSave->setEnabled(hasEditor);
+		m_actSave->setEnabled(canSave);
+	if (m_actSaveAs)
+		m_actSaveAs->setEnabled(canSave);
 	if (m_actRepairEncoding) {
 		DocumentService *document = currentDocument();
 		m_actRepairEncoding->setEnabled(document && document->isLossy());
@@ -15668,7 +15732,80 @@ void MainWindow::showNotificationCenter() {
 	updateNotificationButton();
 }
 
+void MainWindow::syncMediaPreview(EditorView *editor, const QByteArray &raw) {
+	const QString path = editor->filePath();
+	const bool svg = path.endsWith(".svg", Qt::CaseInsensitive);
+	auto *view = editor->findChild<MediaPreview *>();
+	if (!svg && !DocumentService::binaryPreviewPath(path)) {
+		if (view) {
+			editor->setFocusProxy(nullptr);
+			delete view;
+		}
+		return;
+	}
+	if (!view) {
+		view = new MediaPreview(editor);
+		connect(view, &MediaPreview::activated, this, [this, editor] {
+			if (auto *tab = tabForEditor(editor))
+				setActiveGroup(tab->group);
+		});
+		view->show();
+		view->raise();
+	}
+	view->load(svg ? editor->documentText().toUtf8() : raw);
+}
+
+void MainWindow::syncMarkdownEditor() {
+	if (!m_markdownAction)
+		return;
+	EditorView *editor = currentEditor();
+	if (m_svgAction)
+		m_svgAction->setVisible(editor && editor->filePath().endsWith(".svg", Qt::CaseInsensitive));
+	const bool markdown = editor && !editor->findChild<MediaPreview *>() && !isDetachedGroup(activeTabs())
+		&& editor->languageKey() == QStringLiteral("markdown");
+	m_markdownAction->setEnabled(markdown);
+	m_markdownAction->setVisible(markdown);
+	if (!markdown || !m_markdownAction->isChecked())
+		editor = nullptr;
+	if (m_markdownEditor && m_markdownEditor->parentWidget() == editor)
+		return;
+	if (m_markdownEditor) {
+		auto *previous = m_markdownEditor->parentWidget();
+		m_markdownEditor->hide();
+		m_markdownEditor->deleteLater();
+		m_markdownEditor = nullptr;
+		if (previous == currentEditor())
+			previous->setFocus();
+	}
+	if (editor) {
+		m_markdownEditor = new MarkdownEditor(editor, m_markdownAction);
+		connect(m_markdownEditor, &MarkdownEditor::openDocument, this,
+			[this](const QString &path, const QString &fragment) {
+				if (openPath(path) && !fragment.isEmpty() && m_markdownEditor) {
+					auto *page = m_markdownEditor.data();
+					QTimer::singleShot(0, page, [page, fragment] { page->jumpTo(fragment); });
+				}
+			});
+		QTimer::singleShot(0, m_markdownEditor, [this, editor] {
+			if (currentEditor() == editor && m_fileTree)
+				m_fileTree->revealDocument(editor->filePath());
+		});
+		m_markdownEditor->refresh(m_settings.theme);
+		m_markdownEditor->show();
+		m_markdownEditor->raise();
+		m_markdownEditor->focusText();
+	}
+}
+
 void MainWindow::updateTitle() {
+	syncMarkdownEditor();
+	if (m_markdownEditor) {
+		QStringList files;
+		for (const auto &tab : m_tabList)
+			if (tab.document && !tab.document->filePath().isEmpty())
+				files << tab.document->filePath();
+		m_markdownEditor->setOpenFiles(files);
+	}
 	QTabWidget *group = activeTabs();
 	if (isDetachedGroup(group))
 		group = m_tabs; // 主窗口标题只跟随主窗口的标签组

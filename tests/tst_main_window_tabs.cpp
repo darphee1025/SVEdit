@@ -310,6 +310,164 @@ private slots:
 		qunsetenv("SVEDIT_GVIM_LOG");
 	}
 
+	void markdownEditingTracksSourceAndTabs() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toLocal8Bit());
+		QImage image(12, 8, QImage::Format_RGB32);
+		image.fill(Qt::white);
+		QVERIFY(image.save(dir.filePath("figure.png")));
+		QFile file(dir.filePath("notes.md"));
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		const QByteArray source("# Title\n\n![diagram](figure.png)\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n"
+			"## RTL\n\n```sv\nmodule example;\nendmodule\n```\n");
+		QCOMPARE(file.write(source), qint64(source.size()));
+		file.close();
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		QVERIFY(window.openPath(file.fileName()));
+		auto *editor = window.currentEditor();
+		QCOMPARE(editor->languageKey(), QStringLiteral("markdown"));
+		auto *panel = window.findChild<QWidget *>("markdownEditor");
+		QVERIFY(panel);
+		QTRY_VERIFY(!panel->isHidden());
+		auto *reader = panel->findChild<QTextEdit *>("markdownText");
+		auto *outline = panel->findChild<QTreeWidget *>("markdownOutline");
+		QVERIFY(reader && !reader->isReadOnly() && outline);
+		QTRY_COMPARE(outline->topLevelItemCount(), 1);
+		QCOMPARE(outline->topLevelItem(0)->childCount(), 1);
+		QVERIFY(reader->document()->toHtml().contains("<table"));
+		QCOMPARE(reader->document()->resource(QTextDocument::ImageResource, QUrl("figure.png"))
+			.value<QImage>().size(), image.size());
+		QCOMPARE(reader->document()->resource(QTextDocument::ImageResource,
+			QUrl::fromLocalFile(dir.filePath("figure.png"))).value<QImage>().size(), QSize(1, 1));
+		auto code = reader->document()->find("module");
+		QVERIFY(!code.isNull());
+		QVERIFY(code.charFormat().hasProperty(QTextFormat::ForegroundBrush));
+		QCOMPARE(editor->documentText(), QString::fromUtf8(source));
+		reader->setTextCursor(reader->document()->find("Title"));
+		reader->insertPlainText(QStringLiteral("设计说明"));
+		QString expected = QString::fromUtf8(source);
+		expected.replace("Title", QStringLiteral("设计说明"));
+		QCOMPARE(editor->documentText(), expected);
+		QVERIFY(outline->topLevelItem(0)->text(0).contains(QStringLiteral("设计说明")));
+		reader->setTextCursor(reader->document()->find("2"));
+		reader->insertPlainText(QStringLiteral("32"));
+		expected.replace("| 1 | 2 |", "| 1 | 32 |");
+		QCOMPARE(editor->documentText(), expected);
+		reader->setTextCursor(reader->document()->find("example"));
+		reader->insertPlainText(QStringLiteral("demo"));
+		expected.replace("example", "demo");
+		QCOMPARE(editor->documentText(), expected);
+		reader->setTextCursor(reader->document()->find("RTL"));
+		for (auto *button : panel->findChildren<QAction *>()) {
+			if (button->text() == QStringLiteral("粗体"))
+				button->trigger();
+		}
+		expected.replace("RTL", "**RTL**");
+		QCOMPARE(editor->documentText(), expected);
+		QVERIFY(reader->document()->find("RTL").charFormat().fontWeight() >= QFont::Bold);
+		QVERIFY(file.open(QIODevice::ReadOnly));
+		QCOMPARE(file.readAll(), source);
+		file.close();
+		auto *mode = window.findChild<QAction *>("markdownMode");
+		QVERIFY(mode);
+		mode->trigger();
+		QVERIFY(panel->isHidden());
+		QCOMPARE(editor->documentText(), expected);
+		mode->trigger();
+		auto *save = window.findChild<QAction *>("actionSave");
+		QVERIFY(save);
+		save->trigger();
+		QVERIFY(file.open(QIODevice::ReadOnly));
+		QCOMPARE(file.readAll(), expected.toUtf8());
+		QVERIFY(window.openPath(makeSample(dir.path(), QStringLiteral("next.sv"))));
+		QVERIFY(!mode->isEnabled());
+	}
+
+	void markdownTypingFormatsAndUndoes() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toLocal8Bit());
+		QFile file(dir.filePath("empty.md"));
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		file.close();
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		QVERIFY(window.openPath(file.fileName()));
+		window.show();
+		auto *reader = window.findChild<QTextEdit *>("markdownText");
+		QVERIFY(reader);
+		QTRY_VERIFY(reader->isVisible());
+		QTest::keyClicks(reader, "# Notes");
+		QTRY_COMPARE(reader->toPlainText(), QStringLiteral("Notes"));
+		QCOMPARE(reader->textCursor().blockFormat().headingLevel(), 1);
+		QTest::keyClick(reader, Qt::Key_Return);
+		QTest::keyClicks(reader, "test");
+		auto *editor = window.currentEditor();
+		QCOMPARE(editor->documentText(), QStringLiteral("# Notes\n\ntest"));
+		reader->setTextCursor(reader->document()->find("test"));
+		QTest::keyClick(reader, Qt::Key_B, Qt::ControlModifier);
+		QCOMPARE(editor->documentText(), QStringLiteral("# Notes\n\n**test**"));
+		auto *undo = window.findChild<QAction *>("actionUndo");
+		QVERIFY(undo);
+		QTest::keyClicks(reader, "!");
+		QCOMPARE(editor->documentText(), QStringLiteral("# Notes\n\n**test**!"));
+		reader->selectAll();
+		reader->insertPlainText(QStringLiteral("unsafe"));
+		QTRY_COMPARE(reader->toPlainText(), QStringLiteral("Notes\ntest!"));
+		QCOMPARE(editor->documentText(), QStringLiteral("# Notes\n\n**test**!"));
+		undo->trigger();
+		undo->trigger();
+		QCOMPARE(editor->documentText(), QStringLiteral("# Notes\n\ntest"));
+		QCOMPARE(reader->toPlainText(), QStringLiteral("Notes\ntest"));
+	}
+
+	void markdownRegisterAndLinks() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toLocal8Bit());
+		QFile file(dir.filePath("regs.md"));
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		const QByteArray source("# Regs\n\n[Jump](#414-conreg4) [Next](next.md)\n\n### 4.1.4 conreg4\n"
+			"<div style='display:flex'><div><div>conreg4</div><div>Comment: MSC virtual index</div></div>"
+			"<div><div><span>Address:</span><span>0X03</span></div>"
+			"<div><span>Reset value:</span><span>0XF7</span></div></div></div>\n\nAfter");
+		file.write(source);
+		file.close();
+		makeSample(dir.path(), "next.md");
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		window.show();
+		QVERIFY(window.openPath(file.fileName()));
+		auto *reader = window.findChild<QTextEdit *>("markdownText");
+		QVERIFY(reader);
+		QTRY_VERIFY(reader->toPlainText().contains("0XF7"));
+		QVERIFY(!reader->toPlainText().contains("<div"));
+		QVERIFY(reader->document()->toHtml().contains("<table"));
+		reader->setTextCursor(reader->document()->find("After"));
+		reader->insertPlainText("Tail");
+		QCOMPARE(window.currentEditor()->documentText(), QString::fromUtf8(source).replace("After", "Tail"));
+		auto click = [reader](const QString &label) {
+			auto c = reader->document()->find(label);
+			c.setPosition(c.selectionStart() + 1);
+			QTest::mouseClick(reader->viewport(), Qt::LeftButton, Qt::NoModifier, reader->cursorRect(c).center());
+		};
+		click("Jump");
+		QTRY_COMPARE(reader->textCursor().block().text(), QStringLiteral("4.1.4 conreg4"));
+		click("Next");
+		QTRY_VERIFY(window.currentEditor()->filePath().endsWith("next.md"));
+		auto *files = window.currentEditor()->findChild<QTreeWidget *>("markdownOpenFiles");
+		QVERIFY(files);
+		QTRY_VERIFY(findOutlineItem(files, "regs.md"));
+		QVERIFY(findOutlineItem(files, "next.md"));
+		auto *tools = window.currentEditor()->findChild<QToolBar *>("markdownTools");
+		QVERIFY(tools);
+		for (auto *action : tools->actions())
+			if (action->text() == "表格")
+				action->trigger();
+		QVERIFY(window.currentEditor()->documentText().contains("| --- | --- |"));
+	}
+
 	void openPathReusesExistingTab() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());

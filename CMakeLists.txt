@@ -242,6 +242,7 @@ target_compile_definitions(svedit_core PUBLIC
 
 add_executable(svedit "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 target_link_libraries(svedit PRIVATE svedit_core)
+include(third_party/reader/Reader.cmake)
 if(WIN32)
     target_sources(svedit PRIVATE packaging/windows/SVEdit.rc)
     target_include_directories(svedit PRIVATE packaging/windows)
