@@ -381,7 +381,8 @@ private slots:
 		panel.sendBytes(QByteArrayLiteral("PS1='G> '\n"));
 		QTRY_VERIFY2(panel.plainText().trimmed().endsWith(QStringLiteral("G>")),
 			qPrintable(panel.plainText()));
-		panel.sendBytes(QByteArrayLiteral("printf './hit.sv\\n'\n"));
+		// 拆开路径，避免命令回显在实际输出前满足等待条件。
+		panel.sendBytes(QByteArrayLiteral("printf './%s\\n' hit.sv\n"));
 		QTRY_VERIFY2(panel.plainText().contains(QStringLiteral("./hit.sv")),
 			qPrintable(panel.plainText()));
 		auto *view = panel.findChild<GhosttyTerminalView *>(
@@ -444,7 +445,7 @@ private slots:
 		panel.sendBytes(QByteArrayLiteral("PS1='G> '\n"));
 		QTRY_VERIFY2(panel.plainText().trimmed().endsWith(QStringLiteral("G>")),
 			qPrintable(panel.plainText()));
-		panel.sendBytes(QByteArrayLiteral("printf './hit.sv\\n'\n"));
+		panel.sendBytes(QByteArrayLiteral("printf './%s\\n' hit.sv\n"));
 		QTRY_VERIFY2(panel.plainText().contains(QStringLiteral("./hit.sv")),
 			qPrintable(panel.plainText()));
 		auto *view = panel.findChild<GhosttyTerminalView *>(
@@ -497,7 +498,7 @@ private slots:
 		panel.sendBytes(QByteArrayLiteral("PS1='G> '\n"));
 		QTRY_VERIFY2(panel.plainText().trimmed().endsWith(QStringLiteral("G>")),
 			qPrintable(panel.plainText()));
-		panel.sendBytes(QByteArrayLiteral("printf './hit.sv\\n'\n"));
+		panel.sendBytes(QByteArrayLiteral("printf './%s\\n' hit.sv\n"));
 		QTRY_VERIFY2(panel.plainText().contains(QStringLiteral("./hit.sv")),
 			qPrintable(panel.plainText()));
 		auto *view = panel.findChild<GhosttyTerminalView *>(
@@ -567,7 +568,7 @@ private slots:
 		panel.sendBytes(QByteArrayLiteral("PS1='G> '\n"));
 		QTRY_VERIFY2(panel.plainText().trimmed().endsWith(QStringLiteral("G>")),
 			qPrintable(panel.plainText()));
-		panel.sendBytes(QByteArrayLiteral("printf './hit.sv\\n'\n"));
+		panel.sendBytes(QByteArrayLiteral("printf './%s\\n' hit.sv\n"));
 		QTRY_VERIFY2(panel.plainText().contains(QStringLiteral("./hit.sv")),
 			qPrintable(panel.plainText()));
 		auto *view = panel.findChild<GhosttyTerminalView *>(
@@ -633,7 +634,7 @@ private slots:
 		panel.sendBytes(QByteArrayLiteral("PS1='L> '\n"));
 		QTRY_VERIFY2(panel.plainText().endsWith(QStringLiteral("L> ")),
 			qPrintable(panel.plainText()));
-		panel.sendBytes(QByteArrayLiteral("printf './hit.sv\\n'\n"));
+		panel.sendBytes(QByteArrayLiteral("printf './%s\\n' hit.sv\n"));
 		QTRY_VERIFY2(panel.plainText().contains(QStringLiteral("./hit.sv")),
 			qPrintable(panel.plainText()));
 		auto *view = static_cast<TerminalView *>(panel.findChild<QPlainTextEdit *>(
@@ -684,7 +685,7 @@ private slots:
 		panel.sendBytes(QByteArrayLiteral("PS1='L> '\n"));
 		QTRY_VERIFY2(panel.plainText().endsWith(QStringLiteral("L> ")),
 			qPrintable(panel.plainText()));
-		panel.sendBytes(QByteArrayLiteral("printf './hit.sv\\n'\n"));
+		panel.sendBytes(QByteArrayLiteral("printf './%s\\n' hit.sv\n"));
 		QTRY_VERIFY2(panel.plainText().contains(QStringLiteral("./hit.sv")),
 			qPrintable(panel.plainText()));
 		auto *view = static_cast<TerminalView *>(panel.findChild<QPlainTextEdit *>(
@@ -729,7 +730,7 @@ private slots:
 		panel.sendBytes(QByteArrayLiteral("PS1='L> '\n"));
 		QTRY_VERIFY2(panel.plainText().endsWith(QStringLiteral("L> ")),
 			qPrintable(panel.plainText()));
-		panel.sendBytes(QByteArrayLiteral("printf './hit.sv\\n'\n"));
+		panel.sendBytes(QByteArrayLiteral("printf './%s\\n' hit.sv\n"));
 		QTRY_VERIFY2(panel.plainText().contains(QStringLiteral("./hit.sv")),
 			qPrintable(panel.plainText()));
 		auto *view = static_cast<TerminalView *>(panel.findChild<QPlainTextEdit *>(
