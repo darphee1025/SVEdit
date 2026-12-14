@@ -777,6 +777,8 @@ private:
 
 	void syncMarkdownEditor();
 	QPointer<MarkdownEditor> m_markdownEditor;
+	void createTiming(EditorView *rtl);
+	void locateDrawingLabel(const QString &label);
 	void syncMediaPreview(EditorView *editor, const QByteArray &raw);
 	QAction *m_svgAction = nullptr;
 	QAction *m_markdownAction = nullptr;

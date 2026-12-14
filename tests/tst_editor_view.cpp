@@ -3202,6 +3202,22 @@ private slots:
 		QCOMPARE(view.lineCount(), beforeDelete - 1);
 	}
 
+	void gvimStarWholeWord() {
+		EditorView view;
+		view.setDocumentText(QStringLiteral("sig_a sig_ab 中文 sig_a sig_a"));
+		view.setGvimEnabled(true);
+		view.gotoLine(0);
+		QTest::keyClicks(&view, "*");
+		QCOMPARE(view.selectedText(), QStringLiteral("sig_a"));
+		QCOMPARE(view.gvimDetailText(), QStringLiteral("匹配 3 处"));
+		const int second = QStringLiteral("sig_a sig_ab 中文 ").toUtf8().size();
+		QCOMPARE(int(view.send(SCI_GETSELECTIONSTART)), second);
+		QTest::keyClicks(&view, "n");
+		QCOMPARE(int(view.send(SCI_GETSELECTIONSTART)), second + 6);
+		QTest::keyClicks(&view, "N");
+		QCOMPARE(int(view.send(SCI_GETSELECTIONSTART)), second);
+	}
+
 	void gvimSearchAndSubstituteUseRegularExpressions() {
 		EditorView view;
 		view.resize(420, 320);

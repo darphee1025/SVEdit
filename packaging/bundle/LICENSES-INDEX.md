@@ -6,7 +6,7 @@
 
 | 组件 | 版本 | 许可证 | 许可证文件 | 来源与说明 |
 |---|---|---|---|---|
-| Qt（Core/Gui/Widgets/DBus/Test） | 5.15.2 / 6.8.0 | LGPL-3.0（也可选 GPL-3.0/商业许可） | `Qt-LGPLv3.txt`、`Qt-GPLv3.txt` | Qt5 由 manylinux2014 容器自 CentOS 7 基线构建；Qt6 使用 deepin 25 的 Qt 6.8.0 开发包构建。目录包均以**动态库**形式随包提供（`lib/libQt*.so*`），用户可自行替换同名库；Qt5 源码可从 <https://download.qt.io/archive/qt/5.15/5.15.2/single/> 获取，Qt6 源码可从 <https://download.qt.io/archive/qt/6.8/6.8.0/single/> 获取 |
+| Qt（Core/Gui/Widgets/Xml/DBus/Test） | 5.15.2 / 6.8.0 | LGPL-3.0（也可选 GPL-3.0/商业许可） | `Qt-LGPLv3.txt`、`Qt-GPLv3.txt` | Qt5 由 manylinux2014 容器自 CentOS 7 基线构建；Qt6 使用 deepin 25 的 Qt 6.8.0 开发包构建。目录包均以**动态库**形式随包提供（`lib/libQt*.so*`），用户可自行替换同名库；Qt5 源码可从 <https://download.qt.io/archive/qt/5.15/5.15.2/single/> 获取，Qt6 源码可从 <https://download.qt.io/archive/qt/6.8/6.8.0/single/> 获取 |
 | Scintilla | 5.6.9 | HPND（Historical Permission Notice and Disclaimer） | `Scintilla-License.txt` | 第三方源码，本地补丁说明见 `PATCHES.md` |
 | Lexilla | 5.5.4 | HPND | `Lexilla-License.txt` | 提供 Verilog/SystemVerilog 词法器 |
 | 霞鹜文楷等宽（LXGW WenKai Mono） | Medium | SIL Open Font License 1.1 | `OFL-LXGWWenKai.txt` | <https://github.com/lxgw/LxgwWenKai>；随包字体文件 SHA-256 见下 |
@@ -14,6 +14,7 @@
 | 拼音词库（词条） | — | MIT | `phrase-pinyin-data-MIT.txt` | <https://github.com/mozillazg/phrase-pinyin-data> |
 | 拼音词库（单字读音） | — | MIT | `pinyin-data-MIT.txt` | <https://github.com/mozillazg/pinyin-data> |
 | 拼音词库（词频） | — | MIT | `jieba-MIT.txt` | <https://github.com/fxsjy/jieba> |
+| MathJax | 3.2.2 | Apache-2.0 | `mathjax-Apache-2.0.txt` | mathjax-full 的基础和 AMS TeX 输入、SVG 输出，随程序嵌入 |
 | PDFium | 151.0.7891.0 | BSD 及各组件许可证 | `reader/BUILD_LICENSES/` | 从 pypdfium2 5.10.1 提取的原生动态库，未启用 V8/XFA |
 | LunaSVG / PlutoVG | 3.5.0 / 1.3.1 | MIT、FreeType License | `reader/lunasvg.txt`、`reader/plutovg.txt`、`reader/FTL.TXT` | 静态链接，关闭外部图片读取 |
 | QuickJS | 2025-04-26 | MIT | `quickjs-MIT.txt` | <https://bellard.org/quickjs/>；模块图 ELK 布局引擎的宿主解释器，静态链接进主程序；源码随仓库 `third_party/quickjs/`，本地修改见 `PATCHES.md` |

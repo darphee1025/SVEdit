@@ -5,30 +5,43 @@ SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代�
 
 ## 下载与源码
 
+[SVEdit](https://cnb.cool/linshi-2026/svedit) 由 **linshi** 发起。[WaveDrom GUI](https://cnb.cool/linshi-2026/wavedrom-gui) 由 **linshi** 提供，本版时序图功能参考其[在线工具](https://wave.rtlyes.cn/)，在 Qt 中独立实现。
+
 本仓库基于 [linshi-2026/svedit](https://cnb.cool/linshi-2026/svedit) 的 v261213.0，保留上游提交历史。感谢原作者 shilin、linshi 及各位贡献者。本分支的 SVEdit 主程序采用 [MIT 许可证](LICENSE)。第三方代码、字体、词库与运行库沿用各自许可证，见[组件清单](packaging/bundle/LICENSES-INDEX.md)。
 
-[下载 v261213.1 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261213.1) · [查看本次更新和截图](docs/releases/v261213.1/README.md)
+[下载 v261214.2 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261214.2) · [查看本次更新](docs/releases/v261214.2/README.md)
 
 | 平台 | 下载 | 使用方式 |
 |---|---|---|
-| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-v261213.1-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
-| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-v261213.1-macOS-arm64.zip) | 解压后打开 SVEdit.app |
+| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261214.2/SVEdit-v261214.2-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
+| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261214.2/SVEdit-v261214.2-macOS-arm64.zip) | 解压后打开 SVEdit.app |
 | Windows x64 | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-Windows-x64-v261213.1.zip) | 解压到可写目录，运行 SVEdit.exe |
-| CentOS 7.9 / Rocky 8.10 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-centos7-v261213.1.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
+| CentOS 7.9 / RHEL 兼容 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261214.2/svedit-centos7-v261214.2.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
 | deepin 25 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.tar.gz) | 自带 Qt6，解压后运行 `./svedit` |
 | deepin 25 amd64 | [DEB](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.deb) | 使用系统 Qt6，执行 `sudo apt install ./svedit-deepin25-v261213.1.deb` |
 
-[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261213.1)
+[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261214.2/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261214.2)
 
 macOS 应用使用本地临时签名，未公证。Windows 绿色版未签名，使用独立终端。
 
-## v261213.1 新增文档阅读和编辑
+Windows、deepin 下载仍为 v261213.1。Linux 包按 CentOS 7.9 基线验证，未在独立 RHEL 真机验收。
+
+## v261214.2 代码与图纸
+
+- 打开 .sv、.svh 默认进入 GV Normal，按 i 开始输入，Esc 返回，`:gvoff` 退出。[GV 操作指南](docs/使用指南/23-GV与拼音.md)
+- 通过“工具”菜单新建时序图或从 RTL 声明生成信号模板。可绘制波形，编辑 Markdown 中的 WaveJSON，导出 PNG、SVG 和 Draw.io。
+- 直接打开 Draw.io 图纸可只读查看、切换页面和图层，并从图元文字定位工程模块。[时序图与 Draw.io 指南](docs/使用指南/47-时序图与Drawio.md)
+
+![WaveEditor 绘制 Ready / Valid 握手](docs/releases/v261214.2/wave-editor.png)
+
+## 文档阅读和编辑
 
 把数据手册拖到 RTL 标签旁边，查找寄存器名、复制位域描述，或对照架构图阅读代码。重新生成的图纸会随磁盘检查刷新。
 
 - **PDF** 支持书签目录、跳页、全文查找、文字选择与复制。恢复会话时回到上次阅读的页码。
 - **SVG 和 PNG** 支持缩放、平移和适应窗口。SVG 可以在图形与源码之间切换，直接预览未保存的修改。[阅读操作指南](docs/使用指南/45-文档与图片预览.md)
-- **Markdown** 支持排版编辑、标题大纲、表格、寄存器卡片和 RTL 代码高亮。本地 PDF、SVG、PNG 链接可在新标签中打开。[Markdown 操作指南](docs/使用指南/44-Markdown.md)
+- **Excel 与 CSV** 支持工作表切换、查找复制、冻结首行首列和 CSV 源码切换。[表格查看指南](docs/使用指南/46-表格查看.md)
+- **Markdown** 支持排版编辑、选区加粗（自动排除首尾空白）、离线 LaTeX 数学公式、标题大纲、Markdown 表格、HTML 合并单元格、寄存器卡片和 RTL 代码高亮。本地 PDF、SVG、PNG 链接可在新标签中打开。[Markdown 操作指南](docs/使用指南/44-Markdown.md)
 
 ![在 SVEdit 中阅读 PDF 数据手册](docs/releases/v261213.1/pdf.png)
 
@@ -64,7 +77,7 @@ open dist/SVEdit.app
 - 标签可拖出为独立编辑窗口（带路径栏与状态行，关闭时归位或按设置关闭其中的标签）。
 - 新建模板、用户 `.tmpl` / `.snippet`、文件头与模块例化生成。
 - 五页签搜索、项目搜索、任务标签（源码里加粗正体、按优先级着色并与任务面板同色）、问题面板、当前 HDL 文件实时结构与预处理诊断、非注释代码行含非英文字符的警告（注释与字符串除外，可 `lint_off` 抑制）、内置 Lint、slang/Verilator 及带 VCS/Xcelium 模板的自定义工具。
-- 自然宽度标签、超长当前标签栏内省略与 `»N` 折叠搜索、文件对比（左右/上下分栏或单页合并视图，「比较选项」里可忽略空白、忽略文件头或全部注释）、按相对路径并排的只读文件夹对比（单栏五列 / 双栏左右两树 + 中间差异列，逐行对齐、滚动同步）、Perforce 多选添加/版本历史/提交、完整终端或行式终端、GV 三态模式与内置拼音（六套候选框主题、,/. 翻页、大小写保留，以及 HDL/UVM 注释词组、视频编解码优先词、分段/整句/简拼/纠错与本地学习）。
+- 自然宽度标签、超长当前标签栏内省略与 `»N` 折叠搜索、文件对比（左右/上下分栏或单页合并视图，「比较选项」里可忽略空白、忽略文件头或全部注释）、按相对路径并排的只读文件夹对比（单栏五列 / 双栏左右两树 + 中间差异列，逐行对齐、滚动同步）、Perforce 多选添加/版本历史/提交、完整终端或行式终端、GV 三态模式（Normal 下按 `*` 高亮完整标识符）与内置拼音（六套候选框主题、,/. 翻页、大小写保留，以及 HDL/UVM 注释词组、视频编解码优先词、分段/整句/简拼/纠错与本地学习）。
 
 完整操作、项目文件语法、参数与边界见[使用指南](docs/使用指南/00-导读.md)；应用内按 **F1**
 可查找同一份指南构建出的离线 HTML。

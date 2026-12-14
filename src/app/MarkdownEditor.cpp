@@ -1,5 +1,9 @@
+#include "Diagram.h"
 #include "app/MarkdownEditor.h"
 #include "app/Theme.h"
+#include "app/MathRenderer.h"
+#include <QElapsedTimer>
+#include <QAbstractTextDocumentLayout>
 #include "editor/SnippetHighlight.h"
 
 #include "editor/EditorView.h"
@@ -30,6 +34,7 @@
 #include <QTextBlock>
 #include <QTextEdit>
 #include <QTextTable>
+#include <QUuid>
 #include <QVBoxLayout>
 
 namespace svedit {
@@ -125,7 +130,7 @@ MarkdownEditor::MarkdownEditor(EditorView *editor, QAction *mode) : QWidget(edit
 	button("待办", "- [ ] ");
 	button("引用", "> ");
 	bar->addSeparator();
-	for (const QString &kind : QStringList{"链接", "图片", "表格", "代码块", "分隔线"}) {
+	for (const QString &kind : QStringList{"链接", "图片", "表格", "行内公式", "独立公式", "时序图", "代码块", "分隔线"}) {
 		auto *action = bar->addAction(kind);
 		connect(action, &QAction::triggered, this, [this, kind] { insertMarkup(kind); });
 	}
@@ -187,9 +192,38 @@ void MarkdownEditor::focusText() {
 
 bool MarkdownEditor::eventFilter(QObject *watched, QEvent *event) {
 	if (watched == m_reader->viewport() && (event->type() == QEvent::MouseMove
-		|| event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease)) {
+		|| event->type() == QEvent::MouseButtonDblClick || event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease)) {
 		auto *mouse = static_cast<QMouseEvent *>(event);
 		const QString href = m_reader->anchorAt(mouse->pos());
+		const int at = m_reader->document()->documentLayout()->hitTest(mouse->pos() +
+			QPoint(m_reader->horizontalScrollBar()->value(), m_reader->verticalScrollBar()->value()), Qt::ExactHit);
+		auto hit = m_reader->textCursor();
+		if (at >= 0 && at < m_reader->document()->characterCount() - 1) {
+			hit.setPosition(at);
+			hit.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+			const int timing = hit.charFormat().intProperty(QTextFormat::UserProperty + 10);
+			if (timing > 0 && timing <= m_timings.size() && mouse->button() == Qt::LeftButton
+				&& event->type() == QEvent::MouseButtonDblClick) {
+				const auto item = m_timings[timing - 1];
+				auto json = item.raw.mid(item.begin, item.length).toUtf8();
+				const auto before = json;
+				if (svdiag::editWave(this, json) && before != json) {
+					const int start = item.start + item.begin;
+					if (m_source.mid(item.start, item.raw.size()) != item.raw ||
+						!replace(start, start + item.length, QString::fromUtf8(json).trimmed() + "\n"))
+						rejectEdit();
+					else
+						refresh(m_theme);
+				}
+				return true;
+			}
+			int id = hit.charFormat().intProperty(QTextFormat::UserProperty + 9);
+			if (id > 0 && mouse->button() == Qt::LeftButton && event->type() == QEvent::MouseButtonRelease
+				&& !m_reader->textCursor().hasSelection()) {
+				editFormula(id - 1);
+				return true;
+			}
+		}
 		if (event->type() == QEvent::MouseMove)
 			m_reader->viewport()->setCursor(href.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
 		else if (mouse->button() == Qt::LeftButton) {
@@ -220,6 +254,26 @@ bool MarkdownEditor::eventFilter(QObject *watched, QEvent *event) {
 	return QWidget::eventFilter(watched, event);
 }
 
+void MarkdownEditor::editFormula(int index) {
+	if (index < 0 || index >= m_formulas.size())
+		return;
+	const auto f = m_formulas[index];
+	const int n = f.display ? 2 : 1;
+	bool ok = false;
+	auto text = QInputDialog::getMultiLineText(this, "编辑公式", "LaTeX（不含外层美元符号）",
+		f.raw.mid(n, f.raw.size() - 2*n), &ok);
+	if (!ok || text.trimmed().isEmpty())
+		return;
+	if (!f.display)
+		text.replace('\n', ' ');
+	if (m_source.mid(f.start, f.raw.size()) != f.raw ||
+		!replace(f.start, f.start + f.raw.size(), f.raw.left(n) + text + f.raw.right(n))) {
+		rejectEdit();
+		return;
+	}
+	refresh(m_theme);
+}
+
 void MarkdownEditor::refresh(const QString &theme) {
 	QScopedValueRollback<bool> guard(m_busy, true);
 	m_refresh->stop();
@@ -227,7 +281,11 @@ void MarkdownEditor::refresh(const QString &theme) {
 	const QString path = m_editor->filePath();
 	const QString latest = m_editor->documentText();
 	const bool reset = isHidden();
-	int caret = reset ? 0 : m_reader->textCursor().position();
+	const auto oldCursor = m_reader->textCursor();
+	const int anchor = oldCursor.anchor();
+	const bool keepSelection = !reset && oldCursor.hasSelection() && latest == m_source;
+	const QString previous = keepSelection ? m_rendered : QString();
+	int caret = reset ? 0 : oldCursor.position();
 	const int sourceCaret = m_source == latest ? m_offsets.value(caret - 1, -1) : -1;
 	m_source = latest;
 	auto *scroll = m_reader->verticalScrollBar();
@@ -241,8 +299,68 @@ void MarkdownEditor::refresh(const QString &theme) {
 	QTreeWidgetItem *parents[7] = {m_outline->invisibleRootItem()};
 	static_cast<Reader *>(m_reader)->root = path.isEmpty() ? QString() : QFileInfo(path).canonicalPath();
 	auto *doc = m_reader->document();
-	doc->setMarkdown(displaySource(), QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+	QList<QPair<QString, QString>> tables;
+	doc->setMarkdown(displaySource(tables), QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+	for (const auto &entry : tables) {
+		auto marker = doc->find(entry.first);
+		if (!marker.isNull())
+			marker.insertHtml(entry.second);
+	}
+	for (int i = 0; i < m_timings.size(); ++i) {
+		const auto &item = m_timings[i];
+		auto cursor = doc->find(item.marker);
+		if (cursor.isNull()) continue;
+		QTextImageFormat fmt;
+		fmt.setName("svtiming:" + item.marker);
+		fmt.setToolTip("双击编辑时序图");
+		fmt.setProperty(QTextFormat::UserProperty + 10, i + 1);
+		const auto size = item.image.size().scaled(qBound(260, m_reader->viewport()->width() - 32, 1100), 640, Qt::KeepAspectRatio);
+		fmt.setWidth(size.width());
+		fmt.setHeight(size.height());
+		doc->addResource(QTextDocument::ImageResource, QUrl(fmt.name()), item.image);
+		cursor.insertImage(fmt);
+	}
 	const auto &colors = themeById(theme).editor;
+	QElapsedTimer budget;
+	budget.start();
+	QString warning;
+	for (int i = 0; i < m_formulas.size(); ++i) {
+		const auto &f = m_formulas[i];
+		auto cursor = doc->find(f.marker);
+		if (cursor.isNull())
+			continue;
+		const int n = f.display ? 2 : 1;
+		const auto tex = f.raw.mid(n, f.raw.size() - 2*n).trimmed();
+		QString error;
+		auto image = budget.elapsed() < 1500 ? renderFormula(tex, f.display, colors.foreground, error) : QImage();
+		QTextImageFormat fmt;
+		fmt.setProperty(QTextFormat::UserProperty + 9, i + 1);
+		fmt.setToolTip(f.raw);
+		if (image.isNull()) {
+			warning = error.isEmpty() ? QStringLiteral("超出渲染限制") : error;
+			QTextCharFormat fallback;
+			fallback.setProperty(QTextFormat::UserProperty + 9, i + 1);
+			fallback.setToolTip(warning);
+			cursor.insertText(f.raw, fallback);
+			continue;
+		}
+		fmt.setName("svformula:" + f.marker);
+		fmt.setWidth(image.width() / 2.0);
+		fmt.setHeight(image.height() / 2.0);
+		fmt.setVerticalAlignment(QTextCharFormat::AlignMiddle);
+		doc->addResource(QTextDocument::ImageResource, QUrl(fmt.name()), image);
+		cursor.insertImage(fmt);
+		if (f.display) {
+			QTextBlockFormat style;
+			style.setAlignment(Qt::AlignCenter);
+			cursor.mergeBlockFormat(style);
+		}
+	}
+	if (!warning.isEmpty()) {
+		m_notice->setText("公式保留源码：" + warning);
+		m_notice->show();
+	} else if (m_notice->text().startsWith("公式保留源码"))
+		m_notice->hide();
 	QPalette palette = m_reader->palette();
 	palette.setColor(QPalette::Base, colors.background);
 	palette.setColor(QPalette::Text, colors.foreground);
@@ -301,7 +419,12 @@ void MarkdownEditor::refresh(const QString &theme) {
 			caret = mapped + 1;
 	}
 	QTextCursor restored(doc);
-	restored.setPosition(qMin(caret, doc->characterCount() - 1));
+	if (keepSelection && previous == m_rendered) {
+		restored.setPosition(anchor);
+		restored.setPosition(caret, QTextCursor::KeepAnchor);
+	} else {
+		restored.setPosition(qMin(caret, doc->characterCount() - 1));
+	}
 	m_reader->setTextCursor(restored);
 	scroll->setValue(position);
 }
@@ -333,6 +456,18 @@ void MarkdownEditor::mapSource() {
 		}
 		for (auto it = block.begin(); !it.atEnd(); ++it) {
 			const auto f = it.fragment();
+			const int timing = f.charFormat().intProperty(QTextFormat::UserProperty + 10);
+			if (timing > 0 && timing <= m_timings.size()) {
+				const auto &item = m_timings[timing - 1];
+				pos = item.start + item.raw.size();
+				continue;
+			}
+			const int formula = f.charFormat().intProperty(QTextFormat::UserProperty + 9);
+			if (formula > 0 && formula <= m_formulas.size()) {
+				const auto &eq = m_formulas[formula - 1];
+				pos = eq.start + eq.raw.size();
+				continue;
+			}
 			if (f.charFormat().isImageFormat()) {
 				const int end = m_source.indexOf(QLatin1Char(')'), pos);
 				if (end >= 0)
@@ -418,6 +553,12 @@ bool MarkdownEditor::replace(int start, int end, const QString &text) {
 	const int last = first + m_source.mid(start, end - start).toUtf8().size();
 	if (!m_editor->replaceRangeWithText(first, last, text))
 		return false;
+	for (auto &item : m_timings)
+		if (item.start >= end)
+			item.start += text.size() - (end - start);
+	for (auto &formula : m_formulas)
+		if (formula.start >= end)
+			formula.start += text.size() - (end - start);
 	m_source.replace(start, end - start, text);
 	m_notice->hide();
 	return true;
@@ -488,22 +629,30 @@ void MarkdownEditor::changed(int pos, int removed, int added) {
 		m_refresh->start(0);
 	if (!code && (inserted.endsWith(QLatin1Char('*')) || inserted.endsWith(QLatin1Char('`'))
 		|| inserted.endsWith(QLatin1Char(']')) || inserted.endsWith(QLatin1Char(')'))
-		|| inserted.endsWith(QLatin1Char('|'))))
+		|| inserted.endsWith(QLatin1Char('|')) || inserted.endsWith(QLatin1Char('$'))))
 		m_refresh->start(350);
 }
 
 void MarkdownEditor::format(const QString &marker) {
 	const QTextCursor cursor = m_reader->textCursor();
 	const bool prefix = marker.isEmpty() || marker.endsWith(QLatin1Char(' '));
-	const int from = prefix ? cursor.block().position() : cursor.selectionStart();
-	const int to = prefix ? from : cursor.selectionEnd();
+	int from = prefix ? cursor.block().position() : cursor.selectionStart();
+	int to = prefix ? from : cursor.selectionEnd();
+	// Emphasis delimiters must touch the text, even for a drag including spaces.
+	if (!prefix && marker != QStringLiteral("`")) {
+		while (from < to && m_rendered.at(from).isSpace())
+			++from;
+		while (to > from && m_rendered.at(to - 1).isSpace())
+			--to;
+	}
 	int start, end;
 	if (!prefix && from == to) {
 		m_notice->setText(QStringLiteral("请先选中需要设置格式的文字。"));
 		m_notice->show();
 		return;
 	}
-	if (!range(from, to, start, end)) {
+	if ((!prefix && cursor.blockFormat().hasProperty(QTextFormat::BlockCodeLanguage))
+		|| !range(from, to, start, end)) {
 		rejectEdit();
 		return;
 	}
@@ -550,18 +699,42 @@ void MarkdownEditor::format(const QString &marker) {
 
 // Convert register cards for display only. Mask tags at their original offsets
 // so an edit after a card cannot accidentally match text in a style attribute.
-QString MarkdownEditor::displaySource() {
+QString MarkdownEditor::displaySource(QList<QPair<QString, QString>> &tables) {
 	m_searchable = m_source;
 	QString result;
-	static const QRegularExpression tags(R"(<(/?)(div|span|a)\b[^>]*>)", QRegularExpression::CaseInsensitiveOption);
+	m_formulas.clear();
+	m_timings.clear();
+	// Equal-length masks keep the source offsets for math, links and HTML intact.
+	QString masked = m_source;
+	static const QRegularExpression block(R"((?m)^ {0,3}(\x60{3,}|~{3,})[ \t]*([^\r\n]*)\r?\n([\s\S]*?)^ {0,3}\1[ \t]*\r?$)");
+	auto blocks = block.globalMatch(m_source);
+	while (blocks.hasNext() && m_timings.size() < 12) {
+		const auto match = blocks.next();
+		const auto lang = match.captured(2).trimmed().toLower();
+		if (lang != "wavedrom" && lang != "wavejson") continue;
+		svdiag::Wave wave;
+		QVector<svdiag::Page> pages;
+		if (!wave.parse(match.captured(3).toUtf8()).isEmpty() ||
+			!svdiag::readDiagram(wave.drawio(), pages).isEmpty() || pages.isEmpty()) continue;
+		auto image = pages.first().raster(1600, 900);
+		if (image.isNull()) continue;
+		const auto marker = QUuid::createUuid().toString(QUuid::Id128).left(16);
+		const int start = match.capturedStart();
+		const int length = match.capturedLength();
+		m_timings.append(Timing{marker, match.captured(), start, int(match.capturedStart(3)) - start,
+			int(match.capturedLength(3)), image});
+		masked.replace(start, length, ("\n\n" + marker + "\n\n").leftJustified(length, ' '));
+		m_searchable.replace(start, length, QString(length, ' '));
+	}
+	static const QRegularExpression tags(R"rx(<(/?)(div|span|a|table)\b[^>]*>|(?<![\\$])(\$\$[\s\S]{1,4096}?(?<!\\)\$\$|\$(?![\s$])(?:\\[^\n]|[^$\\\n])+(?<!\s)\$(?![\d$])))rx", QRegularExpression::CaseInsensitiveOption);
 	static const QRegularExpression href(R"rx(href\s*=\s*["']([^"']+)["'])rx", QRegularExpression::CaseInsensitiveOption);
 	static const QRegularExpression fence(R"((?:^|\n) {0,3}(`{3,}|~{3,})[^\n]*)");
-	auto fences = fence.globalMatch(m_source);
+	auto fences = fence.globalMatch(masked);
 	auto next = fences.hasNext() ? fences.next() : QRegularExpressionMatch();
 	QString delimiter;
 	int last = 0, depth = 0;
 	QStringList cells;
-	auto matches = tags.globalMatch(m_source);
+	auto matches = tags.globalMatch(masked);
 	while (matches.hasNext()) {
 		auto tag = matches.next();
 		while (next.hasMatch() && next.capturedStart() < tag.capturedStart()) {
@@ -573,13 +746,69 @@ QString MarkdownEditor::displaySource() {
 		}
 		if (!delimiter.isEmpty())
 			continue;
-		const int lineBegin = tag.capturedStart() ? m_source.lastIndexOf('\n', tag.capturedStart() - 1) + 1 : 0;
-		if (m_source.mid(lineBegin, tag.capturedStart() - lineBegin).count('`') % 2)
+		const int lineBegin = tag.capturedStart() ? masked.lastIndexOf('\n', tag.capturedStart() - 1) + 1 : 0;
+		if (masked.mid(lineBegin, tag.capturedStart() - lineBegin).count('`') % 2)
 			continue;
 		const int start = tag.capturedStart();
-		const QString content = m_source.mid(last, start - last);
+		if (start < last)
+			continue;
+		const QString content = masked.mid(last, start - last);
 		const QString name = tag.captured(2).toLower();
 		const bool closing = !tag.captured(1).isEmpty();
+		if (!tag.captured(3).isEmpty()) {
+			if (depth || tag.capturedLength() > 4096 || m_formulas.size() >= 256)
+				continue;
+			const auto raw = tag.captured();
+			const bool display = raw.startsWith("$$");
+			const auto marker = QUuid::createUuid().toString(QUuid::WithoutBraces);
+			m_formulas.append(Formula{marker, raw, start, display});
+			result += content + (display ? "\n\n" + marker + "\n\n" : marker);
+			m_searchable.replace(start, raw.size(), QString(raw.size(), ' '));
+			last = tag.capturedEnd();
+			continue;
+		}
+		if (name == "table") {
+			if (closing || depth || !masked.mid(lineBegin, start - lineBegin).trimmed().isEmpty())
+				continue;
+			static const QRegularExpression endTag(R"(</?table\b[^>]*>)", QRegularExpression::CaseInsensitiveOption);
+			const auto end = endTag.match(masked, tag.capturedEnd());
+			if (!end.hasMatch() || !end.captured().startsWith("</")
+				|| (next.hasMatch() && next.capturedStart() < end.capturedStart()))
+				continue;
+			// Rebuild only structural markup. Never forward styles, URLs or arbitrary HTML.
+			static const QRegularExpression element(R"(<(/?)([a-zA-Z0-9]+)\b[^>]*>)");
+			static const QRegularExpression span(R"rx(\s(rowspan|colspan)\s*=\s*["']?(\d+)\b)rx",
+				QRegularExpression::CaseInsensitiveOption);
+			const QString raw = masked.mid(start, end.capturedEnd() - start);
+			auto parts = element.globalMatch(raw);
+			QString html;
+			int offset = 0;
+			while (parts.hasNext()) {
+				const auto part = parts.next();
+				html += raw.mid(offset, part.capturedStart() - offset).replace("<", "&lt;");
+				offset = part.capturedEnd();
+				m_searchable.replace(start + part.capturedStart(), part.capturedLength(), QString(part.capturedLength(), ' '));
+				const auto kind = part.captured(2).toLower();
+				if (!QStringLiteral("|table|thead|tbody|tfoot|tr|th|td|p|br|b|strong|i|em|").contains("|" + kind + "|"))
+					continue;
+				html += "<" + part.captured(1) + kind;
+				if (part.captured(1).isEmpty() && (kind == "td" || kind == "th")) {
+					auto attrs = span.globalMatch(part.captured());
+					while (attrs.hasNext()) {
+						const auto attr = attrs.next();
+						const int value = attr.captured(2).toInt();
+						if (value > 1 && value <= 1000)
+							html += " " + attr.captured(1).toLower() + "=\"" + QString::number(value) + "\"";
+					}
+				}
+				html += ">";
+			}
+			const QString marker = QUuid::createUuid().toString(QUuid::WithoutBraces);
+			tables.append(qMakePair(marker, html));
+			result += content + "\n\n" + marker + "\n\n";
+			last = end.capturedEnd();
+			continue;
+		}
 		if (!depth)
 			result += content;
 		else if (!content.trimmed().isEmpty())
@@ -614,10 +843,13 @@ QString MarkdownEditor::displaySource() {
 		}
 	}
 	if (depth) {
+		tables.clear();
+		m_formulas.clear();
+		m_timings.clear();
 		m_searchable = m_source;
 		return m_source;
 	}
-	return result + m_source.mid(last);
+	return result + masked.mid(last);
 }
 
 void MarkdownEditor::jumpTo(const QString &fragment) {
@@ -655,7 +887,7 @@ void MarkdownEditor::follow(const QString &href) {
 				emit openDocument(target.canonicalFilePath(), url.fragment(QUrl::FullyDecoded));
 				return;
 			}
-			if (QStringList{"pdf", "png", "svg"}.contains(ext)
+			if (QStringList{"pdf", "png", "svg", "xlsx", "csv", "drawio", "wavejson", "wavedrom"}.contains(ext)
 				&& target.canonicalFilePath().endsWith("." + ext, Qt::CaseInsensitive)) {
 				emit openDocument(target.canonicalFilePath(), {});
 				return;
@@ -697,6 +929,17 @@ void MarkdownEditor::insertMarkup(const QString &kind) {
 				return;
 		}
 		text += "[" + (selected.isEmpty() ? kind : selected) + "](" + url.replace(" ", "%20") + ")";
+	} else if (kind == "行内公式" || kind == "独立公式") {
+		const bool block = kind == "独立公式";
+		auto formula = QInputDialog::getMultiLineText(this, kind, "LaTeX（不含外层美元符号）",
+			QString(selected).replace(QChar::ParagraphSeparator, '\n')).trimmed();
+		if (formula.isEmpty())
+			return;
+		text = block ? "\n\n$$\n" + formula + "\n$$\n\n" : "$" + formula.replace('\n', ' ') + "$";
+	} else if (kind == "时序图") {
+		QByteArray json;
+		if (!svdiag::editWave(this, json)) return;
+		text = "\n\n~~~wavedrom\n" + QString::fromUtf8(json).trimmed() + "\n~~~\n\n";
 	} else if (kind == "代码块") {
 		text = "\n\n```sv\n" + selected + "\n```\n\n";
 	} else {

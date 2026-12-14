@@ -15,6 +15,7 @@
 #include <QFileInfo>
 #ifdef Q_OS_MACOS
 #include <QFileOpenEvent>
+#include "app/StartupDialog.h"
 class MacApplication final : public QApplication {
 public:
 	using QApplication::QApplication;
@@ -31,6 +32,9 @@ protected:
 			pending.append(path);
 		else {
 			editor->setStartupChooserEnabled(false);
+			// Finder can deliver FileOpen after the startup chooser entered exec().
+			if (auto *chooser = editor->findChild<svedit::StartupDialog *>())
+				chooser->reject();
 			editor->openPathOrWorkspace(path);
 			editor->raise();
 			editor->activateWindow();

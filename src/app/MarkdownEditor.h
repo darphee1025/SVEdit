@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QWidget>
+#include <QImage>
 #include <QVector>
 
 class QAction;
@@ -45,11 +46,16 @@ private:
 	QString m_searchable, m_pressed;
 	void follow(const QString &href);
 	void insertMarkup(const QString &kind);
-	QString displaySource();
+	QString displaySource(QList<QPair<QString, QString>> &tables);
 	QTextEdit *m_reader;
 	QLabel *m_notice;
 	QTimer *m_refresh;
 	QString m_source, m_rendered, m_theme;
+	struct Timing { QString marker, raw; int start, begin, length; QImage image; };
+	QVector<Timing> m_timings;
+	struct Formula { QString marker, raw; int start; bool display; };
+	QVector<Formula> m_formulas;
+	void editFormula(int index);
 	QVector<int> m_offsets;
 	bool m_busy = false;
 };

@@ -11,10 +11,12 @@ class QScrollArea;
 class QSpinBox;
 class QTimer;
 class QTreeWidget;
+namespace svdiag { class Viewer; }
 namespace lunasvg { class Document; }
 
 namespace svedit {
 class EditorView;
+class SheetView;
 
 class MediaPreview final : public QWidget {
 	Q_OBJECT
@@ -29,6 +31,7 @@ public:
 
 signals:
 	void activated();
+	void locate(const QString &label);
 
 protected:
 	bool eventFilter(QObject *object, QEvent *event) override;
@@ -46,6 +49,10 @@ private:
 	void error(const QString &message);
 
 	EditorView *m_editor;
+	SheetView *m_sheet = nullptr;
+	svdiag::Viewer *m_drawing = nullptr;
+	bool m_wave = false;
+	bool m_csv = false;
 	QScrollArea *m_scroll;
 	QLabel *m_canvas, *m_scale, *m_status;
 	QTimer *m_resize, *m_scan;

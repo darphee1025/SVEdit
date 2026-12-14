@@ -1,3 +1,4 @@
+#include <QTextTable>
 // 多标签、脏标记与崩溃快照的端到端链路验证（offscreen，状态目录重定向到临时目录）。
 #include "app/MainWindow.h"
 #include "project/ProjectFile.h"
@@ -423,6 +424,70 @@ private slots:
 		QCOMPARE(reader->toPlainText(), QStringLiteral("Notes\ntest"));
 	}
 
+	void markdownToolbarBoldSpaces() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		QFile file(dir.filePath("bold.md"));
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		file.write("A 中文 B");
+		file.close();
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		window.resize(1500, 800);
+		QVERIFY(window.openPath(file.fileName()));
+		window.show();
+		auto *reader = window.findChild<QTextEdit *>("markdownText");
+		auto *tools = window.findChild<QToolBar *>("markdownTools");
+		QVERIFY(reader && tools);
+		QTRY_VERIFY(reader->isVisible());
+		QWidget *bold = nullptr;
+		for (auto *action : tools->actions())
+			if (action->text() == QStringLiteral("粗体"))
+				bold = tools->widgetForAction(action);
+		QVERIFY(bold);
+		QTRY_VERIFY(bold->isVisible());
+		QCoreApplication::processEvents();
+		reader->setTextCursor(reader->document()->find(" 中文 "));
+		QVERIFY(reader->textCursor().hasSelection());
+		QTest::mouseClick(bold, Qt::LeftButton);
+		QCOMPARE(window.currentEditor()->documentText(), QStringLiteral("A **中文** B"));
+		QVERIFY(reader->document()->find("中文").charFormat().fontWeight() >= QFont::Bold);
+		reader->setTextCursor(reader->document()->find(" 中文 "));
+		QVERIFY(reader->textCursor().hasSelection());
+		QTest::mouseClick(bold, Qt::LeftButton);
+		QCOMPARE(window.currentEditor()->documentText(), QStringLiteral("A 中文 B"));
+	}
+
+	void markdownHtmlTable() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toLocal8Bit());
+		QFile file(dir.filePath("regs.md"));
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		const QByteArray source("<table>\n<tr><th colspan='2'><p>版本号</p></th></tr>\n"
+			"<tr>\n<td rowspan=\"2\"><p>基本规格</p></td><td>工艺</td></tr>\n"
+			"<tr><td>电源</td></tr>\n</table>\n\n## OR-DR\n\nAfter\n\n```html\n<table><tr><td>literal</td></tr></table>\n```");
+		file.write(source);
+		file.close();
+		makeSample(dir.path(), "next.md");
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		window.show();
+		QVERIFY(window.openPath(file.fileName()));
+		auto *reader = window.findChild<QTextEdit *>("markdownText");
+		QVERIFY(reader);
+		QTRY_VERIFY(reader->toPlainText().contains("<table><tr><td>literal"));
+		auto *table = reader->document()->find("基本规格").currentTable();
+		QVERIFY(table);
+		QCOMPARE(table->cellAt(1, 0).rowSpan(), 2);
+		QCOMPARE(table->cellAt(0, 0).columnSpan(), 2);
+		QCOMPARE(reader->document()->find("OR-DR").blockFormat().headingLevel(), 2);
+		QVERIFY(!reader->toPlainText().contains("<div"));
+		QVERIFY(reader->document()->toHtml().contains("<table"));
+		reader->setTextCursor(reader->document()->find("After"));
+		reader->insertPlainText("Tail");
+		QCOMPARE(window.currentEditor()->documentText(), QString::fromUtf8(source).replace("After", "Tail"));
+	}
+
 	void markdownRegisterAndLinks() {
 		QTemporaryDir dir;
 		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toLocal8Bit());
@@ -830,6 +895,8 @@ private slots:
 		editor->setFocus();
 		QAction *completion = window.findChild<QAction *>(QStringLiteral("actionCompletion"));
 		QVERIFY(completion);
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY(editor->completionActive());
 		QTest::keyClick(editor, Qt::Key_Return);
@@ -3121,6 +3188,8 @@ private slots:
 		editor->setFocus();
 		QAction *completion = window.findChild<QAction *>(QStringLiteral("actionCompletion"));
 		QVERIFY(completion != nullptr);
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY2(editor->completionActive(), "UVM 父类方法应进入补全列表");
 		QTest::keyClicks(editor, QStringLiteral("ame"));
@@ -3135,6 +3204,8 @@ private slots:
 		QVERIFY(caret.first >= 0);
 		editor->setCaretPosition(caret.first, caret.second + 7);
 		editor->setFocus();
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY(editor->completionActive());
 		QTest::keyClicks(editor, QStringLiteral("bjection"));
@@ -3160,6 +3231,8 @@ private slots:
 		QVERIFY(caret.first >= 0);
 		editor->setCaretPosition(caret.first, caret.second + 6);
 		editor->setFocus();
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY(editor->completionActive());
 		QTest::keyClicks(editor, QStringLiteral("fo"));
@@ -3923,6 +3996,8 @@ private slots:
 
 		QAction *completion = window.findChild<QAction *>(QStringLiteral("actionCompletion"));
 		QVERIFY(completion != nullptr);
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY2(editor->completionActive(), "Ctrl+Space 应弹出补全列表");
 		QTest::keyClicks(editor, QStringLiteral("eg"));
@@ -3975,6 +4050,8 @@ private slots:
 		editor->setFocus();
 		QAction *completion = window.findChild<QAction *>(QStringLiteral("actionCompletion"));
 		QVERIFY(completion != nullptr);
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY(editor->completionActive());
 		QTest::keyClick(editor, Qt::Key_Return);
@@ -3988,6 +4065,8 @@ private slots:
 		QVERIFY(editor != nullptr);
 		editor->setCaretPosition(1, 6);
 		editor->setFocus();
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY(editor->completionActive());
 		QTest::keyClick(editor, Qt::Key_Return);
@@ -4048,6 +4127,8 @@ private slots:
 		// string 变量只列字符串方法。
 		editor->setCaretPosition(4, 9);
 		editor->setFocus();
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY2(editor->completionActive(), "string 变量后应弹出字符串方法");
 		QTest::keyClicks(editor, QStringLiteral("sub"));
@@ -4058,6 +4139,8 @@ private slots:
 		// 定长数组列数组方法。
 		editor->setCaretPosition(5, 11);
 		editor->setFocus();
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY2(editor->completionActive(), "数组变量后应弹出数组方法");
 		QTest::keyClicks(editor, QStringLiteral("so"));
@@ -4116,6 +4199,8 @@ private slots:
 		// 类成员类型是宏：`MY_IF -> my_if，补全应列出接口端口与体内信号。
 		editor->setCaretPosition(3, 11);
 		editor->setFocus();
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY2(editor->completionActive(), "接口句柄后应弹出接口成员");
 		QTest::keyClicks(editor, QStringLiteral("sig_alpha"));
@@ -4125,6 +4210,8 @@ private slots:
 
 		editor->setCaretPosition(4, 11);
 		editor->setFocus();
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY2(editor->completionActive(), "接口体内信号应可再次补全");
 		QTest::keyClicks(editor, QStringLiteral("sig_beta"));
@@ -4134,6 +4221,8 @@ private slots:
 
 		editor->setCaretPosition(5, 11);
 		editor->setFocus();
+		if (editor->gvimEnabled() && editor->gvimMode() == EditorView::GvimMode::Normal)
+			QTest::keyClick(editor, Qt::Key_I);
 		completion->trigger();
 		QVERIFY2(editor->completionActive(), "接口端口应进入候选");
 		QTest::keyClicks(editor, QStringLiteral("clk"));
@@ -5212,9 +5301,11 @@ private slots:
 
 		column->trigger();
 		QVERIFY(window.currentEditor()->columnSelectionMode());
+		QVERIFY(!window.currentEditor()->gvimEnabled());
 		QTest::keyClick(window.currentEditor(), Qt::Key_Escape);
 		QVERIFY(!window.currentEditor()->columnSelectionMode());
 		QVERIFY(!column->isChecked());
+		QVERIFY(window.currentEditor()->gvimEnabled());
 	}
 
 	void anchorActionCentersSelectedSignalInOutline() {
@@ -6710,6 +6801,31 @@ private slots:
 		QCOMPARE(editor->documentText(), QStringLiteral("module header;\nendmodule\n"));
 	}
 
+	void systemVerilogDefaultsToGvPerTab() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		for (auto name : {"top.sv", "defs.SVH", "legacy.v", "notes.md"}) {
+			QFile f(dir.filePath(name));
+			QVERIFY(f.open(QIODevice::WriteOnly));
+			f.write("example\n");
+			f.close();
+			QVERIFY(w.openPath(f.fileName()));
+			auto editor = w.currentEditor();
+			const bool sv = QString(name).toLower().contains(".sv");
+			QCOMPARE(editor->gvimEnabled(), sv);
+			if (!sv) continue;
+			QCOMPARE(editor->gvimMode(), EditorView::GvimMode::Normal);
+			QTest::keyClicks(editor, QStringLiteral("j"));
+			QCOMPARE(editor->documentText(), QStringLiteral("example\n"));
+			QTest::keyClicks(editor, QStringLiteral(":gvoff"));
+			QTest::keyClick(editor, Qt::Key_Return);
+			QVERIFY(!editor->gvimEnabled());
+		}
+		QVERIFY(w.openPath(dir.filePath("top.sv")));
+		QVERIFY(!w.currentEditor()->gvimEnabled());
+	}
 	void gvimModeTogglesEditorAndShowsStatusBar() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());
@@ -6735,9 +6851,7 @@ private slots:
 			window.mainToolBar()->actions().indexOf(gvimOpen) + 1);
 		QWidget *bar = window.findChild<QWidget *>(QStringLiteral("gvimStatusBar"));
 		QVERIFY(bar);
-		QVERIFY(!bar->isVisible());
-
-		gvimMode->trigger();
+		QCOMPARE(editor->gvimMode(), EditorView::GvimMode::Normal);
 		QVERIFY(gvimMode->isChecked());
 		QVERIFY(editor->gvimEnabled());
 		QVERIFY(bar->isVisible());
@@ -7000,7 +7114,7 @@ private slots:
 		QVERIFY(editor->insertCommittedText(QStringLiteral("// dirty\n")));
 		QAction *gvimMode = window.findChild<QAction *>(QStringLiteral("actionGvimMode"));
 		QVERIFY(gvimMode);
-		gvimMode->trigger();
+		QVERIFY(gvimMode->isChecked());
 		editor->setFocus();
 		QTRY_COMPARE(QApplication::focusWidget(), editor);
 		QTest::keyClicks(editor, QStringLiteral(":w"));
@@ -9604,6 +9718,9 @@ private slots:
 		QVERIFY(editor != nullptr);
 		editor->setFocus();
 
+		QCOMPARE(editor->gvimMode(), EditorView::GvimMode::Normal);
+		QTest::keyClick(editor, Qt::Key_I);
+		QCOMPARE(editor->gvimMode(), EditorView::GvimMode::Insert);
 		// 先提交一个真实字符让文档变脏，再输入未确认拼音
 		editor->insertCommittedText(QStringLiteral("x"));
 		for (const QChar ch : QStringLiteral("nihao")) {

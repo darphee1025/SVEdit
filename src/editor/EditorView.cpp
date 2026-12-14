@@ -4235,6 +4235,25 @@ bool EditorView::handleGvimNormalKey(QKeyEvent *event) {
 	case ':':
 		gvimEnterCommandLine(QLatin1Char(':'));
 		break;
+	case '*': {
+		const int line = currentLine();
+		const auto text = gvimLineText(line);
+		const int offset = send(SCI_GETCURRENTPOS) - gvimLineStart(line);
+		const int column = QString::fromUtf8(text.toUtf8().left(offset)).size();
+		static const QRegularExpression word(QStringLiteral("[A-Za-z0-9_$]+"));
+		auto matches = word.globalMatch(text);
+		m_gvimMessage = QStringLiteral("光标处没有单词");
+		while (matches.hasNext()) {
+			const auto match = matches.next();
+			if (match.capturedEnd() < column)
+				continue;
+			if (match.capturedStart() <= column)
+				gvimExecuteSearch(QStringLiteral("(?<![A-Za-z0-9_$])") +
+					QRegularExpression::escape(match.captured()) + QStringLiteral("(?![A-Za-z0-9_$])"), '/');
+			break;
+		}
+		break;
+	}
 	case '/':
 		gvimEnterCommandLine(QLatin1Char('/'));
 		break;
@@ -4830,6 +4849,8 @@ bool EditorView::gvimSearchSelect(const QString &pattern, bool backward, bool wr
 	const int bytePosition = static_cast<int>(send(SCI_GETCURRENTPOS));
 	const int charPosition = QString::fromUtf8(
 		utf8.left(std::clamp(bytePosition, 0, static_cast<int>(utf8.size())))).size();
+	const int backwardLimit = backward
+		? QString::fromUtf8(utf8.left(send(SCI_GETSELECTIONSTART))).size() : charPosition;
 	int firstStart = -1;
 	int firstLength = 0;
 	int lastStart = -1;
@@ -4851,7 +4872,7 @@ bool EditorView::gvimSearchSelect(const QString &pattern, bool backward, bool wr
 			start = match.capturedStart();
 			length = match.capturedLength();
 		}
-		if (backward && match.capturedStart() < charPosition) {
+		if (backward && match.capturedStart() < backwardLimit) {
 			start = match.capturedStart();
 			length = match.capturedLength();
 		}
@@ -4862,7 +4883,7 @@ bool EditorView::gvimSearchSelect(const QString &pattern, bool backward, bool wr
 	}
 	if (start < 0)
 		return false;
-	const int startByte = utf8.left(start).size();
+	const int startByte = text.left(start).toUtf8().size();
 	const int lengthByte = text.mid(start, length).toUtf8().size();
 	if (lengthByte <= 0)
 		return false;

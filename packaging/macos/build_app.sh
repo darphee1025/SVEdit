@@ -7,7 +7,8 @@ if [[ ! -f build-ghostty-macos/lib/libghostty-vt.a ]]; then
     ZIG="${ZIG:-zig}" sh third_party/libghostty-vt/rebuild.sh
 fi
 cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DSVEDIT_QT_MAJOR=6 -DCMAKE_PREFIX_PATH="$qt"
+    -DSVEDIT_QT_MAJOR=6 -DCMAKE_PREFIX_PATH="$qt" \
+    -DSVEDIT_VERSION_OVERRIDE="${SVEDIT_VERSION:-}"
 cmake --build "$build" --target svedit -j8
 
 out=${OUTPUT_DIR:-dist}
@@ -31,7 +32,12 @@ cp "$build/resources/usage-guide.html" "$res/"
     }
     print pack("a4N", "icns", 8 + length($body)), $body;
 ' > "$res/SVEdit.icns"
-plutil -insert CFBundleDocumentTypes -json '[{"CFBundleTypeName":"HDL source","CFBundleTypeRole":"Editor","LSHandlerRank":"Alternate","CFBundleTypeExtensions":["v","vh","sv","svh"]},{"CFBundleTypeName":"PDF and images","CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","CFBundleTypeExtensions":["pdf","png","svg"]}]' "$app/Contents/Info.plist"
+plutil -insert CFBundleDocumentTypes -json '[{"CFBundleTypeName":"HDL source","CFBundleTypeRole":"Editor","LSHandlerRank":"Alternate","CFBundleTypeExtensions":["v","vh","sv","svh"]},{"CFBundleTypeName":"PDF and images","CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","CFBundleTypeExtensions":["pdf","png","svg","xlsx","csv","md","markdown","drawio","wavejson","wavedrom"]}]' "$app/Contents/Info.plist"
+if [[ ${SVEDIT_VERSION:-} =~ ^v([0-9]+[.][0-9]+)$ ]]; then
+    version=${BASH_REMATCH[1]}
+    plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
+    plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+fi
 "$qt/bin/macdeployqt" "$app" -no-strip -always-overwrite
 test -f "$app/Contents/Frameworks/libpdfium.dylib"
 codesign --force --deep --sign - "$app"

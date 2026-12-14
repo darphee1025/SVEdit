@@ -1,3 +1,4 @@
+#include "Diagram.h"
 #include "app/MarkdownEditor.h"
 #include "app/MediaPreview.h"
 #include "compat/StateDirectory.h"
@@ -872,7 +873,14 @@ MainWindow::MainWindow(QWidget *parent)
 	qApp->installEventFilter(this);
 
 	// 窗口显示后再询问：不再自动加载上次项目/会话，避免大工程在启动阶段卡住。
-	QTimer::singleShot(0, this, [this] {
+	// Cocoa dispatches Finder's initial file request on the first event-loop pass.
+	// A modal chooser started before that can defer delivery until it closes.
+	int startupDelay = 0;
+#ifdef Q_OS_MACOS
+	if (m_startupChooserEnabled)
+		startupDelay = 250;
+#endif
+	QTimer::singleShot(startupDelay, this, [this] {
 		if (m_restoreOnStartup && m_startupChooserEnabled && !m_hasProject
 			&& m_tabList.isEmpty()) {
 			offerStartupChooser();
@@ -1105,8 +1113,17 @@ void MainWindow::createActions() {
 		"开启后鼠标拖拽按列选择；输入会作用于每一行。Ctrl+Alt+M 切换，ESC 退出。"));
 	connect(m_actColumnMode, &QAction::toggled, this, [this](bool enabled) {
 		for (Tab &tab : m_tabList) {
-			if (tab.editor)
-				tab.editor->setColumnSelectionMode(enabled);
+			auto *editor = tab.editor;
+			if (!editor) continue;
+			if (enabled && editor->gvimEnabled()) {
+				editor->setProperty("restoreGvAfterColumn", true);
+				editor->setGvimEnabled(false);
+			}
+			editor->setColumnSelectionMode(enabled);
+			if (!enabled && editor->property("restoreGvAfterColumn").toBool()) {
+				editor->setProperty("restoreGvAfterColumn", false);
+				editor->setGvimEnabled(true);
+			}
 		}
 		onNotice(enabled ? QStringLiteral("列编辑模式：拖拽鼠标按列选择，输入作用于所有行（ESC 退出）")
 			: QStringLiteral("已恢复普通选择模式"));
@@ -1651,6 +1668,35 @@ void MainWindow::createMenus() {
 	connect(m_languageMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildLanguageMenu);
 
 	QMenu *toolsMenu = menuBar()->addMenu(QStringLiteral("工具(&T)"));
+	toolsMenu->addAction("新建时序图…", this, [this] { createTiming(nullptr); });
+	toolsMenu->addAction("从 RTL 生成时序图…", this, [this] {
+		if (auto *editor = currentEditor()) createTiming(editor);
+	});
+	toolsMenu->addAction("打开 Draw.io 图纸…", this, [this] {
+		const auto path = QFileDialog::getOpenFileName(this, "打开 Draw.io 图纸", {}, "Draw.io (*.drawio *.xml)");
+		if (path.isEmpty()) return;
+		if (DocumentService::binaryPreviewPath(path)) {
+			openPath(path);
+			return;
+		}
+		QFile file(path);
+		if (!file.open(QIODevice::ReadOnly) || file.size() > 32 * 1024 * 1024) {
+			onNotice("无法读取图纸或文件超过 32 MiB");
+			return;
+		}
+		QDialog dialog(this);
+		dialog.resize(1050, 720);
+		dialog.setWindowTitle(QFileInfo(path).fileName());
+		auto *viewer = new svdiag::Viewer(&dialog);
+		(new QVBoxLayout(&dialog))->addWidget(viewer);
+		viewer->load(file.readAll());
+		connect(viewer, &svdiag::Viewer::locate, &dialog, [&](const QString &label) {
+			dialog.accept();
+			locateDrawingLabel(label);
+		});
+		dialog.exec();
+	});
+	toolsMenu->addSeparator();
 	toolsMenu->addAction(m_actOpenTerminal);
 	m_actOpenInGvim = toolsMenu->addAction(QStringLiteral("在 gvim 中打开当前文件(&G)"));
 	m_actOpenInGvim->setObjectName(QStringLiteral("actionOpenInGvim"));
@@ -3282,12 +3328,16 @@ void MainWindow::updateGvimUi() {
 }
 
 void MainWindow::updateGvimBar(EditorView *editor) {
-	if (!editor || !m_gvimBar || !m_gvimBar->isVisible())
+	if (!editor || !m_gvimBar || m_gvimBar->isHidden())
 		return;
 	if (m_gvimModeLabel)
 		m_gvimModeLabel->setText(editor->gvimModeLabel());
-	if (m_gvimInfoLabel)
-		m_gvimInfoLabel->setText(editor->gvimInfoText());
+	if (m_gvimInfoLabel) {
+		const auto info = editor->gvimInfoText();
+		const auto shortInfo = m_gvimInfoLabel->fontMetrics().elidedText(info, Qt::ElideMiddle, 400);
+		m_gvimInfoLabel->setText(shortInfo);
+		m_gvimInfoLabel->setToolTip(shortInfo == info ? QString() : info);
+	}
 	if (m_gvimDetailLabel)
 		m_gvimDetailLabel->setText(editor->gvimDetailText());
 }
@@ -4325,6 +4375,7 @@ void MainWindow::showTabContextMenu(QTabWidget *group, int pageIndex, const QPoi
 	QAction *drawDiagram = nullptr;
 	if (diagramUnit)
 		drawDiagram = menu.addAction(QStringLiteral("绘制模块图"));
+	QAction *drawTiming = diagramUnit ? menu.addAction("从 RTL 生成时序图…") : nullptr;
 	QAction *openGvim = menu.addAction(QStringLiteral("在 gvim 中打开（第 %1 行）")
 		.arg(tab->editor ? tab->editor->currentLine() + 1 : 1));
 	openGvim->setEnabled(!tab->document->filePath().isEmpty());
@@ -4345,6 +4396,10 @@ void MainWindow::showTabContextMenu(QTabWidget *group, int pageIndex, const QPoi
 	QAction *chosen = menu.exec(globalPos);
 	if (!chosen)
 		return;
+	if (chosen == drawTiming) {
+		createTiming(tab->editor);
+		return;
+	}
 	if (chosen == drawDiagram && diagramUnit) {
 		openModuleDiagram(diagramUnit->name, tab->document->filePath(), diagramUnit->line,
 			diagramUnit->name, false);
@@ -4389,6 +4444,14 @@ int MainWindow::addDocumentTab(const QString &path) {
 	QTabWidget *group = activeTabs();
 	tab.group = group;
 	wireEditor(tab.editor, tab.document);
+	// Initialize once per tab, preserving :gvoff across activation and reload.
+	const QString suffix = QFileInfo(path).suffix().toLower();
+	if (suffix == "sv" || suffix == "svh") {
+		if (tab.editor->columnSelectionMode())
+			tab.editor->setProperty("restoreGvAfterColumn", true);
+		else
+			tab.editor->setGvimEnabled(true);
+	}
 	m_tabList.append(tab);
 	addTabToGroup(m_tabList.last(), group);
 	const int index = m_tabList.size() - 1;
@@ -12579,7 +12642,7 @@ void MainWindow::refreshReadOnlyState(DocumentService *document) {
 	m_labelReadOnly->setVisible(readOnly);
 	if (document->binaryPreview()) {
 		m_labelReadOnly->setText(QStringLiteral("只读 · 预览"));
-		m_labelReadOnly->setToolTip(QStringLiteral("PDF 和 PNG 仅供阅读"));
+		m_labelReadOnly->setToolTip(QStringLiteral("PDF、PNG 和 XLSX 仅供阅读"));
 	} else if (lossy) {
 		m_labelReadOnly->setText(QStringLiteral("只读 · 编码问题"));
 		m_labelReadOnly->setToolTip(QStringLiteral(
@@ -15732,11 +15795,74 @@ void MainWindow::showNotificationCenter() {
 	updateNotificationButton();
 }
 
+void MainWindow::createTiming(EditorView *rtl) {
+	QByteArray data;
+	if (rtl) {
+		const auto selected = rtl->selectedText();
+		data = svdiag::Wave::fromRtl(analysisText(selected.isEmpty() ? rtl->documentText() : selected));
+		if (data.isEmpty()) {
+			onNotice("未找到信号声明，请选中 RTL 端口或信号定义。");
+			return;
+		}
+	}
+	if (!svdiag::editWave(this, data)) return;
+	QFileDialog dialog(this, "新建时序图", "timing.wavejson", "WaveJSON (*.wavejson)");
+	dialog.setAcceptMode(QFileDialog::AcceptSave);
+	dialog.setDefaultSuffix("wavejson");
+	while (dialog.exec() == QDialog::Accepted) {
+		const auto path = dialog.selectedFiles().value(0);
+		if (path.endsWith(".wavejson", Qt::CaseInsensitive) && !QFileInfo::exists(path)) {
+			QFile file(path);
+			if (file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+				if (file.write(data) == data.size() && file.flush()) {
+					file.close();
+					openPath(path);
+					return;
+				}
+				file.remove();
+			}
+		}
+		QMessageBox::warning(this, "新建时序图", "请指定可写目录下尚不存在的 .wavejson 文件。");
+	}
+}
+
+void MainWindow::locateDrawingLabel(const QString &label) {
+	QStringList choices;
+	QVector<project::ProjectIndex::Definition> defs;
+	static const QRegularExpression token("[a-zA-Z_][a-zA-Z_0-9$]*");
+	auto matches = token.globalMatch(label.left(1024));
+	while (matches.hasNext()) {
+		const auto name = matches.next().captured();
+		for (const auto &def : m_projectIndex.definitions(name)) {
+			const auto choice = QString("%1   %2:%3").arg(name, def.file).arg(def.line + 1);
+			if (!choices.contains(choice)) {
+				choices.append(choice);
+				defs.append(def);
+			}
+		}
+	}
+	if (defs.isEmpty()) {
+		onNotice("当前项目索引中未找到对应的模块定义");
+		return;
+	}
+	const int i = defs.size() == 1 ? 0 : choices.indexOf(QInputDialog::getItem(this, "定位模块", "定义", choices, 0, false));
+	if (i >= 0) jumpToLocation(defs[i].file, defs[i].line);
+}
+
 void MainWindow::syncMediaPreview(EditorView *editor, const QByteArray &raw) {
 	const QString path = editor->filePath();
 	const bool svg = path.endsWith(".svg", Qt::CaseInsensitive);
 	auto *view = editor->findChild<MediaPreview *>();
-	if (!svg && !DocumentService::binaryPreviewPath(path)) {
+	const auto ext = QFileInfo(path).suffix().toLower();
+	const bool wave = ext == "wavejson" || ext == "wavedrom" || path.endsWith(".wave.json", Qt::CaseInsensitive)
+		|| (ext == "json" && ((raw.isEmpty() && view && view->findChild<QAction *>("editTiming"))
+			|| (raw.contains("\"wave\"") && svdiag::Wave().parse(raw).isEmpty())));
+	if (view && view->property("previewType").toString() != ext) {
+		editor->setFocusProxy(nullptr);
+		delete view;
+		view = nullptr;
+	}
+	if (!svg && !wave && !path.endsWith(".csv", Qt::CaseInsensitive) && !DocumentService::binaryPreviewPath(path)) {
 		if (view) {
 			editor->setFocusProxy(nullptr);
 			delete view;
@@ -15745,6 +15871,8 @@ void MainWindow::syncMediaPreview(EditorView *editor, const QByteArray &raw) {
 	}
 	if (!view) {
 		view = new MediaPreview(editor);
+		view->setProperty("previewType", ext);
+		connect(view, &MediaPreview::locate, this, &MainWindow::locateDrawingLabel);
 		connect(view, &MediaPreview::activated, this, [this, editor] {
 			if (auto *tab = tabForEditor(editor))
 				setActiveGroup(tab->group);
@@ -15752,15 +15880,19 @@ void MainWindow::syncMediaPreview(EditorView *editor, const QByteArray &raw) {
 		view->show();
 		view->raise();
 	}
-	view->load(svg ? editor->documentText().toUtf8() : raw);
+	view->load(svg || wave ? editor->documentText().toUtf8() : raw);
 }
 
 void MainWindow::syncMarkdownEditor() {
 	if (!m_markdownAction)
 		return;
 	EditorView *editor = currentEditor();
-	if (m_svgAction)
-		m_svgAction->setVisible(editor && editor->filePath().endsWith(".svg", Qt::CaseInsensitive));
+	if (m_svgAction) {
+		bool csv = editor && editor->filePath().endsWith(".csv", Qt::CaseInsensitive);
+		const bool wave = editor && editor->findChild<QAction *>("editTiming");
+		m_svgAction->setText(wave ? "时序图 / 源码" : csv ? "CSV 表格 / 源码" : "SVG 预览 / 源码");
+		m_svgAction->setVisible(wave || csv || (editor && editor->filePath().endsWith(".svg", Qt::CaseInsensitive)));
+	}
 	const bool markdown = editor && !editor->findChild<MediaPreview *>() && !isDetachedGroup(activeTabs())
 		&& editor->languageKey() == QStringLiteral("markdown");
 	m_markdownAction->setEnabled(markdown);

@@ -1,8 +1,18 @@
+#include "Diagram.h"
 #include "app/MainWindow.h"
+#include "app/Workbook.h"
+#include "app/MathRenderer.h"
+#include <QTextEdit>
+#include <QInputDialog>
+#include <QPlainTextEdit>
+#include <QTimer>
+#include <QTableView>
 #include "app/MediaPreview.h"
 #include "doc/DocumentService.h"
 #include "editor/EditorView.h"
 #include <QAction>
+#include <QDialogButtonBox>
+#include <QPushButton>
 #include <QClipboard>
 #include <QLabel>
 #include <QLineEdit>
@@ -50,6 +60,178 @@ bool writeFile(const QString &path, const QByteArray &raw) {
 class MediaTest : public QObject {
 	Q_OBJECT
 private slots:
+	void timingAndDrawingTabs() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		auto json = svdiag::Wave::examples().first();
+		svdiag::Wave wave;
+		QVERIFY(wave.parse(json).isEmpty());
+		auto timing = dir.filePath("test.wavejson"), diagram = dir.filePath("test.drawio");
+		QVERIFY(writeFile(timing, json));
+		QVERIFY(writeFile(diagram, wave.drawio()));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		QVERIFY(w.openPath(timing));
+		auto editor = w.currentEditor();
+		auto preview = editor->findChild<MediaPreview *>();
+		QVERIFY(preview && preview->findChild<svdiag::Viewer *>()->page());
+		preview->toggleSource();
+		QVERIFY(preview->isHidden());
+		QCOMPARE(editor->documentText().toUtf8(), json);
+		preview->toggleSource();
+		auto action = preview->findChild<QAction *>("editTiming");
+		QVERIFY(action);
+		QTimer::singleShot(60, &w, [] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			if (!dialog) return;
+			auto *code = dialog->findChild<QPlainTextEdit *>("waveCode");
+			auto *buttons = dialog->findChild<QDialogButtonBox *>();
+			if (!code || !buttons) { dialog->reject(); return; }
+			code->selectAll();
+			code->insertPlainText(R"({"signal":[{"name":"test_ready","wave":"01.."}]})");
+			buttons->button(QDialogButtonBox::Ok)->click();
+		});
+		action->trigger();
+		QVERIFY(editor->documentText().contains("test_ready"));
+		QVERIFY(w.currentDocument()->isDirty());
+		editor->send(SCI_UNDO);
+		QCOMPARE(editor->documentText().toUtf8(), json);
+		QVERIFY(w.openPath(diagram));
+		QVERIFY(w.currentEditor()->writeProtected());
+		QVERIFY(w.currentEditor()->findChild<svdiag::Viewer *>()->page());
+		QVERIFY(DocumentService::binaryPreviewPath("test.drawio.xml"));
+		QVERIFY(!DocumentService::binaryPreviewPath("test.xml"));
+	}
+	void markdownTimingRoundTrip() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		auto path = dir.filePath("wave.md");
+		QByteArray raw = "Before $x$\n\n~~~wavedrom\n" + svdiag::Wave::examples().first() +
+			"~~~\n\nAfter\n\n~~~wavejson\ninvalid\n~~~\n";
+		QVERIFY(writeFile(path, raw));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		QVERIFY(w.openPath(path));
+		auto reader = w.findChild<QTextEdit *>("markdownText");
+		QVERIFY(reader);
+		QTRY_COMPARE(reader->toPlainText().count(QChar::ObjectReplacementCharacter), 2);
+		QVERIFY(reader->toPlainText().contains("invalid"));
+		reader->setTextCursor(reader->document()->find("After"));
+		reader->insertPlainText("Tail");
+		QCOMPARE(w.currentEditor()->documentText(), QString::fromUtf8(raw).replace("After", "Tail"));
+	}
+	void workbookReadOnlyAndSheets() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR",dir.filePath("state").toUtf8());
+		const auto path = dir.filePath("map.XLSX");
+		QVERIFY(QFile::copy(QFINDTESTDATA("fixtures/registers.xlsx"),path));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		QVERIFY(w.openPath(path));
+		QVERIFY(w.currentEditor()->writeProtected());
+		QVERIFY(!w.currentDocument()->save(path,"oops",nullptr,true));
+		auto table = w.currentEditor()->findChild<QTableView *>("sheetTable");
+		auto tabs = w.currentEditor()->findChild<QTabBar *>("sheetTabs");
+		QVERIFY(table && tabs);
+		QCOMPARE(tabs->count(),2);
+		QCOMPARE(table->columnSpan(0,0),4);
+		QCOMPARE(table->rowSpan(2,0),2);
+		QCOMPARE(table->model()->index(2,1).data().toString(),QString("ADC_EN"));
+		QCOMPARE(table->model()->index(4,2).data().toString(),QString("1"));
+		QCOMPARE(table->model()->index(4,2).data(Qt::ToolTipRole).toString(),QString("=SUM(C3:C4)"));
+		tabs->setCurrentIndex(1);
+		QCOMPARE(table->model()->index(1,0).data().toString(),QString("SCLK"));
+		QVERIFY(writeFile(path,"broken"));
+		w.checkExternalChanges(true,false);
+		QTRY_COMPARE(table->model()->rowCount(),0);
+	}
+	void csvSourceSearchAndCopy() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR",dir.filePath("state").toUtf8());
+		const auto path = dir.filePath("data.csv");
+		const QByteArray raw("name,value,note\r\nCLK,10,\"a,b\"\r\nADC,2,\"a\"\"b\nc\"\r\n");
+		QVERIFY(writeFile(path,raw));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		QVERIFY(w.openPath(path));
+		auto table = w.currentEditor()->findChild<QTableView *>("sheetTable");
+		auto view = w.currentEditor()->findChild<MediaPreview *>();
+		QVERIFY(table && view);
+		auto model = table->model();
+		QCOMPARE(model->rowCount(),3);
+		QCOMPARE(model->index(2,2).data().toString(),QString("a\"b\nc"));
+		QCOMPARE(model->index(1,2).data().toString(),QString("a,b"));
+		model->sort(1,Qt::AscendingOrder);
+		QCOMPARE(model->index(1,0).data().toString(),QString("ADC"));
+		QVERIFY(view->focusSearch());
+		auto query = view->findChild<QLineEdit *>("sheetQuery");
+		query->setText("CLK");
+		QTest::keyClick(query,Qt::Key_Return);
+		QCOMPARE(table->currentIndex().data().toString(),QString("CLK"));
+		for (auto a : view->findChildren<QAction *>()) {
+			if (a->text()=="复制" || a->text().startsWith("冻结") || a->text()=="筛选")
+				a->trigger();
+		}
+		QCOMPARE(QApplication::clipboard()->text(),QString("CLK"));
+		QCOMPARE(model->rowCount(),2);
+		view->toggleSource();
+		QVERIFY(view->isHidden());
+		w.currentEditor()->setDocumentText("A,B\nCLK,42");
+		view->toggleSource();
+		QCOMPARE(model->index(1,1).data().toString(),QString("42"));
+		QCOMPARE(DocumentService::prepareLoad(path).raw,raw);
+		Workbook book;
+		QVERIFY(book.load(QByteArray::fromHex("d6d0cec42c31"),true).isEmpty());
+		QCOMPARE(book.sheets.first().cells.value(0).text,QString("中文"));
+		QVERIFY(!book.load("\"unterminated",true).isEmpty());
+	}
+	void markdownMathRoundTrip() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR",dir.filePath("state").toUtf8());
+		const auto path = dir.filePath("math.md");
+		const QByteArray raw("ADC $x^2$ value\n\n$$\n\\frac{a}{b}\n$$\n\nAfter\n\n`$code$`\n\n```sv\n$past$\n```");
+		QVERIFY(writeFile(path,raw));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.resize(1240,800);
+		w.show();
+		QVERIFY(w.openPath(path));
+		auto reader = w.findChild<QTextEdit *>("markdownText");
+		QVERIFY(reader);
+		QTRY_COMPARE(reader->toPlainText().count(QChar::ObjectReplacementCharacter),2);
+		QVERIFY(reader->toPlainText().contains("$code$"));
+		QVERIFY(reader->toPlainText().contains("$past$"));
+		reader->setTextCursor(reader->document()->find("After"));
+		reader->insertPlainText("Tail");
+		QCOMPARE(w.currentEditor()->documentText(),QString::fromUtf8(raw).replace("After","Tail"));
+		QApplication::processEvents();
+		QTextCursor eq(reader->document());
+		eq.setPosition(reader->toPlainText().indexOf(QChar::ObjectReplacementCharacter));
+		reader->setTextCursor(eq);
+		reader->ensureCursorVisible();
+		const auto point = reader->cursorRect(eq).center() + QPoint(3,0);
+		QVERIFY(reader->viewport()->rect().contains(point));
+		QTimer::singleShot(50, reader, [] {
+			if (auto dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+				if (auto input = dialog->findChild<QPlainTextEdit *>())
+					input->setPlainText("y^3");
+				else
+					dialog->setTextValue("y^3");
+				dialog->accept();
+			}
+		});
+		QTest::mouseClick(reader->viewport(),Qt::LeftButton,Qt::NoModifier,point);
+		QVERIFY(w.currentEditor()->documentText().contains("$y^3$"));
+		QString error;
+		auto img = renderFormula("\\begin{cases}0 & x<1\\\\1 & x>1\\end{cases}",true,Qt::black,error);
+		QVERIFY2(!img.isNull(),qPrintable(error));
+		QVERIFY(renderFormula("\\frac{a}",true,Qt::black,error).isNull());
+		QVERIFY(!error.isEmpty());
+	}
 	void pdfSearchAndCopy() {
 		QTemporaryDir dir;
 		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());

@@ -1,4 +1,7 @@
+#include "Diagram.h"
+#include <QMessageBox>
 #include "app/MediaPreview.h"
+#include "app/SheetView.h"
 #include "editor/EditorView.h"
 #include "resources/ResourcePaths.h"
 #include <lunasvg.h>
@@ -41,6 +44,64 @@ MediaPreview::MediaPreview(EditorView *editor) : QWidget(editor), m_editor(edito
 	auto split = new QSplitter(this);
 	layout->addWidget(split, 1);
 	const QString ext = QFileInfo(editor->filePath()).suffix().toLower();
+	m_wave = ext == "wavejson" || ext == "wavedrom" || ext == "json";
+	if (m_wave || ext == "drawio" || ext == "xml") {
+		delete split;
+		m_scroll->hide();
+		m_scroll->setWidget(m_canvas);
+		m_scale->hide();
+		m_status->setTextFormat(Qt::PlainText);
+		m_status->hide();
+		layout->addWidget(m_status);
+		m_drawing = new svdiag::Viewer(this);
+		layout->addWidget(m_drawing, 1);
+		connect(m_drawing, &svdiag::Viewer::locate, this, &MediaPreview::locate);
+		if (m_wave) {
+			bar->addAction("编辑时序图…", this, [this] {
+				const auto before = m_editor->documentText().toUtf8();
+				auto data = before;
+				if (m_editor->writeProtected()) {
+					QMessageBox::information(this, "时序图", "文档只读");
+					return;
+				}
+				if (!svdiag::editWave(this, data) || data == before)
+					return;
+				if (m_editor->documentText().toUtf8() != before ||
+					!m_editor->replaceRangeWithText(0, before.size(), QString::fromUtf8(data)))
+					QMessageBox::warning(this, "时序图", "文档已变化或不可写，未应用修改");
+				else
+					load(data);
+			})->setObjectName("editTiming");
+			bar->addAction("源码", this, &MediaPreview::toggleSource);
+			m_resize->setSingleShot(true);
+			connect(editor, &EditorView::textModified, this, [this] {
+				if (!isHidden()) m_resize->start(150);
+			});
+			connect(m_resize, &QTimer::timeout, this, [this] { load(m_editor->documentText().toUtf8()); });
+		} else {
+			bar->hide();
+		}
+		for (auto child : findChildren<QWidget *>())
+			child->installEventFilter(this);
+		editor->setFocusProxy(m_drawing);
+		return;
+	}
+	m_csv = ext == "csv";
+	if (m_csv || ext == "xlsx") {
+		delete split;
+		m_scroll->hide();
+		m_scroll->setWidget(m_canvas);
+		m_status->hide();
+		m_scale->hide();
+		if (m_csv)
+			bar->addAction("源码", this, &MediaPreview::toggleSource);
+		m_sheet = new SheetView(this,bar);
+		layout->addWidget(m_sheet,1);
+		for (auto child : findChildren<QWidget *>())
+			child->installEventFilter(this);
+		editor->setFocusProxy(m_sheet);
+		return;
+	}
 	if (ext == "svg")
 		bar->addAction("源码", this, &MediaPreview::toggleSource);
 	if (ext == "pdf") {
@@ -122,6 +183,23 @@ void MediaPreview::error(const QString &message) {
 }
 
 void MediaPreview::load(const QByteArray &bytes) {
+	if (m_drawing) {
+		if (!m_wave) {
+			m_drawing->load(bytes);
+			return;
+		}
+		svdiag::Wave wave;
+		const auto error = wave.parse(bytes);
+		m_status->setText(error + "  请切换到源码修改。");
+		m_status->setVisible(!error.isEmpty());
+		m_drawing->setVisible(error.isEmpty());
+		if (error.isEmpty()) m_drawing->load(wave.drawio());
+		return;
+	}
+	if (m_sheet) {
+		m_sheet->load(bytes,m_csv);
+		return;
+	}
 	m_status->hide();
 	m_hits.clear();
 	m_size = {};
@@ -187,10 +265,12 @@ void MediaPreview::load(const QByteArray &bytes) {
 void MediaPreview::toggleSource() {
 	if (isHidden()) {
 		show();
-		load(m_editor->documentText().toUtf8());
+		if (!m_sheet || !m_sheet->legacyCsv())
+			load(m_editor->documentText().toUtf8());
 		raise();
-		m_editor->setFocusProxy(m_scroll);
-		m_scroll->setFocus();
+		QWidget *target = m_drawing ? static_cast<QWidget *>(m_drawing) : m_sheet ? static_cast<QWidget *>(m_sheet) : m_scroll;
+		m_editor->setFocusProxy(target);
+		target->setFocus();
 	} else {
 		m_editor->setFocusProxy(nullptr);
 		hide();
@@ -221,7 +301,12 @@ void MediaPreview::page(int number) {
 }
 
 void MediaPreview::showEvent(QShowEvent *) {
-	m_resize->start(0);
+	if (!m_drawing) {
+		m_resize->start(0);
+	} else {
+		// The startup docks finish sizing after the initial scene is loaded.
+		QTimer::singleShot(150, m_drawing, &svdiag::Viewer::fit);
+	}
 }
 
 void MediaPreview::zoom(double factor) {
@@ -231,6 +316,8 @@ void MediaPreview::zoom(double factor) {
 }
 
 void MediaPreview::render() {
+	if (m_sheet || m_drawing)
+		return;
 	if (m_size.isEmpty() || !std::isfinite(m_size.width()) || !std::isfinite(m_size.height())) {
 		if (m_status->isHidden() || m_svg)
 			error("无法显示此页或图片，请检查文件内容");
@@ -273,6 +360,14 @@ void MediaPreview::render() {
 }
 
 bool MediaPreview::focusSearch() {
+	if (m_drawing) {
+		m_drawing->focusSearch();
+		return true;
+	}
+	if (m_sheet) {
+		m_sheet->focusSearch();
+		return true;
+	}
 	if (!m_query)
 		return false;
 	m_query->setFocus();
