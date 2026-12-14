@@ -865,6 +865,9 @@ private:
 	QFileSystemWatcher *m_templateWatcher = nullptr;
 	QTimer *m_templateReloadTimer = nullptr;
 	QString m_templateDirectory;
+#ifdef Q_OS_MACOS
+	QHash<QString, QDateTime> m_templateStamps;
+#endif
 	issues::IssueStore m_issueStore;
 	/// 项目索引/UVM 结果不变时复用这份转换结果，避免每次打字都重建全部项目条目。
 	QVector<issues::Issue> m_projectIssues;

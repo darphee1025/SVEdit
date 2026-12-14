@@ -5063,12 +5063,14 @@ private slots:
 			QMessageBox *box = nullptr;
 			for (QWidget *widget : QApplication::topLevelWidgets()) {
 				auto *candidate = qobject_cast<QMessageBox *>(widget);
-				if (candidate && candidate->windowTitle() == QStringLiteral("强制同步 Perforce")
+				if (candidate && candidate->text().startsWith(QStringLiteral("强制同步 "))
 					&& candidate->isVisible()) {
 					box = candidate;
 					break;
 				}
 			}
+			if (!box && QApplication::activeModalWidget())
+				QApplication::activeModalWidget()->close();
 			QVERIFY(box != nullptr);
 			auto *ack = box->findChild<QCheckBox *>();
 			QVERIFY(ack != nullptr);
@@ -5181,12 +5183,14 @@ private slots:
 			QMessageBox *box = nullptr;
 			for (QWidget *widget : QApplication::topLevelWidgets()) {
 				auto *candidate = qobject_cast<QMessageBox *>(widget);
-				if (candidate && candidate->windowTitle() == QStringLiteral("在 gvim 中打开")
+				if (candidate && candidate->informativeText().contains(QStringLiteral("gvim 打开的是磁盘版本"))
 					&& candidate->isVisible()) {
 					box = candidate;
 					break;
 				}
 			}
+			if (!box && QApplication::activeModalWidget())
+				QApplication::activeModalWidget()->close();
 			QVERIFY(box != nullptr);
 			for (QPushButton *button : box->findChildren<QPushButton *>()) {
 				if (button->text() == QStringLiteral("取消")) {

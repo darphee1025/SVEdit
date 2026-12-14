@@ -2240,6 +2240,22 @@ void MainWindow::initializeTemplateLibrary() {
 	connect(m_templateReloadTimer, &QTimer::timeout, this,
 		[this] { reloadTemplateLibrary(true); });
 	refreshTemplateWatchPaths();
+#ifdef Q_OS_MACOS
+	// FSEvents can miss changes while the native watch is being registered.
+	// Check metadata only, and rescan templates only when a watched path changes.
+	auto *poll = new QTimer(this);
+	poll->setInterval(1000);
+	connect(poll, &QTimer::timeout, this, [this] {
+		if (m_templateReloadTimer->isActive()) return;
+		for (auto it = m_templateStamps.cbegin(); it != m_templateStamps.cend(); ++it) {
+			if (QFileInfo(it.key()).lastModified() != it.value()) {
+				m_templateReloadTimer->start();
+				break;
+			}
+		}
+	});
+	poll->start();
+#endif
 }
 
 void MainWindow::reloadTemplateLibrary(bool notify) {
@@ -2284,6 +2300,12 @@ void MainWindow::refreshTemplateWatchPaths() {
 		if (!seen.contains(path))
 			m_templateWatcher->removePath(path);
 	}
+#ifdef Q_OS_MACOS
+	m_templateStamps.clear();
+	m_templateStamps.insert(m_templateDirectory, root.lastModified());
+	for (const auto &path : paths)
+		if (root.exists()) m_templateStamps.insert(path, QFileInfo(path).lastModified());
+#endif
 	m_templateWatcher->addPaths(paths);
 }
 

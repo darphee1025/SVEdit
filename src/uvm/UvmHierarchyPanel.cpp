@@ -1,3 +1,4 @@
+#include "app/ActivationTree.h"
 #include "uvm/UvmHierarchyPanel.h"
 #include "app/FilterHighlightDelegate.h"
 #include "app/PanelMenuButton.h"
@@ -171,7 +172,7 @@ UvmHierarchyPanel::UvmHierarchyPanel(QWidget *parent)
 	splitter->setChildrenCollapsible(false);
 
 	m_viewStack = new QStackedWidget(splitter);
-	m_tree = new QTreeWidget(m_viewStack);
+	m_tree = new ActivationTree(m_viewStack);
 	m_tree->setObjectName(QStringLiteral("uvmTree"));
 	m_tree->setHeaderHidden(true);
 	m_tree->setUniformRowHeights(true);
@@ -193,7 +194,7 @@ UvmHierarchyPanel::UvmHierarchyPanel(QWidget *parent)
 	connect(m_tree, &QTreeWidget::itemCollapsed, this,
 		[this](QTreeWidgetItem *) { updateExpandCollapseButton(); });
 	m_viewStack->addWidget(m_tree);
-	m_files = new QTreeWidget(m_viewStack);
+	m_files = new ActivationTree(m_viewStack);
 	m_files->setObjectName(QStringLiteral("uvmFiles"));
 	m_files->setHeaderHidden(true);
 	m_files->setUniformRowHeights(true);
@@ -269,7 +270,7 @@ UvmHierarchyPanel::UvmHierarchyPanel(QWidget *parent)
 	memberHeader->addWidget(m_scopeArrow);
 	membersLayout->addLayout(memberHeader);
 
-	m_members = new QTreeWidget(membersBox);
+	m_members = new ActivationTree(membersBox);
 	m_members->setObjectName(QStringLiteral("uvmMembers"));
 	m_members->setColumnCount(3);
 	m_members->setHeaderLabels({QStringLiteral("名称"), QStringLiteral("类别"),

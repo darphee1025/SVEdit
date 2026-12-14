@@ -1,3 +1,4 @@
+#include "app/ActivationTree.h"
 #include "hierarchy/HierarchyPanel.h"
 #include "app/FilterHighlightDelegate.h"
 #include "app/PanelMenuButton.h"
@@ -244,7 +245,7 @@ HierarchyPanel::HierarchyPanel(QWidget *parent)
 	layout->addWidget(m_filter);
 
 	m_stack = new QStackedWidget(this);
-	m_tree = new QTreeWidget(this);
+	m_tree = new ActivationTree(this);
 	m_tree->setObjectName(QStringLiteral("hierarchyTree"));
 	m_tree->setHeaderHidden(true);
 	m_tree->setUniformRowHeights(true);
@@ -266,7 +267,7 @@ HierarchyPanel::HierarchyPanel(QWidget *parent)
 	connect(m_tree, &QWidget::customContextMenuRequested, this, &HierarchyPanel::showContextMenu);
 	m_stack->addWidget(m_tree);
 
-	m_files = new QTreeWidget(this);
+	m_files = new ActivationTree(this);
 	m_files->setObjectName(QStringLiteral("hierarchyFiles"));
 	m_files->setHeaderHidden(true);
 	m_files->setUniformRowHeights(true);

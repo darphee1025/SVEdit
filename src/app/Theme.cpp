@@ -424,7 +424,7 @@ QString statusIconHtml(SemanticTier tier) {
 		return QString();
 	// 图标走实体编号：富文本里直接放非 ASCII 字符在个别 Qt5 字体下会掉字。
 	return QStringLiteral("<span style=\"color:%1; font-weight:600;\">&#%2;</span>")
-		.arg(semanticColorHtml(tier)).arg(glyph.unicode());
+		.arg(semanticColorHtml(tier)).arg(static_cast<unsigned int>(glyph.unicode()));
 }
 
 namespace {

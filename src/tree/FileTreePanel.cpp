@@ -282,8 +282,8 @@ public:
 			return QSortFilterProxyModel::data(index, role);
 		const QModelIndex source = mapToSource(index);
 		if (index.column() == 1) {
-			if (fs->isDir(source))
-				return QSortFilterProxyModel::data(index, role);
+			if (fs->isDir(source.sibling(source.row(), 0)))
+				return role == Qt::DisplayRole ? QVariant() : QSortFilterProxyModel::data(index, role);
 			if (role == Qt::DisplayRole)
 				return FileTreePanel::formatFileSize(fs->size(source));
 			if (role == Qt::TextAlignmentRole)
@@ -1620,7 +1620,10 @@ void FileTreePanel::applyP4GroupState() {
 }
 
 QString FileTreePanel::trashDirectory(const QString &subdir) const {
-	QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+	// This view uses the freedesktop Trash layout, including an explicit XDG data root.
+	QString base = qEnvironmentVariable("XDG_DATA_HOME");
+	if (!QDir::isAbsolutePath(base))
+		base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
 	if (base.isEmpty())
 		base = QDir::homePath() + QStringLiteral("/.local/share");
 	return QDir(base).filePath(QStringLiteral("Trash/%1").arg(subdir));

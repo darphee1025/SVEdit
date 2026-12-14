@@ -1,3 +1,4 @@
+#include "app/ActivationTree.h"
 #include "tasks/TasksPanel.h"
 #include "app/PanelMenuButton.h"
 #include <QDockWidget>
@@ -122,7 +123,7 @@ TasksPanel::TasksPanel(QWidget *parent)
 	header->addWidget(m_panelMenu);
 	layout->addLayout(header);
 
-	m_tree = new QTreeWidget(this);
+	m_tree = new ActivationTree(this);
 	m_tree->setObjectName(QStringLiteral("taskTree"));
 	m_tree->setColumnCount(4);
 	m_tree->setHeaderLabels({ QString(), QStringLiteral("标签"), QStringLiteral("位置"),
