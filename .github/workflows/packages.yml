@@ -5,33 +5,11 @@ on:
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: a099dd0635226a2eb9c9f0a4ca9658f816c7c32e
-          persist-credentials: false
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.8.3'
-          arch: win64_mingw
-          tools: 'tools_mingw1310,qt.tools.win64_mingw1310'
-      - shell: pwsh
-        run: |
-          $env:PATH = "$env:QT_ROOT_DIR/../../Tools/mingw1310_64/bin;$env:PATH"
-          ./packaging/windows/build_app.ps1 -Version v261213.1 -Jobs 4
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: dist/*.zip
-          if-no-files-found: error
   deepin:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: a099dd0635226a2eb9c9f0a4ca9658f816c7c32e
           persist-credentials: false
       - run: docker build -f packaging/deepin25/Dockerfile -t deepin-builder .
       - run: |

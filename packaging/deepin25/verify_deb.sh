@@ -57,13 +57,13 @@ done
 ok "启动器、资源、桌面入口与标准尺寸图标路径完整"
 
 [ ! -e "$ROOT/usr/lib/svedit/bin/qt.conf" ] || fail "DEB 不应包含便携包 qt.conf"
-[ -z "$(find "$ROOT/usr/lib/svedit" -type f \( -name '*.so' -o -name '*.so.*' \) -print -quit)" ] \
-	|| fail "DEB 不应携带 Qt 或其他动态库"
+[ -z "$(find "$ROOT/usr/lib/svedit" -type f ! -path "$ROOT/usr/lib/svedit/bin/libpdfium.so" \( -name '*.so' -o -name '*.so.*' \) -print -quit)" ] \
+	|| fail "DEB 仅允许内置 PDFium 动态库"
 [ -z "$(find "$ROOT/usr" -type d -name plugins -path '*svedit*' -print -quit)" ] \
 	|| fail "DEB 不应携带便携包 plugins/"
-ok "DEB 未捆绑 Qt 与动态库"
+ok "DEB 只携带 PDFium，Qt 使用系统库"
 
-for bin in svedit svedit_pinyin_index; do
+for bin in svedit svedit_pinyin_index libpdfium.so; do
 	elf="$ROOT/usr/lib/svedit/bin/$bin"
 	if readelf -d "$elf" 2>/dev/null | grep -qE 'RPATH|RUNPATH'; then
 		fail "$bin 仍带构建路径 RPATH/RUNPATH"
