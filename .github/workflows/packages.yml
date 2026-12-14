@@ -1,0 +1,55 @@
+name: SVEdit release packages
+on:
+  push:
+    branches: [codex/packages-261213]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a099dd0635226a2eb9c9f0a4ca9658f816c7c32e
+          persist-credentials: false
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_mingw
+          tools: 'tools_mingw1310,qt.tools.win64_mingw1310'
+      - shell: pwsh
+        run: |
+          $env:PATH = "$env:QT_ROOT_DIR/../../Tools/mingw1310_64/bin;$env:PATH"
+          ./packaging/windows/build_app.ps1 -Version v261213.1 -Jobs 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.zip
+          if-no-files-found: error
+  deepin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a099dd0635226a2eb9c9f0a4ca9658f816c7c32e
+          persist-credentials: false
+      - run: docker build -f packaging/deepin25/Dockerfile -t deepin-builder .
+      - run: |
+          mkdir -p build-deepin25 dist
+          sudo chown 1000:1000 build-deepin25 dist
+          docker run --rm -v "$PWD:/src/svedit" deepin-builder bash -ec '
+            cmake -S . -B build-deepin25 -G Ninja -DCMAKE_BUILD_TYPE=Release -DSVEDIT_QT_MAJOR=6 -DSVEDIT_VERSION_OVERRIDE=v261213.1
+            cmake --build build-deepin25 --target svedit tst_media_preview -j4
+            ctest --test-dir build-deepin25 -R "^tst_media_preview$" --output-on-failure
+            bash tools/make_bundle.sh --build build-deepin25 --out dist/svedit-deepin25 --baseline deepin25 --qt-plugins "$(qmake6 -query QT_INSTALL_PLUGINS)"
+            bash tools/verify_bundle.sh dist/svedit-deepin25 deepin25
+            bash packaging/deepin25/build_deb.sh --build build-deepin25 --bundle dist/svedit-deepin25 --version v261213.1 --out dist/svedit-deepin25-v261213.1.deb
+            bash packaging/deepin25/verify_deb.sh dist/svedit-deepin25-v261213.1.deb
+            tar czf dist/svedit-deepin25-v261213.1.tar.gz -C dist svedit-deepin25'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deepin
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+          if-no-files-found: error
