@@ -33,6 +33,20 @@
 
 - 扫描版 PDF 可阅读，搜索和复制需要文本层。暂不支持 OCR 或密码保护的 PDF。
 - SVG 支持静态图形和内嵌图片，不读取外部图片。嵌入 HTML 的图纸可能缺少部分标签。PNG 上限为 6400 万像素。
-- 本次二进制包面向 macOS Apple Silicon 与 CentOS 7.9 基线的 Linux x86_64。macOS 包使用本地临时签名，未公证。Windows 和 deepin 25 未提供本版二进制包。
+
+## 下载与运行
+
+| 平台 | 下载 | 使用方式 |
+|---|---|---|
+| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-v261213.1-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
+| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-v261213.1-macOS-arm64.zip) | 解压后打开 SVEdit.app |
+| Windows x64 | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-Windows-x64-v261213.1.zip) | 解压到可写目录，运行 SVEdit.exe |
+| CentOS 7.9 / Rocky 8.10 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-centos7-v261213.1.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
+| deepin 25 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.tar.gz) | 自带 Qt6，解压后运行 `./svedit` |
+| deepin 25 amd64 | [DEB](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.deb) | 使用系统 Qt6，执行 `sudo apt install ./svedit-deepin25-v261213.1.deb` |
+
+[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261213.1)
+
+macOS 应用使用本地临时签名，未公证。Windows 绿色版未签名，使用独立终端。
 
 更多操作见 [PDF、SVG 和 PNG 预览](../../使用指南/45-文档与图片预览.md)和 [Markdown 编辑](../../使用指南/44-Markdown.md)。

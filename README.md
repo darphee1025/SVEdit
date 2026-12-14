@@ -9,12 +9,18 @@ SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代�
 
 [下载 v261213.1 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261213.1) · [查看本次更新和截图](docs/releases/v261213.1/README.md)
 
-| 平台 | 下载文件 | 使用方式 |
+| 平台 | 下载 | 使用方式 |
 |---|---|---|
-| macOS Apple Silicon | [SVEdit-v261213.1-macOS-arm64.zip](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-v261213.1-macOS-arm64.zip) | 解压后打开 SVEdit.app。本地签名，未公证 |
-| Linux x86_64，CentOS 7.9 基线 | [svedit-centos7-v261213.1.tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-centos7-v261213.1.tar.gz) | 解压后运行目录中的 `./svedit`，自带 Qt 5.15 |
+| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-v261213.1-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
+| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-v261213.1-macOS-arm64.zip) | 解压后打开 SVEdit.app |
+| Windows x64 | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-Windows-x64-v261213.1.zip) | 解压到可写目录，运行 SVEdit.exe |
+| CentOS 7.9 / Rocky 8.10 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-centos7-v261213.1.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
+| deepin 25 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.tar.gz) | 自带 Qt6，解压后运行 `./svedit` |
+| deepin 25 amd64 | [DEB](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.deb) | 使用系统 Qt6，执行 `sudo apt install ./svedit-deepin25-v261213.1.deb` |
 
-本次 GitHub 发布提供以上两个平台的二进制包和[对应源码](https://github.com/darphee1025/SVEdit/tree/v261213.1)。Windows x64 和 deepin 25 的[上一版安装包](https://github.com/darphee1025/SVEdit/releases/tag/v261213.0)不含本次更新。
+[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261213.1)
+
+macOS 应用使用本地临时签名，未公证。Windows 绿色版未签名，使用独立终端。
 
 ## v261213.1 新增文档阅读和编辑
 
