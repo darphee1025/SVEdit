@@ -1,0 +1,12 @@
+[package]
+name = "svwave-reader"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+wellen = "=0.25.7"
+serde_json = "1"
+
+[profile.release]
+strip = true

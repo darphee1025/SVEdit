@@ -11,6 +11,7 @@ class QScrollArea;
 class QSpinBox;
 class QTimer;
 class QTreeWidget;
+namespace svwave { class WaveView; }
 namespace svdiag { class Viewer; }
 namespace lunasvg { class Document; }
 
@@ -50,6 +51,7 @@ private:
 
 	EditorView *m_editor;
 	SheetView *m_sheet = nullptr;
+	svwave::WaveView *m_sim = nullptr;
 	svdiag::Viewer *m_drawing = nullptr;
 	bool m_wave = false;
 	bool m_csv = false;

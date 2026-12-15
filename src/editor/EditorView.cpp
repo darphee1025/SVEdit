@@ -482,7 +482,7 @@ EditorView::EditorView(QWidget *parent)
 		connect(timer, &QTimer::timeout, this, [this] { dumpKeyLatency("tick"); });
 		timer->start();
 	}
-	m_theme = themeById(QStringLiteral("light")).editor;
+	m_theme = currentTheme().editor;
 	configureBase();
 	m_portTimer = new QTimer(this);
 	m_portTimer->setSingleShot(true);
@@ -4092,13 +4092,53 @@ bool EditorView::handleGvimKey(QKeyEvent *event) {
 bool EditorView::handleGvimNormalKey(QKeyEvent *event) {
 	const int key = event->key();
 	const QString typed = event->text();
-	const QChar ch = typed.size() == 1 ? typed.at(0) : QChar();
+	QChar ch = typed.size() == 1 ? typed.at(0) : QChar();
 	m_gvimMessage.clear();
 
 	if (key == Qt::Key_Escape) {
 		gvimResetPending();
 		m_gvimMessage.clear();
 		emit gvimStateChanged();
+		return true;
+	}
+	// Qt may mark arrow and page keys as keypad keys, even on laptops.
+	const auto mods = event->modifiers() & ~Qt::KeypadModifier;
+	bool control = mods == Qt::ControlModifier;
+#ifdef Q_OS_MACOS
+	// The physical Control key is Meta in Qt on macOS.
+	control = control || mods == Qt::MetaModifier;
+#endif
+	if (mods == Qt::NoModifier) {
+		switch (key) {
+		case Qt::Key_Left: ch = 'h'; break;
+		case Qt::Key_Down: ch = 'j'; break;
+		case Qt::Key_Up: ch = 'k'; break;
+		case Qt::Key_Right: ch = 'l'; break;
+		default: break;
+		}
+	}
+	const bool pageKey = mods == Qt::NoModifier && (key == Qt::Key_PageDown || key == Qt::Key_PageUp);
+	const bool full = pageKey || (control && (key == Qt::Key_F || key == Qt::Key_B));
+	const bool half = control && (key == Qt::Key_D || key == Qt::Key_U);
+	if (full || half) {
+		const int direction = (key == Qt::Key_PageUp || key == Qt::Key_B || key == Qt::Key_U) ? -1 : 1;
+		const int first = static_cast<int>(send(SCI_GETFIRSTVISIBLELINE));
+		const int distance = full ? gvimTakeCount() : (m_gvimCountText.isEmpty()
+			? std::max(1, static_cast<int>(send(SCI_LINESONSCREEN)) / 2) : gvimTakeCount());
+		for (int i = 0; i < distance; ++i) {
+			const auto before = send(SCI_GETCURRENTPOS);
+			if (full)
+				send(direction > 0 ? SCI_PAGEDOWN : SCI_PAGEUP);
+			else
+				send(direction > 0 ? SCI_LINEDOWN : SCI_LINEUP);
+			if (send(SCI_GETCURRENTPOS) == before) break;
+		}
+		if (half) {
+			const auto top = std::max<qint64>(0, first + qint64(direction) * distance);
+			send(SCI_SETFIRSTVISIBLELINE, static_cast<uptr_t>(top));
+			send(SCI_SCROLLCARET);
+		}
+		gvimFinishNormal();
 		return true;
 	}
 	if (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) {
@@ -6836,7 +6876,7 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 	traceLoad->setEnabled(!symbol.isEmpty());
 	QAction *diagramAction = menu.addAction(QStringLiteral("加入模块图"));
 	diagramAction->setEnabled(!symbol.isEmpty());
-	diagramAction->setToolTip(QStringLiteral("把当前信号加入模块图（Ctrl+W）"));
+	diagramAction->setToolTip(QStringLiteral("把当前信号加入模块图（Ctrl+Shift+W）"));
 	QAction *drawDiagram = menu.addAction(QStringLiteral("绘制模块图"));
 	drawDiagram->setEnabled(!symbol.isEmpty());
 	drawDiagram->setToolTip(QStringLiteral("绘制光标处模块/实例对应的模块图"));

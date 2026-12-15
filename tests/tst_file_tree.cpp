@@ -1824,14 +1824,18 @@ private slots:
 		QTreeView *view = panel.findChild<QTreeView *>(QStringLiteral("fileTreeView"));
 		QVERIFY(view);
 		QTRY_VERIFY_WITH_TIMEOUT(panel.selectPath(a), 3000);
-		const QModelIndex ia = view->currentIndex();
-		QVERIFY(ia.isValid());
-		// 目录是异步填充的：选中 a 时兄弟行可能还没进模型，等到 b.sv 出现再取。
-		QModelIndex ib;
+		// QFileSystemModel can insert or sort siblings after selecting a.
+		QModelIndex ia, ib;
 		QTRY_VERIFY_WITH_TIMEOUT(([&] {
-			ib = view->model()->index(ia.row() + 1, 0, ia.parent());
-			return ib.isValid()
-				&& view->model()->data(ib).toString() == QStringLiteral("b.sv");
+			if (!panel.selectPath(a)) return false;
+			ia = view->currentIndex();
+			if (!ia.isValid()) return false;
+			auto *model = view->model();
+			for (int row = 0; row < model->rowCount(ia.parent()); ++row) {
+				ib = model->index(row, 0, ia.parent());
+				if (model->data(ib).toString() == QStringLiteral("b.sv")) return true;
+			}
+			return false;
 		}()), 3000);
 		view->selectionModel()->select(ib, QItemSelectionModel::Select | QItemSelectionModel::Rows);
 		QCOMPARE(view->selectionModel()->selectedRows(0).size(), 2);

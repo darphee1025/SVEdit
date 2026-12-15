@@ -46,8 +46,12 @@ DocumentService::DocumentService(QObject *parent)
 	: QObject(parent) {
 }
 
+bool DocumentService::waveformPath(const QString &path) {
+	return path.endsWith(".vcd", Qt::CaseInsensitive) || path.endsWith(".fst", Qt::CaseInsensitive);
+}
+
 bool DocumentService::binaryPreviewPath(const QString &path) {
-	return path.endsWith(".drawio", Qt::CaseInsensitive) || path.endsWith(".drawio.xml", Qt::CaseInsensitive)
+	return waveformPath(path) || path.endsWith(".drawio", Qt::CaseInsensitive) || path.endsWith(".drawio.xml", Qt::CaseInsensitive)
 		|| path.endsWith(".xlsx", Qt::CaseInsensitive) || path.endsWith(".pdf", Qt::CaseInsensitive) || path.endsWith(".png", Qt::CaseInsensitive);
 }
 
@@ -86,6 +90,12 @@ ExternalCheck DocumentService::checkExternal() const {
 	const qint64 statSize = info.size();
 	if (statMtime == m_baselineMtimeMs && statSize == m_baselineSize)
 		return check;
+	if (waveformPath(m_filePath)) {
+		check.changed = true;
+		check.diskHash = QByteArray::number(statSize) + ":" + QByteArray::number(statMtime);
+		check.detail = QStringLiteral("波形文件已更新");
+		return check;
+	}
 
 	QFile file(m_filePath);
 	if (!file.open(QIODevice::ReadOnly)) {
@@ -150,10 +160,22 @@ PreparedLoad DocumentService::prepareLoad(const QString &path,
 	PreparedLoad out;
 	out.path = path;
 	LoadReport &report = out.report;
+	if (path.endsWith(".fsdb", Qt::CaseInsensitive)) {
+		report.error = QStringLiteral("FSDB 请通过项目波形面板调用 nWave 打开");
+		return out;
+	}
 
 	QFile file(path);
 	if (!file.open(QIODevice::ReadOnly)) {
 		report.error = QStringLiteral("无法打开文件: %1").arg(describeIoError(file, path));
+		return out;
+	}
+	// Only the independent reader should load multi-GB simulation data.
+	if (waveformPath(path)) {
+		report.bytes = file.size();
+		report.fileEmpty = report.bytes == 0;
+		out.mtimeMs = file.fileTime(QFileDevice::FileModificationTime).toMSecsSinceEpoch();
+		report.ok = true;
 		return out;
 	}
 	const QByteArray raw = file.readAll();
@@ -236,7 +258,7 @@ LoadReport DocumentService::applyLoad(const PreparedLoad &prepared, QString *out
 	m_filePath = prepared.path;
 	m_loadReport = prepared.report;
 	m_baselineHash = QCryptographicHash::hash(prepared.raw, QCryptographicHash::Sha256);
-	m_baselineSize = prepared.raw.size();
+	m_baselineSize = prepared.report.bytes;
 	m_baselineMtimeMs = prepared.mtimeMs;
 	if (prepared.report.decodedAsUtf8)
 		m_undecodablePaths.remove(prepared.path);
@@ -251,6 +273,8 @@ LoadReport DocumentService::load(const QString &path, QString *outText, bool all
 }
 
 bool DocumentService::adoptDiskBaseline() {
+	if (waveformPath(m_filePath))
+		return false;
 	// 崩溃恢复等未经 load() 直接填充文本的文档：从磁盘字节建立比对基准与
 	// 行尾/BOM 记录，内存文本与脏状态不受影响。失败时基准保持为空。
 	if (m_filePath.isEmpty())

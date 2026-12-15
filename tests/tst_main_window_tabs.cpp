@@ -333,6 +333,10 @@ private slots:
 		QVERIFY(panel);
 		QTRY_VERIFY(!panel->isHidden());
 		auto *reader = panel->findChild<QTextEdit *>("markdownText");
+		auto *editMode = window.findChild<QAction *>("markdownEdit");
+		QVERIFY(reader && reader->isReadOnly() && editMode);
+		editMode->trigger();
+		QVERIFY(!reader->isReadOnly());
 		auto *outline = panel->findChild<QTreeWidget *>("markdownOutline");
 		QVERIFY(reader && !reader->isReadOnly() && outline);
 		QTRY_COMPARE(outline->topLevelItemCount(), 1);
@@ -398,6 +402,10 @@ private slots:
 		QVERIFY(window.openPath(file.fileName()));
 		window.show();
 		auto *reader = window.findChild<QTextEdit *>("markdownText");
+		auto *editMode = window.findChild<QAction *>("markdownEdit");
+		QVERIFY(reader && reader->isReadOnly() && editMode);
+		editMode->trigger();
+		QVERIFY(!reader->isReadOnly());
 		QVERIFY(reader);
 		QTRY_VERIFY(reader->isVisible());
 		QTest::keyClicks(reader, "# Notes");
@@ -437,6 +445,10 @@ private slots:
 		QVERIFY(window.openPath(file.fileName()));
 		window.show();
 		auto *reader = window.findChild<QTextEdit *>("markdownText");
+		auto *editMode = window.findChild<QAction *>("markdownEdit");
+		QVERIFY(reader && reader->isReadOnly() && editMode);
+		editMode->trigger();
+		QVERIFY(!reader->isReadOnly());
 		auto *tools = window.findChild<QToolBar *>("markdownTools");
 		QVERIFY(reader && tools);
 		QTRY_VERIFY(reader->isVisible());
@@ -474,6 +486,10 @@ private slots:
 		window.show();
 		QVERIFY(window.openPath(file.fileName()));
 		auto *reader = window.findChild<QTextEdit *>("markdownText");
+		auto *editMode = window.findChild<QAction *>("markdownEdit");
+		QVERIFY(reader && reader->isReadOnly() && editMode);
+		editMode->trigger();
+		QVERIFY(!reader->isReadOnly());
 		QVERIFY(reader);
 		QTRY_VERIFY(reader->toPlainText().contains("<table><tr><td>literal"));
 		auto *table = reader->document()->find("基本规格").currentTable();
@@ -505,6 +521,10 @@ private slots:
 		window.show();
 		QVERIFY(window.openPath(file.fileName()));
 		auto *reader = window.findChild<QTextEdit *>("markdownText");
+		auto *editMode = window.findChild<QAction *>("markdownEdit");
+		QVERIFY(reader && reader->isReadOnly() && editMode);
+		editMode->trigger();
+		QVERIFY(!reader->isReadOnly());
 		QVERIFY(reader);
 		QTRY_VERIFY(reader->toPlainText().contains("0XF7"));
 		QVERIFY(!reader->toPlainText().contains("<div"));
@@ -5372,7 +5392,7 @@ private slots:
 		QVERIFY(window.openPath(file));
 		QAction *add = window.findChild<QAction *>(QStringLiteral("actionAddToDiagram"));
 		QVERIFY(add);
-		QCOMPARE(add->shortcut().toString(QKeySequence::PortableText), QStringLiteral("Ctrl+W"));
+		QCOMPARE(add->shortcut().toString(QKeySequence::PortableText), QStringLiteral("Ctrl+Shift+W"));
 		QAction *close = window.findChild<QAction *>(QStringLiteral("actionCloseTab"));
 		QVERIFY(close);
 		QCOMPARE(close->shortcut().toString(QKeySequence::PortableText), QStringLiteral("Ctrl+F4"));
@@ -6810,14 +6830,14 @@ private slots:
 		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
 		MainWindow w;
 		w.setRestoreOnStartup(false);
-		for (auto name : {"top.sv", "defs.SVH", "legacy.v", "notes.md"}) {
+		for (auto name : {"top.sv", "defs.SVH", "legacy.v", "defs.vh", "check.py", "run.sh", "setup.tcl", "notes.md", "notes.txt", "config.yaml"}) {
 			QFile f(dir.filePath(name));
 			QVERIFY(f.open(QIODevice::WriteOnly));
 			f.write("example\n");
 			f.close();
 			QVERIFY(w.openPath(f.fileName()));
 			auto editor = w.currentEditor();
-			const bool sv = QString(name).toLower().contains(".sv");
+			const bool sv = !QStringList{"md", "txt", "yaml"}.contains(QFileInfo(name).suffix());
 			QCOMPARE(editor->gvimEnabled(), sv);
 			if (!sv) continue;
 			QCOMPARE(editor->gvimMode(), EditorView::GvimMode::Normal);

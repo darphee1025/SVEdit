@@ -1,5 +1,8 @@
+#include "../standalone/svwave/WaveView.h"
+#include <QListWidget>
 #include "Diagram.h"
 #include "app/MainWindow.h"
+#include "app/Theme.h"
 #include "app/Workbook.h"
 #include "app/MathRenderer.h"
 #include <QTextEdit>
@@ -60,6 +63,145 @@ bool writeFile(const QString &path, const QByteArray &raw) {
 class MediaTest : public QObject {
 	Q_OBJECT
 private slots:
+	void projectWaveDiscoveryAndGvPaging() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		QVERIFY(QDir(dir.path()).mkpath("sim/results"));
+		QVERIFY(writeFile(dir.filePath("sim/results/a.VCD"), ""));
+		QVERIFY(writeFile(dir.filePath("b.fst"), ""));
+		QVERIFY(writeFile(dir.filePath("c.fsdb"), ""));
+		QVERIFY(writeFile(dir.filePath("sim/ignore.vcd.log"), ""));
+		QByteArray content("module top;\n");
+		for (int i = 0; i < 500; ++i)
+			content += "wire signal_" + QByteArray::number(i) + ";\n";
+		content += "endmodule\n";
+		QVERIFY(writeFile(dir.filePath("top.v"),content));
+		QVERIFY(writeFile(dir.filePath("demo.svedit-project"),
+			"-name demo\n-base .\n-workspace .\n-file top.v\n-top top\n"));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.resize(1150,730);
+		w.show();
+		w.activateWindow();
+		QString error;
+		QVERIFY2(w.openProject(dir.filePath("demo.svedit-project"),&error),qPrintable(error));
+		auto files=w.findChild<QListWidget *>("projectWaveFiles");
+		QVERIFY(files);
+		QTRY_COMPARE(files->count(),3);
+		QCOMPARE(files->findItems("sim/results/a.VCD",Qt::MatchStartsWith).size(),1);
+		QVERIFY(w.openPath(dir.filePath("top.v")));
+		auto *editor=w.currentEditor();
+		editor->setFocus();
+		QTRY_VERIFY(editor->hasFocus());
+		editor->setCaretPosition(1,2);
+		QTest::keyClick(editor,Qt::Key_Right);
+		QCOMPARE(editor->currentColumn(),3);
+		QTest::keyClick(editor,Qt::Key_Left,Qt::KeypadModifier);
+		QCOMPARE(editor->currentColumn(),2);
+		QTest::keyClick(editor,Qt::Key_Down);
+		QCOMPARE(editor->currentLine(),2);
+		QTest::keyClick(editor,Qt::Key_Up);
+		QCOMPARE(editor->currentLine(),1);
+		QTest::keyClick(editor,Qt::Key_F,Qt::ControlModifier);
+		int page=editor->currentLine();
+		QVERIFY(page>4);
+		QTest::keyClick(editor,Qt::Key_B,Qt::ControlModifier);
+		QVERIFY(editor->currentLine()<page);
+		editor->setCaretPosition(1,2);
+		QTest::keyClick(editor,Qt::Key_D,Qt::ControlModifier);
+		QVERIFY(editor->currentLine()>1 && editor->currentLine()<page);
+		QTest::keyClick(editor,Qt::Key_U,Qt::ControlModifier);
+		QCOMPARE(editor->currentLine(),1);
+		QTest::keyClick(editor,Qt::Key_PageDown);
+		int down=editor->currentLine();
+		QVERIFY(down>4);
+		QTest::keyClick(editor,Qt::Key_PageUp);
+		QVERIFY(editor->currentLine()<down);
+#ifdef Q_OS_MACOS
+		QTest::keyClick(editor,Qt::Key_F,Qt::MetaModifier);
+		QVERIFY(editor->currentLine()>4);
+#endif
+		QCOMPARE(editor->documentText().toUtf8(),content);
+		QCOMPARE(editor->gvimMode(),EditorView::GvimMode::Normal);
+	}
+	void projectCodeAndMarkdown() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		QVERIFY(writeFile(dir.filePath("top.v"), "module top; endmodule\n"));
+		QVERIFY(writeFile(dir.filePath("notes.md"), "# Reading\n"));
+		QVERIFY(writeFile(dir.filePath("demo.svedit-project"),
+			"-name demo\n-base .\n-workspace .\n-file top.v\n-top top\n"));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		QString error;
+		QVERIFY2(w.openProject(dir.filePath("demo.svedit-project"), &error), qPrintable(error));
+		QVERIFY(w.openPath(dir.filePath("top.v")));
+		QVERIFY(w.currentEditor()->gvimEnabled());
+		QCOMPARE(w.currentEditor()->gvimMode(), EditorView::GvimMode::Normal);
+		QVERIFY(w.openPath(dir.filePath("notes.md")));
+		QVERIFY(!w.currentEditor()->gvimEnabled());
+		auto reader = w.currentEditor()->findChild<QTextEdit *>("markdownText");
+		QVERIFY(reader);
+		QTRY_VERIFY(reader->isVisible() && reader->toPlainText().contains("Reading"));
+		QVERIFY(reader->isReadOnly());
+		QCOMPARE(reader->palette().color(QPalette::Base), themeById("sepia").editor.background);
+		QTest::keyClicks(reader, "abc");
+		QCOMPARE(w.currentEditor()->documentText(), QString("# Reading\n"));
+		QVERIFY(w.close());
+		MainWindow restored;
+		restored.setRestoreOnStartup(false);
+		restored.show();
+		restored.restoreSession();
+		QVERIFY(restored.hasProject());
+		QVERIFY(restored.openPath(dir.filePath("notes.md")));
+		auto page = restored.currentEditor()->findChild<QTextEdit *>("markdownText");
+		QVERIFY(page && page->isReadOnly());
+		QVERIFY(restored.openPath(dir.filePath("top.v")));
+		QVERIFY(restored.currentEditor()->gvimEnabled());
+		QCOMPARE(restored.currentEditor()->gvimMode(), EditorView::GvimMode::Normal);
+	}
+
+	void waveformShortcut() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		const auto path = dir.filePath("test.VCD");
+		QVERIFY(writeFile(path, "$timescale 1ns $end\n$scope module tb $end\n"
+			"$var wire 1 ! clk $end\n$var wire 1 # data $end\n$upscope $end\n"
+			"$enddefinitions $end\n#0\n0!\n1#\n#5\n1!\n0#\n"));
+		const auto prep = DocumentService::prepareLoad(path, true);
+		QVERIFY(prep.report.ok && prep.raw.isEmpty());
+		QCOMPARE(prep.report.bytes, QFileInfo(path).size());
+		if (!QFileInfo::exists(QCoreApplication::applicationDirPath()+"/svwave-reader"))
+			QSKIP("svwave-reader unavailable");
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		w.activateWindow();
+		QVERIFY(w.openPath(path));
+		auto wave = w.currentEditor()->findChild<svwave::WaveView *>();
+		QVERIFY(wave);
+		QVERIFY(!w.currentEditor()->gvimEnabled());
+		QTRY_VERIFY(wave->ready());
+		auto code = dir.filePath("top.v");
+		QVERIFY(writeFile(code, "module top;\nwire clk;\nwire data;\nendmodule\n"));
+		for (int i = 1; i <= 2; ++i) {
+			QVERIFY(w.openPath(code));
+			auto editor = w.currentEditor();
+			editor->setFocus();
+			QTRY_VERIFY(editor->hasFocus());
+			editor->setCaretPosition(i, 6);
+			if (i == 2) QTest::keyClick(editor, Qt::Key_I);
+			QTest::keyClick(editor, Qt::Key_W, Qt::ControlModifier);
+			QTRY_COMPARE(int(wave->selectedNames().size()), i);
+		}
+		QCOMPARE(wave->selectedNames(), (QStringList{"tb.clk", "tb.data"}));
+		auto list = wave->findChild<QListWidget *>("waveSignals");
+		QVERIFY(list);
+		list->itemDoubleClicked(list->item(0));
+		QTRY_COMPARE(w.currentEditor()->filePath(), code);
+	}
+
 	void timingAndDrawingTabs() {
 		QTemporaryDir dir;
 		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
@@ -115,6 +257,10 @@ private slots:
 		w.show();
 		QVERIFY(w.openPath(path));
 		auto reader = w.findChild<QTextEdit *>("markdownText");
+		auto *editMode = w.findChild<QAction *>("markdownEdit");
+		QVERIFY(reader && reader->isReadOnly() && editMode);
+		editMode->trigger();
+		QVERIFY(!reader->isReadOnly());
 		QVERIFY(reader);
 		QTRY_COMPARE(reader->toPlainText().count(QChar::ObjectReplacementCharacter), 2);
 		QVERIFY(reader->toPlainText().contains("invalid"));
@@ -201,6 +347,10 @@ private slots:
 		w.show();
 		QVERIFY(w.openPath(path));
 		auto reader = w.findChild<QTextEdit *>("markdownText");
+		auto *editMode = w.findChild<QAction *>("markdownEdit");
+		QVERIFY(reader && reader->isReadOnly() && editMode);
+		editMode->trigger();
+		QVERIFY(!reader->isReadOnly());
 		QVERIFY(reader);
 		QTRY_COMPARE(reader->toPlainText().count(QChar::ObjectReplacementCharacter),2);
 		QVERIFY(reader->toPlainText().contains("$code$"));

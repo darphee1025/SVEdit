@@ -16,7 +16,7 @@ namespace {
 
 /// 当前主题 id：由 MainWindow::applySettings 写入，面板拼状态文字时按它取档位色，
 /// 避免把主题 id 层层传到每个面板。主题切换后各面板需重发一次状态文字。
-QString g_currentThemeId = QStringLiteral("light");
+QString g_currentThemeId = QStringLiteral("sepia");
 
 QColor rgb(const char *hex) {
 	return QColor(QString::fromLatin1(hex));
@@ -146,7 +146,7 @@ EditorThemeColors lightEditorColors() {
 Theme lightTheme() {
 	Theme theme;
 	theme.id = QStringLiteral("light");
-	theme.title = QStringLiteral("浅色（默认）");
+	theme.title = QStringLiteral("浅色");
 	theme.customPalette = true;
 	theme.palette = makePalette(rgb("#f2f3f5"), rgb("#ffffff"), rgb("#1f2327"),
 		rgb("#eceef1"), rgb("#2b6cb0"), rgb("#ffffff"), rgb("#ffffff"),
@@ -186,7 +186,7 @@ Theme darkTheme() {
 Theme sepiaTheme() {
 	Theme theme;
 	theme.id = QStringLiteral("sepia");
-	theme.title = QStringLiteral("护眼米色");
+	theme.title = QStringLiteral("护眼米色（默认）");
 	theme.customPalette = true;
 	theme.palette = makePalette(rgb("#f4ecd8"), rgb("#fbf5e6"), rgb("#3b3228"),
 		rgb("#eadfc8"), rgb("#d8c9a8"), rgb("#2b241d"), rgb("#fbf5e6"),
@@ -309,7 +309,7 @@ Theme draculaTheme() {
 
 const QVector<Theme> &themes() {
 	static const QVector<Theme> value = [] {
-		QVector<Theme> list{lightTheme(), systemTheme(), darkTheme(), sepiaTheme(),
+		QVector<Theme> list{sepiaTheme(), lightTheme(), systemTheme(), darkTheme(),
 			greenTheme(), oneDarkTheme(), monokaiTheme(), solarizedLightTheme(),
 			draculaTheme()};
 		// 语义名称色：固定色相，按各自底色压/提到可读对比度；原有颜色保持不变。
@@ -352,7 +352,7 @@ const QVector<Theme> &themes() {
 }
 
 void setCurrentThemeId(const QString &id) {
-	g_currentThemeId = id.isEmpty() ? QStringLiteral("light") : id;
+	g_currentThemeId = themeById(id).id;
 }
 
 QString currentThemeId() {

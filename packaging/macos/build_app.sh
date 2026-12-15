@@ -32,7 +32,7 @@ cp "$build/resources/usage-guide.html" "$res/"
     }
     print pack("a4N", "icns", 8 + length($body)), $body;
 ' > "$res/SVEdit.icns"
-plutil -insert CFBundleDocumentTypes -json '[{"CFBundleTypeName":"HDL source","CFBundleTypeRole":"Editor","LSHandlerRank":"Alternate","CFBundleTypeExtensions":["v","vh","sv","svh"]},{"CFBundleTypeName":"PDF and images","CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","CFBundleTypeExtensions":["pdf","png","svg","xlsx","csv","md","markdown","drawio","wavejson","wavedrom"]}]' "$app/Contents/Info.plist"
+plutil -insert CFBundleDocumentTypes -json '[{"CFBundleTypeName":"HDL source","CFBundleTypeRole":"Editor","LSHandlerRank":"Alternate","CFBundleTypeExtensions":["v","vh","sv","svh"]},{"CFBundleTypeName":"PDF and images","CFBundleTypeRole":"Viewer","LSHandlerRank":"Alternate","CFBundleTypeExtensions":["pdf","png","svg","xlsx","csv","md","markdown","drawio","wavejson","wavedrom","vcd","fst"]}]' "$app/Contents/Info.plist"
 if [[ ${SVEDIT_VERSION:-} =~ ^v([0-9]+[.][0-9]+)$ ]]; then
     version=${BASH_REMATCH[1]}
     plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"

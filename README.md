@@ -9,26 +9,32 @@ SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代�
 
 本仓库基于 [linshi-2026/svedit](https://cnb.cool/linshi-2026/svedit) 的 v261213.0，保留上游提交历史。感谢原作者 shilin、linshi 及各位贡献者。本分支的 SVEdit 主程序采用 [MIT 许可证](LICENSE)。第三方代码、字体、词库与运行库沿用各自许可证，见[组件清单](packaging/bundle/LICENSES-INDEX.md)。
 
-[下载 v261214.2 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261214.2) · [查看本次更新](docs/releases/v261214.2/README.md)
+[下载 v261215.0 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261215.0) · [查看本次更新](docs/releases/v261215.0/README.md)
 
 | 平台 | 下载 | 使用方式 |
 |---|---|---|
-| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261214.2/SVEdit-v261214.2-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
-| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261214.2/SVEdit-v261214.2-macOS-arm64.zip) | 解压后打开 SVEdit.app |
+| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261215.0/SVEdit-v261215.0-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
+| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261215.0/SVEdit-v261215.0-macOS-arm64.zip) | 解压后打开 SVEdit.app |
 | Windows x64 | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-Windows-x64-v261213.1.zip) | 解压到可写目录，运行 SVEdit.exe |
-| CentOS 7.9 / RHEL 兼容 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261214.2/svedit-centos7-v261214.2.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
+| CentOS 7.9 / RHEL 兼容 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261215.0/svedit-centos7-v261215.0.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
 | deepin 25 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.tar.gz) | 自带 Qt6，解压后运行 `./svedit` |
 | deepin 25 amd64 | [DEB](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.deb) | 使用系统 Qt6，执行 `sudo apt install ./svedit-deepin25-v261213.1.deb` |
 
-[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261214.2/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261214.2)
+[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261215.0/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261215.0)
 
 macOS 应用使用本地临时签名，未公证。Windows 绿色版未签名，使用独立终端。
 
 Windows、deepin 下载仍为 v261213.1。Linux 包按 CentOS 7.9 基线验证，未在独立 RHEL 真机验收。
 
-## v261214.2 代码与图纸
+## v261215.0 仿真波形与代码导航
 
-- 打开 .sv、.svh 默认进入 GV Normal，按 i 开始输入，Esc 返回，`:gvoff` 退出。[GV 操作指南](docs/使用指南/23-GV与拼音.md)
+打开项目后选“工具 → 项目波形”，双击 VCD 或 FST。在 HDL 中按 Ctrl+W（macOS 为 Command+W）加入信号。默认只显示短名，点击“完整路径”查看实例路径。FSDB 调用本机 nWave。
+
+![SVWave 时钟测量与总线展开](docs/releases/v261215.0/short.png)
+
+[完整路径显示示例](docs/releases/v261215.0/full.png) · [波形操作指南](docs/使用指南/48-仿真波形.md)
+
+- 默认主题为护眼米色。打开 Verilog、SystemVerilog、UVM、Python、Tcl 和 Shell 代码默认进入 GV Normal，方向键移动，Ctrl+F/B 翻页，Ctrl+D/U 翻半页。按 i 开始输入，Esc 返回，`:gvoff` 退出。[GV 操作指南](docs/使用指南/23-GV与拼音.md)
 - 通过“工具”菜单新建时序图或从 RTL 声明生成信号模板。可绘制波形，编辑 Markdown 中的 WaveJSON，导出 PNG、SVG 和 Draw.io。
 - 直接打开 Draw.io 图纸可只读查看、切换页面和图层，并从图元文字定位工程模块。[时序图与 Draw.io 指南](docs/使用指南/47-时序图与Drawio.md)
 
@@ -41,7 +47,8 @@ Windows、deepin 下载仍为 v261213.1。Linux 包按 CentOS 7.9 基线验证�
 - **PDF** 支持书签目录、跳页、全文查找、文字选择与复制。恢复会话时回到上次阅读的页码。
 - **SVG 和 PNG** 支持缩放、平移和适应窗口。SVG 可以在图形与源码之间切换，直接预览未保存的修改。[阅读操作指南](docs/使用指南/45-文档与图片预览.md)
 - **Excel 与 CSV** 支持工作表切换、查找复制、冻结首行首列和 CSV 源码切换。[表格查看指南](docs/使用指南/46-表格查看.md)
-- **Markdown** 支持排版编辑、选区加粗（自动排除首尾空白）、离线 LaTeX 数学公式、标题大纲、Markdown 表格、HTML 合并单元格、寄存器卡片和 RTL 代码高亮。本地 PDF、SVG、PNG 链接可在新标签中打开。[Markdown 操作指南](docs/使用指南/44-Markdown.md)
+- [仿真波形](docs/使用指南/48-仿真波形.md) 自动查找工程内 VCD、FST 和 FSDB。内置 VCD/FST 支持时钟测量、时间单位、逐信号进制、总线展开、短名与完整路径切换和布局保存。FSDB 调用外部 nWave。HDL 中按 Ctrl+W 或 Command+W 添加信号，加入模块图改用 Ctrl+Shift+W。构建说明见 [SVWave](standalone/svwave/README.md)。
+- **Markdown** 默认只读，点“编辑”开启排版编辑、选区加粗（自动排除首尾空白）、离线 LaTeX 数学公式、标题大纲、Markdown 表格、HTML 合并单元格、寄存器卡片和 RTL 代码高亮。本地 PDF、SVG、PNG 链接可在新标签中打开。[Markdown 操作指南](docs/使用指南/44-Markdown.md)
 
 ![在 SVEdit 中阅读 PDF 数据手册](docs/releases/v261213.1/pdf.png)
 

@@ -2,7 +2,9 @@
 #include "app/MarkdownEditor.h"
 #include "app/MediaPreview.h"
 #include "compat/StateDirectory.h"
+#include "../../standalone/svwave/WaveView.h"
 #include "app/MainWindow.h"
+#include "app/ProjectWaves.h"
 #include "app/EditorTabBar.h"
 #include "app/DetachedEditorWindow.h"
 #include "app/EncodingRepairDialog.h"
@@ -765,6 +767,15 @@ MainWindow::MainWindow(QWidget *parent)
 	setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
 	createFileTreePanel(); // 先建 dock，让“文件树”开关能进视图菜单
 	createHierarchyPanel();
+	m_waveDock = new QDockWidget(QStringLiteral("项目波形"), this);
+	m_waveDock->setObjectName("projectWaveDock");
+	m_waveFiles = new ProjectWaves(m_waveDock);
+	m_waveDock->setWidget(m_waveFiles);
+	m_waveDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+	addDockWidget(Qt::LeftDockWidgetArea, m_waveDock);
+	tabifyDockWidget(m_fileTreeDock, m_waveDock);
+	m_waveDock->hide();
+	connect(m_waveFiles, &ProjectWaves::openRequested, this, [this](const QString &path) { openPath(path); });
 	createUvmPanel();
 	createOutlinePanel();
 	createDiagramDock();
@@ -795,6 +806,7 @@ MainWindow::MainWindow(QWidget *parent)
 		const QString canonical = m_fileTree->rootDirectory();
 		if (m_settings.workspaceRoot != canonical) {
 			m_settings.workspaceRoot = canonical;
+			if (!m_hasProject && !m_waveDock->isHidden()) m_waveFiles->scan(canonical);
 			saveSettings();
 		}
 	});
@@ -1220,7 +1232,7 @@ void MainWindow::createActions() {
 
 	m_actCloseTab = new QAction(QStringLiteral("关闭当前标签"), this);
 	m_actCloseTab->setObjectName(QStringLiteral("actionCloseTab"));
-	// Ctrl+W 改为“加入模块图”；关闭标签用大多数编辑器常见的 Ctrl+F4。
+	// Ctrl+Shift+W 改为“加入模块图”；关闭标签用大多数编辑器常见的 Ctrl+F4。
 	m_actCloseTab->setShortcut(QKeySequence(QStringLiteral("Ctrl+F4")));
 	m_actCloseTab->setToolTip(QStringLiteral("关闭当前标签。快捷键 Ctrl+F4"));
 
@@ -1339,11 +1351,21 @@ void MainWindow::createActions() {
 	connect(m_actSignalPath, &QAction::triggered, this,
 		&MainWindow::requestSignalPathAtCursor);
 
+	m_actAddToWave = new QAction(QStringLiteral("加入波形"), this);
+	m_actAddToWave->setObjectName(QStringLiteral("actionAddToWave"));
+	m_actAddToWave->setShortcut(QKeySequence(QStringLiteral("Ctrl+W")));
+	connect(m_actAddToWave, &QAction::triggered, this, [this] {
+		if (auto *editor = currentEditor()) {
+			int pos = -1;
+			const auto symbol = editor->symbolAtCaretOrSelection(&pos);
+			addSignalToWave(editor, symbol, editor->lineAtPosition(qMax(0, pos)));
+		}
+	});
 	m_actAddToDiagram = new QAction(QStringLiteral("加入模块图(&W)"), this);
 	m_actAddToDiagram->setObjectName(QStringLiteral("actionAddToDiagram"));
-	m_actAddToDiagram->setShortcut(QKeySequence(QStringLiteral("Ctrl+W")));
+	m_actAddToDiagram->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+W")));
 	m_actAddToDiagram->setToolTip(QStringLiteral(
-		"把光标处/选中的信号加入该模块的只读模块图。快捷键 Ctrl+W"));
+		"把光标处/选中的信号加入该模块的只读模块图。快捷键 Ctrl+Shift+W"));
 	connect(m_actAddToDiagram, &QAction::triggered, this,
 		&MainWindow::addCurrentSignalToDiagram);
 
@@ -1410,7 +1432,7 @@ void MainWindow::createActions() {
 			m_actSpacingMore, m_actSpacingLess, actFontDiag, actEnvDiag, m_actFind, m_actReplace,
 			m_actFindNext, m_actFindPrev, m_actProjectSearch, m_actSettings,
 			m_actDefinition, m_actAssignment, m_actComplete, m_actTraceDriver, m_actTraceLoad,
-			m_actSignalPath, m_actAddToDiagram,
+			m_actSignalPath, m_actAddToWave, m_actAddToDiagram,
 			m_actHistoryBack, m_actHistoryForward, m_actClipboardHistory,
 			m_actBuiltinPinyin}) {
 		addAction(action);
@@ -1426,7 +1448,7 @@ void MainWindow::createActions() {
 		m_actCloseProject });
 	m_actionsEdit = { m_actUndo, m_actRedo, m_actAddCaret, m_actSingleCaret, m_actColumnMode, m_actToggleComment,
 		m_actGenerateInstance, m_actFormat, m_actTabsToSpaces, m_actDefinition, m_actAssignment, m_actComplete, m_actTraceDriver,
-		m_actTraceLoad, m_actSignalPath, m_actAddToDiagram, m_actAddFileHeader, m_actClipboardHistory };
+		m_actTraceLoad, m_actSignalPath, m_actAddToWave, m_actAddToDiagram, m_actAddFileHeader, m_actClipboardHistory };
 	m_actionsSearch = { m_actFind, m_actFindNext, m_actFindPrev, m_actReplace, m_actProjectSearch };
 	m_actOutlineEmbedded = new QAction(QStringLiteral("大纲嵌入项目层次（上下）"), this);
 	m_actOutlineEmbedded->setObjectName(QStringLiteral("actionOutlineEmbedded"));
@@ -1662,12 +1684,24 @@ void MainWindow::createMenus() {
 	m_markdownAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+M")));
 	m_markdownAction->setCheckable(true);
 	m_markdownAction->setChecked(true);
-	connect(m_markdownAction, &QAction::toggled, this, &MainWindow::updateTitle);
+	connect(m_markdownAction, &QAction::toggled, this, [this](bool enabled) {
+		if (auto *editor = currentEditor())
+			editor->setProperty("markdownSource", !enabled);
+		updateTitle();
+	});
 	m_languageMenu = viewMenu->addMenu(QStringLiteral("语言模式(&L)"));
 	m_languageMenu->setToolTip(QStringLiteral("仅对当前标签临时生效；默认按文件后缀自动识别"));
 	connect(m_languageMenu, &QMenu::aboutToShow, this, &MainWindow::rebuildLanguageMenu);
 
 	QMenu *toolsMenu = menuBar()->addMenu(QStringLiteral("工具(&T)"));
+	toolsMenu->addAction(QStringLiteral("启动 nWave…"), this, [this] { svwave::WaveView::launchNWave(this); });
+	toolsMenu->addAction(QStringLiteral("项目波形…"), this, &MainWindow::showProjectWaves)
+		->setObjectName("actionProjectWaves");
+	toolsMenu->addAction(QStringLiteral("打开仿真波形…"), this, [this] {
+		const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("打开仿真波形"), {},
+			QStringLiteral("VCD / FST (*.vcd *.fst *.VCD *.FST)"));
+		if (!path.isEmpty()) openPath(path);
+	});
 	toolsMenu->addAction("新建时序图…", this, [this] { createTiming(nullptr); });
 	toolsMenu->addAction("从 RTL 生成时序图…", this, [this] {
 		if (auto *editor = currentEditor()) createTiming(editor);
@@ -1943,7 +1977,12 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
 		for (QWidget *probe = focus; !gvim && probe; probe = probe->parentWidget())
 			gvim = qobject_cast<EditorView *>(probe);
 		if (gvim && gvim->gvimEnabled()) {
-			// GV 模式拥有全部按键；阻止 QAction 的普通快捷键抢在编辑器前面触发。
+			const auto *key = static_cast<QKeyEvent *>(event);
+			const QKeySequence seq(key->key() | int(key->modifiers()));
+			if ((m_actAddToWave && seq == m_actAddToWave->shortcut())
+				|| (m_actAddToDiagram && seq == m_actAddToDiagram->shortcut()))
+				return false;
+			// Other shortcuts belong to GV.
 			event->accept();
 			return true;
 		}
@@ -2993,6 +3032,9 @@ void MainWindow::wireEditor(EditorView *editor, DocumentService *document) {
 			if (!menu || symbol.isEmpty() || position < 0)
 				return;
 			const int line = editor->lineAtPosition(position);
+			menu->addAction(QStringLiteral("加入波形"), this, [this, editor, symbol, line] {
+				addSignalToWave(editor, symbol, line);
+			});
 			int candidateCount = 0;
 			const QString path = signalPathForSymbolInEditor(editor, symbol, line, &candidateCount);
 			if (path.isEmpty())
@@ -4189,7 +4231,7 @@ void MainWindow::installDetachedShortcuts(DetachedEditorWindow *win) {
 		m_actSave, m_actSaveAs, m_actUndo, m_actRedo,
 		m_actFind, m_actReplace, m_actFindNext, m_actFindPrev,
 		m_actGotoLine, m_actFormat, m_actToggleComment, m_actCloseTab,
-		m_actDefinition, m_actAssignment, m_actComplete, m_actColumnMode,
+		m_actDefinition, m_actAssignment, m_actComplete, m_actColumnMode, m_actAddToWave, m_actAddToDiagram,
 		m_actAddCaret, m_actSingleCaret, m_actFontBigger, m_actFontSmaller
 	};
 	for (QAction *action : actions) {
@@ -4466,18 +4508,19 @@ int MainWindow::addDocumentTab(const QString &path) {
 	QTabWidget *group = activeTabs();
 	tab.group = group;
 	wireEditor(tab.editor, tab.document);
+	m_tabList.append(tab);
+	addTabToGroup(m_tabList.last(), group);
+	const int index = m_tabList.size() - 1;
+	applyLanguageForTab(index);
 	// Initialize once per tab, preserving :gvoff across activation and reload.
-	const QString suffix = QFileInfo(path).suffix().toLower();
-	if (suffix == "sv" || suffix == "svh") {
+	const QString key = tab.editor->languageKey();
+	if (!path.isEmpty() && !tab.document->binaryPreview()
+		&& (lang::isHdl(key) || key == "python" || key == "tcl" || key == "shell")) {
 		if (tab.editor->columnSelectionMode())
 			tab.editor->setProperty("restoreGvAfterColumn", true);
 		else
 			tab.editor->setGvimEnabled(true);
 	}
-	m_tabList.append(tab);
-	addTabToGroup(m_tabList.last(), group);
-	const int index = m_tabList.size() - 1;
-	applyLanguageForTab(index);
 	updateTabPresentation(index);
 	m_editor = tab.editor;
 	m_activeTabs = group;
@@ -4889,6 +4932,8 @@ bool MainWindow::activateIfOpen(const QString &target) {
 }
 
 bool MainWindow::openPath(const QString &path) {
+	if (path.endsWith(".fsdb", Qt::CaseInsensitive))
+		return svwave::WaveView::launchNWave(this, path);
 	const QString target = canonicalPath(path);
 	if (activateIfOpen(target))
 		return true;
@@ -6208,6 +6253,7 @@ bool MainWindow::applyProject(const project::ResolvedProject &loaded, QString *e
 	m_pathLocked = false;
 	m_pathActiveIndex = -1;
 	setWorkspaceRoot(workspace);
+	m_waveFiles->scan(workspace);
 	m_hierarchy->setProject(m_project, m_projectIndex);
 	// 恢复该项目上次关闭时的层次状态：聚焦模块优先；模块已不存在时回退到文件视图标记。
 	bool restoredIssueFilters = false;
@@ -7038,6 +7084,8 @@ void MainWindow::closeProjectInternal(bool captureState, bool notify) {
 		m_lintRunner->cancel();
 	m_lintIssues.clear();
 	m_hasProject = false;
+	m_waveFiles->scan({});
+	m_waveDock->hide();
 	if (m_issuesPanel)
 		m_issuesPanel->setProjectAvailable(false);
 	if (m_fileTree)
@@ -7993,7 +8041,7 @@ void MainWindow::addCurrentSignalToDiagram() {
 		}
 	}
 	if (!editorFocused) {
-		onNotice(QStringLiteral("请先在编辑器中选中一个信号，再按 Ctrl+W"));
+		onNotice(QStringLiteral("请先在编辑器中选中一个信号，再按 Ctrl+Shift+W"));
 		return;
 	}
 	EditorView *editor = currentEditor();
@@ -11424,6 +11472,7 @@ QVector<ShortcutEntry> MainWindow::shortcutSpecs() {
 	add(QStringLiteral("traceDriver"), QStringLiteral("追踪信号驱动"), m_actTraceDriver);
 	add(QStringLiteral("traceLoad"), QStringLiteral("追踪信号负载"), m_actTraceLoad);
 	add(QStringLiteral("signalPath"), QStringLiteral("信号路径图"), m_actSignalPath);
+	add(QStringLiteral("addToWave"), QStringLiteral("加入波形"), m_actAddToWave);
 	add(QStringLiteral("addToDiagram"), QStringLiteral("加入模块图"), m_actAddToDiagram);
 	add(QStringLiteral("gotoLine"), QStringLiteral("跳行"), m_actGotoLine);
 	add(QStringLiteral("historyBack"), QStringLiteral("上一处编辑/查看点"), m_actHistoryBack);
@@ -11599,6 +11648,7 @@ void MainWindow::applySettings(const AppSettings &settings) {
 		{QStringLiteral("traceDriver"), m_actTraceDriver},
 		{QStringLiteral("traceLoad"), m_actTraceLoad},
 		{QStringLiteral("signalPath"), m_actSignalPath},
+		{QStringLiteral("addToWave"), m_actAddToWave},
 		{QStringLiteral("addToDiagram"), m_actAddToDiagram},
 		{QStringLiteral("historyBack"), m_actHistoryBack},
 		{QStringLiteral("historyForward"), m_actHistoryForward},
@@ -12789,7 +12839,7 @@ QList<QDockWidget *> MainWindow::leftDocks() const
 {
 	QList<QDockWidget *> docks;
 	for (QDockWidget *dock : {m_fileTreeDock, m_hierarchyDock, m_uvmDock,
-		m_outlineDock, m_tasksDock, m_diagramDock}) {
+		m_outlineDock, m_tasksDock, m_diagramDock, m_waveDock}) {
 		if (dock)
 			docks.append(dock);
 	}
@@ -15871,6 +15921,41 @@ void MainWindow::locateDrawingLabel(const QString &label) {
 	if (i >= 0) jumpToLocation(defs[i].file, defs[i].line);
 }
 
+void MainWindow::showProjectWaves() {
+	const auto &config = m_project.config;
+	const QString root = m_hasProject
+		? (QFileInfo(config.workspaceRoot).isDir() ? config.workspaceRoot : config.baseDir)
+		: m_settings.workspaceRoot;
+	m_waveFiles->scan(root);
+	m_waveDock->show();
+	m_waveDock->raise();
+}
+
+void MainWindow::addSignalToWave(EditorView *editor, const QString &symbol, int line) {
+	if (!lang::isHdl(editor->languageKey()) || symbol.isEmpty()) {
+		onNotice(QStringLiteral("请在 HDL 源码中选择信号"));
+		return;
+	}
+	const QString source = editor->filePath();
+	auto *target = m_waveTarget.data();
+	if (!target || indexOfEditor(target) < 0) {
+		target = nullptr;
+		for (const auto &tab : m_tabList)
+			if (tab.editor->findChild<svwave::WaveView *>())
+				target = tab.editor;
+	}
+	if (!target) {
+		const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("选择仿真波形"),
+			QFileInfo(source).absolutePath(), QStringLiteral("VCD / FST (*.vcd *.fst *.VCD *.FST)"));
+		if (path.isEmpty() || !openPath(path)) return;
+		target = currentEditor();
+	}
+	if (auto *wave = target->findChild<svwave::WaveView *>()) {
+		activateTab(indexOfEditor(target));
+		wave->addSymbol(symbol, source, line);
+	}
+}
+
 void MainWindow::syncMediaPreview(EditorView *editor, const QByteArray &raw) {
 	const QString path = editor->filePath();
 	const bool svg = path.endsWith(".svg", Qt::CaseInsensitive);
@@ -15894,8 +15979,18 @@ void MainWindow::syncMediaPreview(EditorView *editor, const QByteArray &raw) {
 	if (!view) {
 		view = new MediaPreview(editor);
 		view->setProperty("previewType", ext);
+		if (auto *sim = view->findChild<svwave::WaveView *>()) {
+			m_waveTarget = editor;
+			sim->enableProjectBrowser();
+			connect(sim, &svwave::WaveView::browseProject, this, &MainWindow::showProjectWaves);
+			connect(sim, &svwave::WaveView::locate, this, [this](const QString &file, int line) {
+				if (file.isEmpty()) onNotice(QStringLiteral("从 HDL 加入信号后可双击返回源码"));
+				else jumpToLocation(file, line);
+			});
+		}
 		connect(view, &MediaPreview::locate, this, &MainWindow::locateDrawingLabel);
 		connect(view, &MediaPreview::activated, this, [this, editor] {
+			if (DocumentService::waveformPath(editor->filePath())) m_waveTarget = editor;
 			if (auto *tab = tabForEditor(editor))
 				setActiveGroup(tab->group);
 		});
@@ -15909,6 +16004,7 @@ void MainWindow::syncMarkdownEditor() {
 	if (!m_markdownAction)
 		return;
 	EditorView *editor = currentEditor();
+	if (editor && DocumentService::waveformPath(editor->filePath())) m_waveTarget = editor;
 	if (m_svgAction) {
 		bool csv = editor && editor->filePath().endsWith(".csv", Qt::CaseInsensitive);
 		const bool wave = editor && editor->findChild<QAction *>("editTiming");
@@ -15917,6 +16013,10 @@ void MainWindow::syncMarkdownEditor() {
 	}
 	const bool markdown = editor && !editor->findChild<MediaPreview *>() && !isDetachedGroup(activeTabs())
 		&& editor->languageKey() == QStringLiteral("markdown");
+	if (markdown) {
+		QSignalBlocker blocker(m_markdownAction);
+		m_markdownAction->setChecked(!editor->property("markdownSource").toBool());
+	}
 	m_markdownAction->setEnabled(markdown);
 	m_markdownAction->setVisible(markdown);
 	if (!markdown || !m_markdownAction->isChecked())

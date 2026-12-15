@@ -97,6 +97,7 @@ class LogPanel;
 class TerminalPanel;
 class EditorView;
 class FileTreePanel;
+class ProjectWaves;
 class DetachedEditorWindow;
 class HierarchyPanel;
 class HoverTooltip;
@@ -252,7 +253,7 @@ private slots:
 	void compareFolderWithOther(const QString &path);
 	/// 用文件树选中的文件与当前激活文档对比（激活文档可能是未保存内容）。
 	void compareWithActiveFile(const QString &path);
-	/// 把当前编辑器光标/选区处的信号加入模块图（Ctrl+W）。
+	/// 把当前编辑器光标/选区处的信号加入模块图（Ctrl+Shift+W）。
 	void addCurrentSignalToDiagram();
 	void showP4Compare(const QString &path);
 	void showP4History(const QString &path);
@@ -831,6 +832,9 @@ private:
 	int m_pendingTracePosition = -1;
 	FileTreePanel *m_fileTree = nullptr;
 	QDockWidget *m_fileTreeDock = nullptr;
+	QDockWidget *m_waveDock = nullptr;
+	ProjectWaves *m_waveFiles = nullptr;
+	void showProjectWaves();
 	HierarchyPanel *m_hierarchy = nullptr;
 	QDockWidget *m_hierarchyDock = nullptr;
 	UvmHierarchyPanel *m_uvmPanel = nullptr;
@@ -920,6 +924,9 @@ private:
 	QAction *m_actAssignment = nullptr;
 	QAction *m_actComplete = nullptr;
 	QAction *m_actTraceDriver = nullptr;
+	void addSignalToWave(EditorView *editor, const QString &symbol, int line);
+	QPointer<EditorView> m_waveTarget;
+	QAction *m_actAddToWave = nullptr;
 	QAction *m_actAddToDiagram = nullptr;
 	QAction *m_actTraceLoad = nullptr;
 	QAction *m_actSignalPath = nullptr;

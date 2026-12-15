@@ -56,6 +56,9 @@ cp -a "$BUILD/bin/libpdfium.so" "$BIN/"
 GENERATOR="$BUILD/bin/svedit_pinyin_index"
 [ -x "$GENERATOR" ] || { echo "找不到拼音索引生成器 $GENERATOR（先完整构建）"; exit 2; }
 cp -a "$GENERATOR" "$BIN/svedit_pinyin_index"
+if [ -x "$BUILD/bin/svwave-reader" ]; then
+	cp -a "$BUILD/bin/svwave-reader" "$BIN/"
+fi
 chmod 755 "$BIN/svedit" "$BIN/svedit_pinyin_index"
 cp -a "$RES/fonts" "$SHARE/fonts"
 cp -a "$RES/data" "$SHARE/data"

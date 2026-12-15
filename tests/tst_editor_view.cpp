@@ -3061,6 +3061,32 @@ private slots:
 		QCOMPARE(view.documentText(), QStringLiteral("a:\n  b: 1\n"));
 	}
 
+	void gvimNormalPageViewport() {
+		EditorView view;
+		view.resize(640, 380);
+		view.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&view));
+		const auto text = QStringLiteral("wire clk;\n").repeated(500);
+		view.setDocumentText(text);
+		view.setGvimEnabled(true);
+		view.setCaretPosition(0, 0);
+		const int lines = int(view.send(SCI_LINESONSCREEN));
+		QVERIFY(lines > 4);
+		QTest::keyClick(&view, Qt::Key_D, Qt::ControlModifier);
+		QCOMPARE(view.currentLine(), lines / 2);
+		QCOMPARE(int(view.send(SCI_GETFIRSTVISIBLELINE)), lines / 2);
+		QTest::keyClick(&view, Qt::Key_U, Qt::ControlModifier);
+		QCOMPARE(int(view.send(SCI_GETFIRSTVISIBLELINE)), 0);
+		QTest::keyClick(&view, Qt::Key_PageDown);
+		QVERIFY(view.send(SCI_GETFIRSTVISIBLELINE) > 0);
+		QTest::keyClick(&view, Qt::Key_PageUp);
+		QCOMPARE(int(view.send(SCI_GETFIRSTVISIBLELINE)), 0);
+		QTest::keyClicks(&view, "3");
+		QTest::keyClick(&view, Qt::Key_Down);
+		QCOMPARE(view.currentLine(), 3);
+		QCOMPARE(view.documentText(), text);
+	}
+
 	void gvimNormalOperatorsAndMotions() {
 		EditorView view;
 		view.resize(420, 320);

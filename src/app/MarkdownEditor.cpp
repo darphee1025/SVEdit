@@ -44,6 +44,13 @@ public:
 	using QTextEdit::QTextEdit;
 	QString root;
 
+	void keyPressEvent(QKeyEvent *event) override {
+		QTextEdit::keyPressEvent(event);
+		// Ignored keys would otherwise reach the underlying Scintilla editor.
+		if (isReadOnly())
+			event->accept();
+	}
+
 	QVariant loadResource(int type, const QUrl &url) override {
 		// Resolve symlinks before checking containment. Never delegate URLs to the browser.
 		if (type != QTextDocument::ImageResource || root.isEmpty() || !url.isRelative()
@@ -111,6 +118,10 @@ MarkdownEditor::MarkdownEditor(EditorView *editor, QAction *mode) : QWidget(edit
 	outline->setChecked(true);
 	connect(outline, &QAction::toggled, m_navigation, &QWidget::setVisible);
 	bar->addAction(QStringLiteral("源码"), mode, &QAction::trigger)->setToolTip(mode->shortcut().toString(QKeySequence::NativeText));
+	auto *edit = bar->addAction(QStringLiteral("编辑"));
+	edit->setObjectName("markdownEdit");
+	edit->setCheckable(true);
+	const int firstEditAction = bar->actions().size();
 	bar->addSeparator();
 	auto button = [this, bar](const QString &title, const QString &marker) {
 		auto *action = bar->addAction(title);
@@ -136,6 +147,20 @@ MarkdownEditor::MarkdownEditor(EditorView *editor, QAction *mode) : QWidget(edit
 	}
 	for (int i = 4; i <= 6; ++i)
 		button(QStringLiteral("H%1").arg(i), QString(i, '#') + ' ');
+	const auto editingActions = bar->actions().mid(firstEditAction);
+	auto setEditing = [this, edit, editingActions](bool editing) {
+		m_editor->setProperty("markdownEditing", editing);
+		m_reader->setReadOnly(!editing);
+		edit->setText(editing ? QStringLiteral("阅读") : QStringLiteral("编辑"));
+		for (auto *action : editingActions)
+			action->setVisible(editing);
+	};
+	edit->setChecked(editor->property("markdownEditing").toBool());
+	setEditing(edit->isChecked());
+	connect(edit, &QAction::toggled, this, [this, setEditing](bool editing) {
+		setEditing(editing);
+		focusText();
+	});
 	layout->addWidget(m_notice);
 	m_notice->setTextFormat(Qt::PlainText);
 	m_notice->hide();
@@ -202,7 +227,7 @@ bool MarkdownEditor::eventFilter(QObject *watched, QEvent *event) {
 			hit.setPosition(at);
 			hit.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
 			const int timing = hit.charFormat().intProperty(QTextFormat::UserProperty + 10);
-			if (timing > 0 && timing <= m_timings.size() && mouse->button() == Qt::LeftButton
+			if (!m_reader->isReadOnly() && timing > 0 && timing <= m_timings.size() && mouse->button() == Qt::LeftButton
 				&& event->type() == QEvent::MouseButtonDblClick) {
 				const auto item = m_timings[timing - 1];
 				auto json = item.raw.mid(item.begin, item.length).toUtf8();
@@ -218,7 +243,7 @@ bool MarkdownEditor::eventFilter(QObject *watched, QEvent *event) {
 				return true;
 			}
 			int id = hit.charFormat().intProperty(QTextFormat::UserProperty + 9);
-			if (id > 0 && mouse->button() == Qt::LeftButton && event->type() == QEvent::MouseButtonRelease
+			if (!m_reader->isReadOnly() && id > 0 && mouse->button() == Qt::LeftButton && event->type() == QEvent::MouseButtonRelease
 				&& !m_reader->textCursor().hasSelection()) {
 				editFormula(id - 1);
 				return true;
@@ -238,7 +263,7 @@ bool MarkdownEditor::eventFilter(QObject *watched, QEvent *event) {
 			}
 		}
 	}
-	if (watched == m_reader && event->type() == QEvent::KeyPress) {
+	if (watched == m_reader && !m_reader->isReadOnly() && event->type() == QEvent::KeyPress) {
 		auto *key = static_cast<QKeyEvent *>(event);
 		if (key->matches(QKeySequence::Bold) || key->matches(QKeySequence::Italic)) {
 			format(key->matches(QKeySequence::Bold) ? QStringLiteral("**") : QStringLiteral("*"));
@@ -571,7 +596,7 @@ void MarkdownEditor::rejectEdit() {
 }
 
 void MarkdownEditor::changed(int pos, int removed, int added) {
-	if (m_busy || isHidden())
+	if (m_busy || isHidden() || m_reader->isReadOnly())
 		return;
 	const QString next = m_reader->toPlainText();
 	if (next == m_rendered)
@@ -887,7 +912,7 @@ void MarkdownEditor::follow(const QString &href) {
 				emit openDocument(target.canonicalFilePath(), url.fragment(QUrl::FullyDecoded));
 				return;
 			}
-			if (QStringList{"pdf", "png", "svg", "xlsx", "csv", "drawio", "wavejson", "wavedrom"}.contains(ext)
+			if (QStringList{"pdf", "png", "svg", "xlsx", "csv", "drawio", "wavejson", "wavedrom", "vcd", "fst"}.contains(ext)
 				&& target.canonicalFilePath().endsWith("." + ext, Qt::CaseInsensitive)) {
 				emit openDocument(target.canonicalFilePath(), {});
 				return;

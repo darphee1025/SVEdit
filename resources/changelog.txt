@@ -1,3 +1,4 @@
+v261215.0 新增 SVWave 仿真波形查看器，支持 VCD/FST、RTL 信号联动、时钟测量、总线展开和布局管理，增强 GV 导航，默认启用护眼米色主题及 Markdown 阅读模式
 v261214.2 SystemVerilog 默认进入 GV 模式，新增离线时序图绘制、Markdown 波形预览和 Draw.io 只读查看
 v261214.1 新增 XLSX、CSV 表格查看与 Markdown 离线 LaTeX 公式渲染，支持工作表切换、搜索和选区复制
 v261214.0 Markdown 排版支持多行 HTML 表格、单元格内段落和跨行跨列合并，保留原始 HTML 源码

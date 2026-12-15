@@ -900,7 +900,7 @@ AppSettings SettingsStore::sanitized(AppSettings settings) {
 		QStringLiteral("one-dark"), QStringLiteral("monokai"), QStringLiteral("solarized-light"),
 		QStringLiteral("dracula")};
 	if (!allowedThemes.contains(settings.theme))
-		settings.theme = QStringLiteral("light");
+		settings.theme = QStringLiteral("sepia");
 	static const QSet<QString> allowedCandidateThemes{QStringLiteral("glass"),
 		QStringLiteral("paper"), QStringLiteral("bean"), QStringLiteral("sand"),
 		QStringLiteral("mist"), QStringLiteral("qingfeng")};

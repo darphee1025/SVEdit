@@ -1,6 +1,8 @@
 #include "Diagram.h"
 #include <QMessageBox>
+#include "../../standalone/svwave/WaveView.h"
 #include "app/MediaPreview.h"
+#include "doc/DocumentService.h"
 #include "app/SheetView.h"
 #include "editor/EditorView.h"
 #include "resources/ResourcePaths.h"
@@ -44,6 +46,20 @@ MediaPreview::MediaPreview(EditorView *editor) : QWidget(editor), m_editor(edito
 	auto split = new QSplitter(this);
 	layout->addWidget(split, 1);
 	const QString ext = QFileInfo(editor->filePath()).suffix().toLower();
+	if (DocumentService::waveformPath(editor->filePath())) {
+		delete split;
+		bar->hide();
+		m_scroll->hide();
+		m_scroll->setWidget(m_canvas);
+		m_scale->hide();
+		m_status->hide();
+		m_sim = new svwave::WaveView(this);
+		layout->addWidget(m_sim, 1);
+		for (auto *child : m_sim->findChildren<QWidget *>())
+			child->installEventFilter(this);
+		editor->setFocusProxy(m_sim);
+		return;
+	}
 	m_wave = ext == "wavejson" || ext == "wavedrom" || ext == "json";
 	if (m_wave || ext == "drawio" || ext == "xml") {
 		delete split;
@@ -183,6 +199,7 @@ void MediaPreview::error(const QString &message) {
 }
 
 void MediaPreview::load(const QByteArray &bytes) {
+	if (m_sim) { m_sim->open(m_editor->filePath()); return; }
 	if (m_drawing) {
 		if (!m_wave) {
 			m_drawing->load(bytes);
@@ -301,6 +318,7 @@ void MediaPreview::page(int number) {
 }
 
 void MediaPreview::showEvent(QShowEvent *) {
+	if (m_sim) return;
 	if (!m_drawing) {
 		m_resize->start(0);
 	} else {
@@ -360,6 +378,7 @@ void MediaPreview::render() {
 }
 
 bool MediaPreview::focusSearch() {
+	if (m_sim) { m_sim->focusSearch(); return true; }
 	if (m_drawing) {
 		m_drawing->focusSearch();
 		return true;

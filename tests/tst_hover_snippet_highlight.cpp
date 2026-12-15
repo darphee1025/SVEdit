@@ -81,7 +81,7 @@ private slots:
 		QVERIFY2(tip != nullptr, "悬停应弹出例程签名提示");
 		QVERIFY2(plain.contains(QStringLiteral("function")), qPrintable(plain));
 
-		const EditorThemeColors &colors = themeById(QStringLiteral("light")).editor;
+		const EditorThemeColors &colors = currentTheme().editor;
 		const QString keywordHex = colors.keyword.name();
 		QVERIFY2(!keywordHex.isEmpty(), qPrintable(keywordHex));
 		QVERIFY2(html.contains(keywordHex, Qt::CaseInsensitive),
@@ -116,7 +116,7 @@ private slots:
 		HoverTooltip *tip = hoverSymbol(window, editor, QStringLiteral("top"), &plain, &html);
 		if (!tip)
 			QSKIP("文件列表项没有悬停弹窗，本用例只验证出现弹窗时不着色");
-		const EditorThemeColors &colors = themeById(QStringLiteral("light")).editor;
+		const EditorThemeColors &colors = currentTheme().editor;
 		QVERIFY2(!html.contains(colors.keyword.name(), Qt::CaseInsensitive), qPrintable(html));
 	}
 };

@@ -818,7 +818,9 @@ private slots:
 
 	void defaultsMatchEditorAndInterfaceFont() {
 		const AppSettings defaults;
-		QCOMPARE(defaults.theme, QStringLiteral("light"));
+		QCOMPARE(defaults.theme, QStringLiteral("sepia"));
+		QCOMPARE(themes().first().id, defaults.theme);
+		QCOMPARE(themeById("invalid").id, defaults.theme);
 		QCOMPARE(defaults.pointSize, 12);
 		QCOMPARE(defaults.uiPointSize, 12);
 		QCOMPARE(defaults.panelPointSize, 12);
@@ -929,7 +931,7 @@ private slots:
 		QCOMPARE(loaded.notificationMaxCount, 1);
 		QCOMPARE(loaded.notificationMaxAgeDays, 365);
 		QCOMPARE(loaded.tabConversion, QStringLiteral("none"));
-		QCOMPARE(loaded.theme, QStringLiteral("light"));
+		QCOMPARE(loaded.theme, QStringLiteral("sepia"));
 		QCOMPARE(loaded.lineSpacing, 3.0);
 		QCOMPARE(loaded.tabWidth, 1);
 		QCOMPARE(loaded.indentWidth, 16);
@@ -987,14 +989,14 @@ private slots:
 		qunsetenv("SVEDIT_STATE_DIR");
 	}
 
-	void invalidThemeFallsBackToLight() {
+	void invalidThemeFallsBackToSepia() {
 		QTemporaryDir dir;
 		SettingsStore store(dir.filePath(QStringLiteral("settings.json")));
 		AppSettings settings;
 		settings.theme = QStringLiteral("unknown-theme");
 		QString error;
 		QVERIFY(store.save(settings, &error));
-		QCOMPARE(store.load(&error).theme, QStringLiteral("light"));
+		QCOMPARE(store.load(&error).theme, QStringLiteral("sepia"));
 	}
 
 	void sanitizesTaskTags() {

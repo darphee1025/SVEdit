@@ -194,10 +194,10 @@ private slots:
 	void unknownThemeIdFallsBackToDefault() {
 		// 档位色取「当前主题」，id 认不出来时必须回到默认主题，不能取到半截配置。
 		setCurrentThemeId(QStringLiteral("does-not-exist"));
-		QCOMPARE(currentTheme().id, QStringLiteral("light"));
-		QCOMPARE(semanticColor(SemanticTier::Notice).name(), QStringLiteral("#246fa1"));
+		QCOMPARE(currentTheme().id, QStringLiteral("sepia"));
+		QCOMPARE(semanticColor(SemanticTier::Notice).name(), QStringLiteral("#216795"));
 		setCurrentThemeId(QString());
-		QCOMPARE(currentThemeId(), QStringLiteral("light"));
+		QCOMPARE(currentThemeId(), QStringLiteral("sepia"));
 	}
 };
 
