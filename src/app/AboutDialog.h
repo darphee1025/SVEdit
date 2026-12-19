@@ -14,6 +14,9 @@ class AboutDialog : public QDialog {
 public:
 	explicit AboutDialog(QWidget *parent = nullptr);
 
+signals:
+	void updateRequested();
+
 protected:
 	void showEvent(QShowEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;

@@ -126,7 +126,7 @@ MarkdownEditor::MarkdownEditor(EditorView *editor, QAction *mode) : QWidget(edit
 	themes->setObjectName("markdownTheme");
 	themes->setToolTip("当前 Markdown 标签的排版主题");
 	themes->addItem("跟随编辑器", QString());
-	for (const QString &id : QStringList{"light", "sepia", "green", "solarized-light", "one-dark", "monokai", "dracula"})
+	for (const QString &id : QStringList{"light", "sepia", "green", "solarized-light", "one-dark", "monokai", "dracula", "navy"})
 		themes->addItem(themeById(id).title, id);
 	themes->setCurrentIndex(qMax(0, themes->findData(editor->property("markdownTheme").toString())));
 	bar->addWidget(themes);

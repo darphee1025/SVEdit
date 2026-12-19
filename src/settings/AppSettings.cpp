@@ -195,6 +195,7 @@ QJsonObject toJson(const AppSettings &settings) {
 	root.insert(QStringLiteral("searchHistory"), searchHistory);
 	root.insert(QStringLiteral("replaceHistory"), replaceHistory);
 	root.insert(QStringLiteral("theme"), settings.theme);
+	root.insert(QStringLiteral("autoCheckUpdates"), settings.autoCheckUpdates);
 	root.insert(QStringLiteral("candidateTheme"), settings.candidateTheme);
 	root.insert(QStringLiteral("windowState"), settings.windowState);
 	root.insert(QStringLiteral("layoutHasFlowBar"), settings.layoutHasFlowBar);
@@ -452,6 +453,7 @@ AppSettings fromJson(const QJsonObject &root) {
 		settings.theme = root.value(QStringLiteral("theme")).toString();
 	if (root.contains(QStringLiteral("candidateTheme")))
 		settings.candidateTheme = root.value(QStringLiteral("candidateTheme")).toString();
+	settings.autoCheckUpdates = root.value(QStringLiteral("autoCheckUpdates")).toBool();
 	if (root.contains(QStringLiteral("windowState")))
 		settings.windowState = root.value(QStringLiteral("windowState")).toString();
 	settings.layoutHasFlowBar = root.value(QStringLiteral("layoutHasFlowBar")).toBool();
@@ -662,6 +664,7 @@ bool AppSettings::operator==(const AppSettings &other) const {
 		&& searchHistory == other.searchHistory && replaceHistory == other.replaceHistory
 		&& windowState == other.windowState && windowGeometry == other.windowGeometry
 		&& layoutHasFlowBar == other.layoutHasFlowBar
+		&& autoCheckUpdates == other.autoCheckUpdates
 		&& pointSize == other.pointSize
 		&& theme == other.theme && candidateTheme == other.candidateTheme
 		&& uiPointSize == other.uiPointSize
@@ -911,7 +914,7 @@ AppSettings SettingsStore::sanitized(AppSettings settings) {
 	static const QSet<QString> allowedThemes{QStringLiteral("light"), QStringLiteral("system"),
 		QStringLiteral("dark"), QStringLiteral("sepia"), QStringLiteral("green"),
 		QStringLiteral("one-dark"), QStringLiteral("monokai"), QStringLiteral("solarized-light"),
-		QStringLiteral("dracula")};
+		QStringLiteral("dracula"), QStringLiteral("navy")};
 	if (!allowedThemes.contains(settings.theme))
 		settings.theme = QStringLiteral("sepia");
 	static const QSet<QString> allowedCandidateThemes{QStringLiteral("glass"),

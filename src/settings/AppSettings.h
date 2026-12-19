@@ -118,6 +118,7 @@ struct AppSettings {
 	QVector<RecentFileEntry> recentFiles;
 	/// 关闭项目时保存的“最近查看文件”；重新打开该项目时询问是否恢复，最多保留 20 个项目。
 	QVector<ProjectFilesState> projectFiles;
+	bool autoCheckUpdates = false;
 	QString theme = QStringLiteral("sepia"); ///< light/system/dark/sepia/green/one-dark/...
 	QString candidateTheme = QStringLiteral("glass"); ///< glass/paper/bean/sand/mist/qingfeng
 	/// base64(QMainWindow::saveState())：停靠面板位置/大小/显隐与工具栏状态。

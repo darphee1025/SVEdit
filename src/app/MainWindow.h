@@ -288,6 +288,8 @@ private slots:
 	void showFontDiagnostics();
 	void showEnvironmentDiagnostics();
 	void showAboutDialog();
+	void checkForUpdates(bool automatic = false);
+	bool saveAllDirtyDocuments();
 	void showUsageGuideDialog();
 	void showChangelogDialog();
 	void updateStatusBar();

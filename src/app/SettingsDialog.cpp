@@ -527,6 +527,10 @@ SettingsDialog::SettingsDialog(const AppSettings &settings,
 	const int themeIndex = m_theme->findData(settings.theme);
 	m_theme->setCurrentIndex(themeIndex < 0 ? 0 : themeIndex);
 	viewForm->addRow(QStringLiteral("主题："), m_theme);
+	m_autoCheckUpdates = new QCheckBox("启动时检查 GitHub 正式版更新（需联网）", viewPage);
+	m_autoCheckUpdates->setObjectName("autoCheckUpdates");
+	m_autoCheckUpdates->setChecked(settings.autoCheckUpdates);
+	viewForm->addRow(m_autoCheckUpdates);
 	m_lineNumbers = new QCheckBox(QStringLiteral("显示行号"), viewPage);
 	m_lineNumbers->setChecked(settings.showLineNumbers);
 	viewForm->addRow(QString(), m_lineNumbers);
@@ -1095,6 +1099,7 @@ AppSettings SettingsDialog::collect() {
 	result.sharedAnalysisCache = m_sharedAnalysisCache->isChecked();
 	result.changeHistoryMargin = m_changeHistoryMargin->isChecked();
 	result.dimInactiveBranches = m_dimInactiveBranches->isChecked();
+	result.autoCheckUpdates = m_autoCheckUpdates->isChecked();
 	result.theme = m_theme->currentData().toString();
 	result.candidateTheme = m_candidateTheme->currentData().toString();
 	result.languageSuffixes = editedLanguageMap();
@@ -1999,6 +2004,7 @@ void SettingsDialog::resetToDefaults() {
 	m_whitespace->setChecked(defaults.showWhitespace);
 	m_indentGuides->setChecked(defaults.showIndentGuides);
 	m_theme->setCurrentIndex(0);
+	m_autoCheckUpdates->setChecked(false);
 	m_candidateTheme->setCurrentIndex(0);
 	reloadLanguageTable(lang::defaultSuffixMap());
 	reloadP4Table();

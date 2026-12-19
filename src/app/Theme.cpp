@@ -155,6 +155,31 @@ Theme lightTheme() {
 	return theme;
 }
 
+Theme navyTheme() {
+	Theme theme = lightTheme();
+	theme.id = QStringLiteral("navy");
+	theme.title = QStringLiteral("海军蓝白");
+	const auto ink = rgb("#233548"), accent = rgb("#115fa8"), paper = rgb("#ffffff");
+	theme.palette = makePalette(rgb("#f5f7fa"), paper, ink, paper, accent, paper,
+		rgb("#f8fafc"), ink, accent);
+	theme.palette.setColor(QPalette::AlternateBase, rgb("#eef3f9"));
+	theme.palette.setColor(QPalette::Mid, rgb("#d4dce4"));
+	theme.palette.setColor(QPalette::Midlight, rgb("#e1efff"));
+	for (auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText})
+		theme.palette.setColor(QPalette::Disabled, role, rgb("#56697e"));
+	auto &e = theme.editor;
+	e.foreground = e.identifier = e.operatorColor = ink;
+	e.comment = e.commentDoc = rgb("#477961");
+	e.keyword = e.keyword2 = e.input = accent;
+	e.keyword3 = e.output = e.portSignal = rgb("#067e84");
+	e.parameter = e.number = e.preprocessor = rgb("#8853ae");
+	e.lineNumberFore = e.portConnect = rgb("#56697e");
+	e.lineNumberBack = e.foldBack = rgb("#f8fafc");
+	e.caretLine = rgb("#eaf3ff");
+	e.selection = rgb("#c5e1ff");
+	return theme;
+}
+
 Theme systemTheme() {
 	Theme theme;
 	theme.id = QStringLiteral("system");
@@ -307,11 +332,44 @@ Theme draculaTheme() {
 
 } // namespace
 
+QString workspaceStyleSheet(const Theme &theme) {
+	if (theme.id != QLatin1String("navy"))
+		return {};
+	return QStringLiteral(
+		"QMenuBar, QMenuBar::item { background: #15263c; color: #ffffff; }"
+		"QMenuBar::item:selected { background: #115fa8; }"
+		"QStatusBar { background: #154d80; color: white; }"
+		"QStatusBar QLabel { color: white; }"
+		"QStatusBar QLabel#readOnlyLabel { background: #ffffff; padding: 0 4px; }"
+		"QStatusBar QToolButton { background: transparent; color: white; border: none; }"
+		"QStatusBar QToolButton:hover { background: #115fa8; }"
+		"QStatusBar::item { border: none; }"
+		"QTabBar::tab:selected { background: white; color: #115fa8; border-top: 2px solid #115fa8; }"
+		"QTreeWidget#flowTree { background: #f5f7fa; }"
+		"QTreeWidget#flowTree::item:selected { background: #e1efff; color: #115fa8; }"
+		"QDockWidget#flowAssistant QWidget { background: #f8fafc; }"
+		"QDockWidget#flowAssistant QLabel#flowContext { background: #eef3f9; padding: 8px; }"
+		"QListWidget#waveSignals, QLabel#waveSignalHeader { background: #192d45; color: #dce9f4; }"
+		"QListWidget#waveSignals::item:selected { background: #154d80; color: white; }");
+}
+
+QPalette navigationPalette(const Theme &theme, const QPalette &palette) {
+	if (theme.id != QLatin1String("navy"))
+		return palette;
+	QPalette bar = palette;
+	bar.setColor(QPalette::Window, rgb("#15263c"));
+	bar.setColor(QPalette::WindowText, rgb("#ffffff"));
+	bar.setColor(QPalette::Button, rgb("#192d45"));
+	bar.setColor(QPalette::ButtonText, rgb("#ffffff"));
+	bar.setColor(QPalette::Mid, rgb("#40536a"));
+	return bar;
+}
+
 const QVector<Theme> &themes() {
 	static const QVector<Theme> value = [] {
 		QVector<Theme> list{sepiaTheme(), lightTheme(), systemTheme(), darkTheme(),
 			greenTheme(), oneDarkTheme(), monokaiTheme(), solarizedLightTheme(),
-			draculaTheme()};
+			draculaTheme(), navyTheme()};
 		// 语义名称色：固定色相，按各自底色压/提到可读对比度；原有颜色保持不变。
 		for (Theme &theme : list) {
 			theme.editor.className = readableColor(rgb("#1f6f6b"),

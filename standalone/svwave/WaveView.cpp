@@ -247,6 +247,7 @@ WaveView::WaveView(QWidget *parent) : QWidget(parent) {
 	scopes->addWidget(tree);
 	auto namesCol = column(split);
 	auto header = new QLabel("  信号   /   A 点数值");
+	header->setObjectName("waveSignalHeader");
 	header->setFixedHeight(Ruler);
 	namesCol->addWidget(header);
 	list = new QListWidget;

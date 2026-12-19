@@ -82,6 +82,7 @@ private slots:
 	void textColorsMatchTheDocumentedTable() {
 		const struct { const char *theme; const char *error; const char *warning;
 			const char *notice; const char *info; const char *success; } expected[] = {
+			{"navy", "#ca4032", "#c03d87", "#2778ae", "#676e79", "#2e7d32"},
 			{"light", "#bb3c2e", "#b2387d", "#246fa1", "#676e79", "#2e7d32"},
 			{"sepia", "#ae372b", "#a53474", "#216795", "#5f6670", "#2b742e"},
 			{"green", "#ae372b", "#a53474", "#1f5f8a", "#585f68", "#286b2b"},
@@ -137,7 +138,7 @@ private slots:
 
 	void lightThemesDarkenTextBelowTheVividMark() {
 		// 双标：浅底上文字必须比标记更沉，否则 10pt 中文发虚；深色主题两者同值。
-		for (const char *id : {"light", "sepia", "green", "solarized-light"}) {
+		for (const char *id : {"light", "sepia", "green", "solarized-light", "navy"}) {
 			const Theme &theme = themeById(QString::fromLatin1(id));
 			for (SemanticTier tier : allTiers()) {
 				const QColor text = semanticColor(theme, tier);

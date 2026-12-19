@@ -17,6 +17,7 @@
 #include "diagram/WireUpPlan.h"
 #include "diagram/WireSchematic.h"
 #include "app/AboutDialog.h"
+#include "app/UpdateDialog.h"
 #include "app/ChangelogDialog.h"
 #include "app/HoverTooltip.h"
 #include "app/NotificationDialog.h"
@@ -909,6 +910,10 @@ MainWindow::MainWindow(QWidget *parent)
 	if (m_startupChooserEnabled)
 		startupDelay = 250;
 #endif
+	if (m_settings.autoCheckUpdates && !qEnvironmentVariableIsSet("SVEDIT_TESTS"))
+		QTimer::singleShot(3000, this, [this] {
+			if (m_settings.autoCheckUpdates) checkForUpdates(true);
+		});
 	QTimer::singleShot(startupDelay, this, [this] {
 		if (m_restoreOnStartup && m_startupChooserEnabled && !m_hasProject
 			&& m_tabList.isEmpty()) {
@@ -1526,7 +1531,10 @@ void MainWindow::createActions() {
 		m_actionsView.append(m_outlineDock->toggleViewAction());
 	if (m_actOutlineEmbedded)
 		m_actionsView.append(m_actOutlineEmbedded);
-	m_actionsHelp = { actGuide, actChangelog, actEnvDiag, actAbout };
+	auto *updates = new QAction("检查更新…", this);
+	updates->setObjectName("actionCheckUpdates");
+	connect(updates, &QAction::triggered, this, [this] { checkForUpdates(); });
+	m_actionsHelp = { actGuide, actChangelog, actEnvDiag, updates, actAbout };
 	updateBuiltinPinyinAction();
 }
 
@@ -11960,7 +11968,7 @@ void MainWindow::applySettings(const AppSettings &settings) {
 			uiTheme.palette.color(QPalette::Mid).name()));
 	// 根窗口样式表用显式主题色重建；随后再给每个现存控件推 palette，
 	// 顺序不能反——QStyleSheetStyle 会在挂样式表时把旧 palette 缓存给子树。
-	setStyleSheet(mainWindowStyleSheet(palette));
+	setStyleSheet(mainWindowStyleSheet(palette) + workspaceStyleSheet(uiTheme));
 	for (QWidget *widget : QApplication::allWidgets())
 		widget->setPalette(palette);
 	// 只换 palette 不够：平台样式（DTK）会缓存控件的绘制结果，主题切换后
@@ -11971,20 +11979,24 @@ void MainWindow::applySettings(const AppSettings &settings) {
 			appStyle->polish(widget);
 		}
 	}
+	// Qt5 在重新 polish 时可能恢复根窗口和中央区域上次缓存的 Window 色。
+	for (QWidget *widget : QApplication::allWidgets())
+		widget->setPalette(palette);
 	applyUiFont();
 	applyPanelFonts();
 	compactToolBarButtons();
+	const QPalette navigation = navigationPalette(uiTheme, palette);
 	if (m_toolBar) {
 		// 工具栏带样式表，QStyleSheetStyle 会锁住旧 palette；先摘掉样式表再设
 		// palette，最后重新挂上新主题的选中色，运行时切换才会立即变底色。
 		m_toolBar->setStyleSheet(QString());
-		m_toolBar->setPalette(palette);
-		m_toolBar->setStyleSheet(toolBarCheckedStyleSheet(palette));
+		m_toolBar->setPalette(navigation);
+		m_toolBar->setStyleSheet(toolBarCheckedStyleSheet(navigation));
 		// DTK chameleon 会用 Highlight 画选中按钮文字，QSS 的 color 管不到；
 		// 浅色主题下 Highlight 恰好等于填充蓝，文字就整块消失。只改可切换按钮的
 		// Highlight，别动工具栏整体，避免菜单等子控件继承后把选中行也刷成同色。
-		const QColor checkedText = toolBarCheckedTextColor(palette);
-		const QColor themeHighlight = palette.color(QPalette::Highlight);
+		const QColor checkedText = toolBarCheckedTextColor(navigation);
+		const QColor themeHighlight = navigation.color(QPalette::Highlight);
 		for (QAction *action : m_toolBar->actions()) {
 			if (!action || !action->isCheckable())
 				continue;
@@ -11997,7 +12009,7 @@ void MainWindow::applySettings(const AppSettings &settings) {
 			button->setProperty("sveditCheckedText", checkedText);
 			button->setProperty("sveditThemeHighlight", themeHighlight);
 			button->installEventFilter(this);
-			QPalette buttonPalette = palette;
+			QPalette buttonPalette = navigation;
 			buttonPalette.setColor(QPalette::Highlight,
 				action->isChecked() ? checkedText : themeHighlight);
 			button->setPalette(buttonPalette);
@@ -12027,7 +12039,7 @@ void MainWindow::applySettings(const AppSettings &settings) {
 	if (auto *lintButton = qobject_cast<SplitMenuToolButton *>(m_lintButton)) {
 		// 自绘菜单箭头按钮自带样式表，主题切换后把文字色重新钉一次：菜单打开
 		// （On）状态在部分样式下会改用 HighlightedText，米色主题会整段文字消失。
-		lintButton->setTextColor(palette.color(QPalette::ButtonText));
+		lintButton->setTextColor(navigation.color(QPalette::ButtonText));
 	}
 	if (previousTheme != m_settings.theme) {
 		if (m_markdownEditor)
@@ -16546,6 +16558,21 @@ void MainWindow::showFontDiagnostics() {
 		BundledFont::diagnosticsText(editor ? editor->pointSize() : 12));
 }
 
+void MainWindow::checkForUpdates(bool automatic) {
+	if (auto *existing = findChild<UpdateDialog *>()) {
+		if (!automatic) existing->present();
+		return;
+	}
+	auto *dialog = new UpdateDialog(this, [this] {
+		if (!saveAllDirtyDocuments()) return false;
+		saveSession();
+		saveWindowLayout();
+		return true;
+	});
+	connect(dialog, &UpdateDialog::backgroundError, this, &MainWindow::onNotice);
+	dialog->check(automatic);
+}
+
 void MainWindow::showAboutDialog() {
 	// 非模态单实例：与更新日志一致，再次触发只提到最前，避免堆叠窗口。
 	for (AboutDialog *existing : findChildren<AboutDialog *>()) {
@@ -16555,6 +16582,7 @@ void MainWindow::showAboutDialog() {
 		return;
 	}
 	AboutDialog *dialog = new AboutDialog(this);
+	connect(dialog, &AboutDialog::updateRequested, this, [this] { checkForUpdates(); });
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
 	dialog->show();
 	dialog->raise();
@@ -16643,6 +16671,22 @@ void MainWindow::changeEvent(QEvent *event) {
 		activateMainGroupContext();
 }
 
+bool MainWindow::saveAllDirtyDocuments() {
+	for (Tab &tab : m_tabList) {
+		if (!tab.document->isDirty()) continue;
+		if (tab.document->filePath().isEmpty()) {
+			if (!saveDocumentAs(*tab.document, tab.editor)) return false;
+			continue;
+		}
+		QString error;
+		if (!tab.document->saveCurrent(textForSaving(tab.editor), &error)) {
+			QMessageBox::critical(this, QStringLiteral("保存失败"), error);
+			return false;
+		}
+	}
+	return true;
+}
+
 void MainWindow::closeEvent(QCloseEvent *event) {
 	// 独立窗口先归位：m_tabList 本来就包含全部标签，退出流程照旧统一询问。
 	const QVector<DetachedEditorWindow *> detached = m_detachedWindows;
@@ -16668,22 +16712,9 @@ void MainWindow::closeEvent(QCloseEvent *event) {
 			return;
 		}
 		if (choice == QMessageBox::SaveAll) {
-			for (Tab &tab : m_tabList) {
-				if (!tab.document->isDirty())
-					continue;
-				QString error;
-				if (tab.document->filePath().isEmpty()) {
-					if (!saveDocumentAs(*tab.document, tab.editor)) {
-						event->ignore();
-						return;
-					}
-					continue;
-				}
-				if (!tab.document->saveCurrent(textForSaving(tab.editor), &error)) {
-					QMessageBox::critical(this, QStringLiteral("保存失败"), error);
-					event->ignore();
-					return;
-				}
+			if (!saveAllDirtyDocuments()) {
+				event->ignore();
+				return;
 			}
 			allSaved = true;
 		}

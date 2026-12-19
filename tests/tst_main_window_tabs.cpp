@@ -311,6 +311,33 @@ private slots:
 		qunsetenv("SVEDIT_GVIM_LOG");
 	}
 
+	void navyThemeRoundTrip() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", dir.path().toLocal8Bit());
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		const auto path = writeScratch(dir.path(), "demo.sv", "module demo; endmodule\n");
+		QVERIFY(w.openPath(path));
+		auto *editor = w.currentEditor();
+		const auto source = editor->documentText();
+		QVERIFY(switchThemeViaDialog(w, "navy"));
+		QCOMPARE(SettingsStore(dir.filePath("settings.json")).load().theme, QString("navy"));
+		QCOMPARE(svedit::currentTheme().editor.keyword, QColor("#115fa8"));
+		QCOMPARE(w.palette().color(QPalette::Window), QColor("#f5f7fa"));
+		QCOMPARE(w.centralWidget()->palette().color(QPalette::Window), QColor("#f5f7fa"));
+		QVERIFY(w.mainToolBar()->styleSheet().contains("#15263c"));
+		QVERIFY(w.styleSheet().contains("waveSignals"));
+		QVERIFY(switchThemeViaDialog(w, "sepia"));
+		QCOMPARE(w.palette().color(QPalette::Window), QColor("#f4ecd8"));
+		QCOMPARE(w.centralWidget()->palette().color(QPalette::Window), QColor("#f4ecd8"));
+		QVERIFY(!w.mainToolBar()->styleSheet().contains("#15263c"));
+		QVERIFY(!w.styleSheet().contains("waveSignals"));
+		QCOMPARE(w.currentEditor(), editor);
+		QCOMPARE(editor->documentText(), source);
+	}
+
 	void legacyToolbarGetsOwnRow() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());
@@ -1689,6 +1716,8 @@ private slots:
 		QVERIFY(details && details->text().contains(QString::fromLatin1(qVersion())));
 		QCOMPARE(dialog->findChildren<QLabel *>().size(), 2);
 		QVERIFY(dialog->findChild<QPushButton *>(QStringLiteral("aboutCloseButton")));
+		QVERIFY(dialog->findChild<QPushButton *>("aboutCheckUpdates"));
+		QVERIFY(window.findChild<QAction *>("actionCheckUpdates"));
 
 		// 单实例：再次触发只提到最前，不堆叠第二个窗口。
 		about->trigger();

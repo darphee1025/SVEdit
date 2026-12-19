@@ -1198,7 +1198,7 @@ private slots:
 		const QStringList themes{ QStringLiteral("light"), QStringLiteral("system"),
 			QStringLiteral("dark"), QStringLiteral("sepia"), QStringLiteral("green"),
 			QStringLiteral("one-dark"), QStringLiteral("monokai"),
-			QStringLiteral("solarized-light"), QStringLiteral("dracula") };
+			QStringLiteral("solarized-light"), QStringLiteral("dracula"), QStringLiteral("navy") };
 		for (const QString &theme : themes) {
 			QTemporaryDir dir;
 			SettingsStore store(dir.filePath(QStringLiteral("settings.json")));

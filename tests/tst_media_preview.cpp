@@ -188,6 +188,7 @@ private slots:
 		QTRY_VERIFY(reader->toPlainText().contains("text"));
 		reader->setTextCursor(reader->document()->find("text"));
 		QVERIFY(themes->count() >= 5);
+		QVERIFY(themes->findData("navy") > 0);
 		for (int i = themes->count() - 1; i >= 0; --i) {
 			themes->setCurrentIndex(i);
 			QCOMPARE(reader->palette().color(QPalette::Base),

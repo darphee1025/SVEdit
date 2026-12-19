@@ -43,6 +43,10 @@ AboutDialog::AboutDialog(QWidget *parent)
 	closeButton->setDefault(true);
 	connect(closeButton, &QPushButton::clicked, this, &QDialog::close);
 	auto *buttonRow = new QHBoxLayout;
+	auto *updates = new QPushButton("检查更新…", this);
+	updates->setObjectName("aboutCheckUpdates");
+	connect(updates, &QPushButton::clicked, this, &AboutDialog::updateRequested);
+	buttonRow->addWidget(updates);
 	buttonRow->addStretch(1);
 	buttonRow->addWidget(closeButton);
 

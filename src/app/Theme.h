@@ -61,7 +61,7 @@ struct EditorThemeColors {
 
 struct Theme {
 	QString id;    ///< light / system / dark / sepia / green / one-dark / monokai /
-	               ///< solarized-light / dracula
+	               ///< solarized-light / dracula / navy
 	QString title; ///< 设置里显示的中文名
 	bool customPalette = false;
 	QPalette palette;
@@ -158,6 +158,8 @@ QString toolBarCheckedStyleSheet(const QPalette &palette);
 QColor toolBarCheckedTextColor(const QPalette &palette);
 
 const QVector<Theme> &themes();
+QString workspaceStyleSheet(const Theme &theme);
+QPalette navigationPalette(const Theme &theme, const QPalette &palette);
 const Theme &themeById(const QString &id);
 
 /// 当前主题 id：由 MainWindow::applySettings 写入。面板取语义色时不必层层传参，
