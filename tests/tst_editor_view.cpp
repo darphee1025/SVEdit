@@ -639,6 +639,88 @@ private slots:
 		QVERIFY(view.writeProtected());
 	}
 
+	void pinnedSignalsSurviveSelection() {
+		EditorView view;
+		QVERIFY(view.setLanguage(QStringLiteral("systemverilog")));
+		const QString text = QStringLiteral("module m;\nwire alpha, beta;\nassign beta = alpha; // alpha\nendmodule\n");
+		view.setDocumentText(text);
+		view.resize(600, 300);
+		view.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&view));
+		view.send(SCI_COLOURISE, 0, -1);
+		const auto pick = [&](int pos, const QString &label) {
+			const auto factor = view.viewport()->property("ScintillaScale").toDouble();
+			const auto scale = factor > 0 ? factor : 1;
+			const QPoint point(qRound((1 + view.send(SCI_POINTXFROMPOSITION, 0, pos)) / scale),
+				qRound((3 + view.send(SCI_POINTYFROMPOSITION, 0, pos)) / scale));
+			QTimer closer;
+			connect(&closer, &QTimer::timeout, &view, [&] {
+				for (auto *menu : view.findChildren<QMenu *>()) {
+					if (menu->title() == QStringLiteral("固定高亮"))
+						for (auto *action : menu->actions())
+							if (action->text() == label)
+								action->trigger();
+					if (menu->isVisible())
+						menu->close();
+				}
+			});
+			closer.start(5);
+			QContextMenuEvent event(QContextMenuEvent::Mouse, point, view.viewport()->mapToGlobal(point));
+			QApplication::sendEvent(view.viewport(), &event);
+		};
+		const int alpha = text.indexOf("alpha"), beta = text.indexOf("beta");
+		pick(alpha + 1, QStringLiteral("蓝色"));
+		pick(beta + 1, QStringLiteral("绿色"));
+		view.setCaretPosition(0, 1);
+		QVERIFY(view.send(SCI_INDICATORVALUEAT, 1, alpha));
+		QVERIFY(view.send(SCI_INDICATORVALUEAT, 3, text.lastIndexOf("beta")));
+		QVERIFY(!view.send(SCI_INDICATORVALUEAT, 1, text.lastIndexOf("alpha")));
+		pick(alpha + 1, QStringLiteral("取消当前高亮"));
+		QVERIFY(!view.send(SCI_INDICATORVALUEAT, 1, alpha));
+		QVERIFY(view.send(SCI_INDICATORVALUEAT, 3, beta));
+		pick(beta + 1, QStringLiteral("全部清除"));
+		QVERIFY(!view.send(SCI_INDICATORVALUEAT, 3, beta));
+	}
+
+	void doubleClickDriveFiltersNonSignals() {
+		EditorView view;
+		QVERIFY(view.setLanguage(QStringLiteral("systemverilog")));
+		view.resize(600, 300);
+		const QString text = QStringLiteral("module m;\nwire data;\n// data\ninitial $display(\"data\");\n`data\nendmodule\n");
+		view.setDocumentText(text);
+		view.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&view));
+		view.send(SCI_COLOURISE, 0, -1);
+		QSignalSpy spy(&view, &EditorView::signalDoubleClicked);
+		const auto click = [&view](int pos, Qt::KeyboardModifiers mods, int dx = 0) {
+			const int x = view.send(SCI_POINTXFROMPOSITION, 0, pos);
+			const int y = view.send(SCI_POINTYFROMPOSITION, 0, pos);
+			const qreal stored = view.viewport()->property("ScintillaScale").toDouble();
+			const qreal scale = stored > 0 ? stored : 1;
+			const QPoint pt(qRound((x + 1) / scale), qRound((y + 3) / scale));
+			QTest::mouseDClick(view.viewport(), Qt::LeftButton, mods, pt);
+			QTest::mouseRelease(view.viewport(), Qt::LeftButton, mods, pt + QPoint(dx, 0));
+		};
+		const int data = text.indexOf(QStringLiteral("data"));
+		click(data + 1, Qt::NoModifier);
+		view.setDoubleClickDrive(true);
+		click(data + 1, Qt::NoModifier, 50);
+		click(data + 4, Qt::NoModifier);
+		click(2, Qt::NoModifier);
+		for (int pos = text.indexOf(QStringLiteral("data"), data + 1); pos >= 0;
+			pos = text.indexOf(QStringLiteral("data"), pos + 1))
+			click(pos + 1, Qt::NoModifier);
+		QCOMPARE(spy.size(), 0);
+		click(data + 1, Qt::ShiftModifier);
+		QCOMPARE(spy.size(), 1);
+		QCOMPARE(spy.first().at(0).toString(), QStringLiteral("data"));
+		QCOMPARE(spy.first().at(1).toInt(), data);
+		QVERIFY(spy.first().at(2).toBool());
+		QVERIFY(view.setLanguage(QStringLiteral("plain")));
+		click(data + 1, Qt::NoModifier);
+		QCOMPARE(spy.size(), 1);
+	}
+
 	void doubleClickOnBeginAlsoSelectsWholeBlock() {
 		EditorView view;
 		view.resize(500, 240);

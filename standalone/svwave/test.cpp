@@ -70,6 +70,145 @@ class WaveTest : public QObject {
 		QTRY_VERIFY(list->item(5)->text().endsWith("0"));
 		QVERIFY(!view.findChild<QLabel *>("waveMeasurement")->text().contains("Hz"));
 	}
+	void cursorButtonsAndRange() {
+		svwave::WaveView view;
+		view.resize(1200, 640);
+		view.show();
+		view.open(QFileInfo(QString::fromUtf8(__FILE__)).dir().filePath("test.vcd"));
+		QTRY_VERIFY(view.ready());
+		auto *canvas = view.findChild<QWidget *>("waveCanvas");
+		auto *buttons = view.findChild<QComboBox *>("waveButtons");
+		QVERIFY(canvas && buttons);
+		view.resize(740, 540);
+		QTRY_VERIFY(buttons->isVisible() && view.rect().contains(buttons->mapTo(&view, buttons->rect().center())));
+		QVERIFY(buttons->itemText(1).contains("右键"));
+		view.resize(1200, 640);
+		QCOMPARE(buttons->currentIndex(), 0);
+		const int w = canvas->width();
+		auto value = [&](const QString &key) { return view.layoutData()[key].toString().toULongLong(); };
+		const auto span = value("span");
+		auto tick = [&](int x) { return span * x / w; };
+		QTest::mouseClick(canvas, Qt::LeftButton, {}, QPoint(w/4, 40));
+		QTest::mouseClick(canvas, Qt::MiddleButton, {}, QPoint(w/2, 40));
+		QTest::mouseClick(canvas, Qt::RightButton, {}, QPoint(w/3, 40));
+		QCOMPARE(value("a"), tick(w/4));
+		QCOMPARE(value("b"), tick(w/2));
+		buttons->setCurrentIndex(1);
+		QTest::mouseClick(canvas, Qt::RightButton, {}, QPoint(w/3, 40));
+		QCOMPARE(value("b"), tick(w/3));
+		buttons->setCurrentIndex(0);
+		QTest::mousePress(canvas, Qt::LeftButton, {}, QPoint(3*w/4, 40));
+		QTest::mouseRelease(canvas, Qt::LeftButton, {}, QPoint(w/5, 40));
+		QCOMPARE(value("left"), tick(w/5));
+		QCOMPARE(value("span"), tick(3*w/4) - tick(w/5));
+		QTest::mousePress(canvas, Qt::MiddleButton, {}, QPoint(w/2, 40));
+		QTest::mouseRelease(canvas, Qt::MiddleButton, {}, QPoint(w/4, 40));
+		QVERIFY(value("left") > tick(w/5));
+		QCOMPARE(value("a"), tick(w/4));
+		QCOMPARE(value("b"), tick(w/3));
+	}
+	void navigation_data() {
+		formats_data();
+	}
+	void navigation() {
+		QFETCH(QString, ext);
+		svwave::WaveView view;
+		view.resize(1180, 650);
+		view.show();
+		view.activateWindow();
+		view.open(QFileInfo(QString::fromUtf8(__FILE__)).dir().filePath("test." + ext));
+		view.addSymbol("tb.clk");
+		auto *list = view.findChild<QListWidget *>("waveSignals");
+		auto *canvas = view.findChild<QWidget *>("waveCanvas");
+		auto tick = [&](const char *name) { return view.layoutData()[name].toString().toULongLong(); };
+		QTRY_COMPARE(list->count(), 1);
+		canvas->setFocus();
+		QTRY_VERIFY(canvas->hasFocus());
+		QTest::keyClick(canvas, Qt::Key_N);
+		QTRY_COMPARE(tick("a"), 5000ULL);
+		QTest::keyClick(canvas, Qt::Key_F);
+		QTRY_COMPARE(tick("a"), 10000ULL);
+		QTest::keyClick(canvas, Qt::Key_R);
+		QTRY_COMPARE(tick("a"), 15000ULL);
+		QTest::keyClick(canvas, Qt::Key_P);
+		QTRY_COMPARE(tick("a"), 10000ULL);
+		const int w = canvas->width();
+		QTest::mouseClick(canvas, Qt::LeftButton, {}, QPoint(w/2 + 2, 52));
+		QTRY_COMPARE(tick("a"), 50000ULL);
+		QTest::mouseClick(canvas, Qt::MiddleButton, {}, QPoint(w/4 - 2, 52));
+		QTRY_COMPARE(tick("b"), 25000ULL);
+		auto *snap = view.findChild<QAction *>("waveSnap");
+		snap->trigger();
+		QTest::mouseClick(canvas, Qt::LeftButton, {}, QPoint(w/2 + 2, 52));
+		QCOMPARE(tick("a"), 100000ULL * (w/2 + 2) / w);
+		QTest::mousePress(canvas, Qt::LeftButton, {}, QPoint(20, 50));
+		QTest::mouseRelease(canvas, Qt::LeftButton, {}, QPoint(w/3, 50));
+		QVERIFY(tick("span") < 50000);
+		QTimer::singleShot(0, &view, [] {
+			if (auto *input = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
+				input->setTextValue("0.075us");
+				input->accept();
+			}
+		});
+		view.findChild<QAction *>("waveGoto")->trigger();
+		QCOMPARE(tick("a"), 75000ULL);
+		QVERIFY(tick("left") > 50000);
+		view.findChild<QAction *>("waveUndoZoom")->trigger();
+		QCOMPARE(tick("span"), 100000ULL);
+		QCOMPARE(tick("left"), 0ULL);
+		QCOMPARE(tick("a"), 75000ULL);
+		view.addSymbol("tb.data[7:0]");
+		view.findChild<QAction *>("prev_z")->trigger();
+		QTRY_COMPARE(tick("a"), 32000ULL);
+		view.findChild<QAction *>("prev_x")->trigger();
+		QTRY_COMPARE(tick("a"), 0ULL);
+		view.findChild<QAction *>("next_z")->trigger();
+		QTRY_COMPARE(tick("a"), 32000ULL);
+	}
+	void batchInstanceChoices() {
+		svwave::WaveView view;
+		view.open(QFileInfo(QString::fromUtf8(__FILE__)).dir().filePath("test.vcd"));
+		QTRY_VERIFY(view.ready());
+		const QVector<QPair<QString, int>> symbols{{"clk", 3}, {"q", 4}};
+		QTimer::singleShot(0, &view, [] {
+			if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget()))
+				dialog->reject();
+		});
+		view.addSymbols(symbols, "top.sv");
+		QVERIFY(view.selectedNames().isEmpty());
+		QTimer::singleShot(0, &view, [] {
+			if (auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+				auto *list = dialog->findChild<QListWidget *>();
+				for (int i = 0; list && i < list->count(); ++i)
+					if (list->item(i)->text().startsWith("tb.u0."))
+						list->item(i)->setCheckState(Qt::Checked);
+				dialog->accept();
+			}
+		});
+		view.addSymbols(symbols, "top.sv");
+		QCOMPARE(view.selectedNames(), (QStringList{"tb.u0.clk", "tb.u0.q[7:0]"}));
+	}
+	void densePulseAndBatch() {
+		QTemporaryDir dir;
+		QFile file(dir.filePath("pulse.vcd"));
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		file.write("$timescale 10ps $end\n$scope module top $end\n"
+			"$var wire 1 ! data $end\n$var wire 1 # clk $end\n$upscope $end\n"
+			"$enddefinitions $end\n#0\n0!\n0#\n#100\n1!\n#101\n0!\n#102\nx!\n#103\n1!\n#99999999\n1#\n");
+		file.close();
+		svwave::WaveView view;
+		view.open(file.fileName());
+		view.addSymbols({{"data", 4}, {"clk", 6}, {"missing", 8}}, "top.sv");
+		QTRY_COMPARE(view.selectedNames(), (QStringList{"top.data", "top.clk"}));
+		auto *list = view.findChild<QListWidget *>();
+		QSignalSpy locate(&view, &svwave::WaveView::locate);
+		list->itemDoubleClicked(list->item(1));
+		QCOMPARE(locate.first().at(1).toInt(), 6);
+		view.findChild<QAction *>("next_x")->trigger();
+		QTRY_COMPARE(view.layoutData()["a"].toString(), QString("102"));
+		view.findChild<QAction *>("prev_fall")->trigger();
+		QTRY_COMPARE(view.layoutData()["a"].toString(), QString("101"));
+	}
 	void formats_data() {
 		QTest::addColumn<QString>("ext");
 		QTest::newRow("VCD") << QString("vcd");
@@ -95,7 +234,9 @@ class WaveTest : public QObject {
 		list->setCurrentRow(1);
 		auto *radix = view.findChild<QComboBox *>("waveRadix");
 		QVERIFY(radix);
-		QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, QPoint(canvas->width() * 3 / 10, 60));
+		QVERIFY(radix->itemText(2).contains("十进制"));
+		QVERIFY(radix->itemText(3).contains("十进制"));
+		QTest::mouseClick(canvas, Qt::LeftButton, Qt::NoModifier, QPoint(canvas->width() * 3 / 10, 85));
 		QTRY_VERIFY(list->item(1)->text().endsWith("AA"));
 		auto units = view.findChild<QComboBox *>("waveUnits");
 		auto clock = view.findChild<QComboBox *>("waveClock");

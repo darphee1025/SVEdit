@@ -11472,6 +11472,119 @@ private slots:
 		QCOMPARE(window.currentEditor()->currentLine(), 1);
 	}
 
+	void doubleClickInstanceEntersChild() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		const auto child = writeScratch(dir.path(), "child.sv", "module child(input logic a);\nendmodule\n");
+		const auto top = writeScratch(dir.path(), "top.sv",
+			"module top;\nwire a;\nchild u0(.a(a));\nchild u1(.a(a));\nendmodule\n");
+		const auto project = writeScratch(dir.path(), "test.svedit-project",
+			"-doubleClickDrive\n-file child.sv\n-file top.sv\n-top top\n");
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		window.show();
+		QVERIFY(window.openProject(project));
+		QVERIFY(window.openPath(top));
+		auto *editor = window.currentEditor();
+		QVERIFY(editor);
+		const int pos = editor->documentText().indexOf("u1");
+		QVERIFY(pos >= 0);
+		emit editor->signalDoubleClicked("u1", pos, false);
+		QCOMPARE(QFileInfo(window.currentEditor()->filePath()).canonicalFilePath(), QFileInfo(child).canonicalFilePath());
+		QCOMPARE(window.currentEditor()->selectedText(), QString("child"));
+	}
+
+	void doubleClickDriveIsProjectLocal() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", (dir.path() + QStringLiteral("/state")).toLocal8Bit());
+		const QString oldPath = writeScratch(dir.path(), QStringLiteral("old.svedit-project"),
+			"-file demo.sv\n");
+		const QString newPath = writeScratch(dir.path(), QStringLiteral("new.svedit-project"),
+			"-doubleClickDrive\n-file demo.sv\n");
+		const QString source = writeScratch(dir.path(), QStringLiteral("demo.sv"),
+			"module demo;\n  wire data;\n  assign data = 1'b1;\n  wire used;\n"
+			"  assign used = data;\n  assign used = ~data;\nendmodule\n");
+		{
+			MainWindow window;
+			window.setRestoreOnStartup(false);
+			window.resize(1200, 800);
+			window.show();
+			auto *toggle = window.findChild<QAction *>(QStringLiteral("actionDoubleClickDrive"));
+			QVERIFY(toggle && !toggle->isEnabled());
+			QVERIFY(window.openProject(oldPath));
+			QVERIFY(toggle->isEnabled() && !toggle->isChecked());
+			QVERIFY(window.openProject(newPath));
+			QVERIFY(toggle->isChecked());
+			QVERIFY(window.openPath(source));
+			EditorView *editor = window.currentEditor();
+			QVERIFY(editor);
+			QTest::qWait(50);
+			editor->send(SCI_COLOURISE, 0, -1);
+			const auto click = [editor](int pos) {
+				const int x = editor->send(SCI_POINTXFROMPOSITION, 0, pos);
+				const int y = editor->send(SCI_POINTYFROMPOSITION, 0, pos);
+				const qreal stored = editor->viewport()->property("ScintillaScale").toDouble();
+				const qreal scale = stored > 0 ? stored : 1;
+				const QPoint pt(qRound((x + 1) / scale), qRound((y + 3) / scale));
+				QTest::mouseDClick(editor->viewport(), Qt::LeftButton, Qt::NoModifier, pt);
+				QTest::mouseRelease(editor->viewport(), Qt::LeftButton, Qt::NoModifier, pt);
+			};
+			const int use = editor->documentText().lastIndexOf(QStringLiteral("data")) + 1;
+			auto &history = svedit::RunLog::instance();
+			history.clear();
+			auto *dock = window.findChild<QDockWidget *>("issuesDock");
+			auto *log = window.findChild<svedit::LogPanel *>("logPanel");
+			QVERIFY(dock && log);
+			dock->hide();
+			click(use);
+			QTRY_VERIFY(log->isVisible());
+			QCOMPARE(editor->currentLine(), 2);
+			QCOMPARE(editor->selectedText(), QStringLiteral("data"));
+			int choices = 0;
+			QTimer::singleShot(0, editor, [&choices] {
+				if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+					choices = menu->actions().size();
+					menu->close();
+				}
+			});
+			click(editor->documentText().indexOf(QStringLiteral("used")) + 1);
+			QCOMPARE(choices, 2);
+			auto *issues = log->findChild<QToolButton *>("dockTabIssues");
+			auto *sourceFilter = log->findChild<QComboBox *>("logSourceFilter");
+			QVERIFY(issues && sourceFilter);
+			sourceFilter->setCurrentIndex(sourceFilter->findData("lint"));
+			issues->click();
+			QVERIFY(!log->isVisible());
+			emit editor->signalDoubleClicked("data", use, true);
+			QTRY_VERIFY(log->isVisible());
+			QCOMPARE(sourceFilter->currentData().toString(), QStringLiteral("src:信号追踪"));
+			QStringList lines;
+			for (const auto &record : history.records())
+				if (record.category == "trace") lines.append(record.text);
+			QVERIFY(lines.join("\n").contains("Driver · data · 跳转"));
+			QVERIFY(lines.join("\n").contains("Driver · used · 候选"));
+			QVERIFY(lines.join("\n").contains("Load · data"));
+			QVERIFY(lines.last().contains("demo.sv:"));
+			auto *filter = window.findChild<QComboBox *>("logSourceFilter");
+			QVERIFY(filter && filter->findData("src:信号追踪") >= 0);
+			if (auto *popup = window.findChild<svedit::TracePopup *>()) popup->dismiss();
+			if (auto *menu = QApplication::activePopupWidget()) menu->close();
+			toggle->trigger();
+			click(use);
+			QCOMPARE(editor->currentLine(), 5);
+			QVERIFY(!toggle->isChecked());
+		}
+		MainWindow restored;
+		restored.setRestoreOnStartup(false);
+		QVERIFY(restored.openProject(newPath));
+		auto *toggle = restored.findChild<QAction *>(QStringLiteral("actionDoubleClickDrive"));
+		QVERIFY(toggle && !toggle->isChecked());
+		QFile config(newPath);
+		QVERIFY(config.open(QIODevice::ReadOnly));
+		QCOMPARE(config.readAll(), QByteArray("-doubleClickDrive\n-file demo.sv\n"));
+	}
+
 	void assignmentActionCyclesAndFallsBackToPortDeclaration() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());

@@ -34,6 +34,8 @@ struct JumpSite {
 	QString instanceName;  ///< 父/子实例名（边界落点）
 	int instanceLine = -1; ///< 父/子实例所在行（0 基）
 	QString detail;        ///< 状态栏说明
+	QString nextModule;    ///< 连接另一端的模块和信号；表达式、常量不继续
+	QString nextSignal;
 };
 
 QString jumpKindLabel(JumpKind kind);
@@ -115,6 +117,15 @@ struct BoundaryContinuation {
 
 BoundaryContinuation boundaryContinuation(const JumpWorld &world, const JumpScope &scope,
 	const ConnectionContext &context, const QString &symbol);
+
+struct DriverPaths {
+	QVector<QVector<JumpSite>> paths;
+	bool truncated = false;
+};
+
+// 只穿过端口和简单连线，遇到赋值或表达式就停止。不同实例保留各自的路径。
+DriverPaths driverPaths(const JumpWorld &world, const JumpScope &scope,
+	const QString &symbol, int line, const JumpSite &firstChild = {});
 
 /// 「向上一级」的落点：端口 → 父模块连接（没有父模块时本模块端口声明行）；
 /// 内部信号 → 父模块例化行。空表示没有可退回的位置。

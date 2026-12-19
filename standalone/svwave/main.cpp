@@ -25,7 +25,7 @@ int main(int argc, char **argv) {
 	};
 	menu->addAction(
 		"打开波形…", &win,
-		[&] { open(QFileDialog::getOpenFileName(&win, "打开波形", {}, "Waveforms (*.vcd *.fst)")); },
+		[&] { open(QFileDialog::getOpenFileName(&win, "打开波形", {}, "VCD / FST (*.vcd *.VCD *.fst *.FST)")); },
 		QKeySequence::Open);
 	menu->addAction("搜索信号", view, &svwave::WaveView::focusSearch, QKeySequence::Find);
 	win.show();

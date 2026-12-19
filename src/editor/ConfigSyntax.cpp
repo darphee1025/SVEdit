@@ -21,7 +21,7 @@ const QSet<QString> &projectOptions() {
 		QStringLiteral("-define"), QStringLiteral("-file"), QStringLiteral("-src"),
 		QStringLiteral("-f"), QStringLiteral("-filelist"), QStringLiteral("-top"),
 		QStringLiteral("-uvm"), QStringLiteral("-uvm_home"),
-		QStringLiteral("-filelistbase")
+		QStringLiteral("-doubleclickdrive"), QStringLiteral("-filelistbase")
 	};
 	return values;
 }

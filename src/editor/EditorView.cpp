@@ -1,3 +1,4 @@
+#include <QApplication>
 #include "editor/EditorView.h"
 #include "editor/NumberLiteral.h"
 #include "editor/SnippetHighlight.h"
@@ -134,6 +135,9 @@ constexpr int kPortInputIndicator = 20;
 constexpr int kPortOutputIndicator = 21;
 constexpr int kPortInoutIndicator = 22;
 constexpr int kParamIndicator = 23;
+// 1–5 are independent from the temporary selection and search indicators.
+constexpr int kPinBase = 1;
+constexpr int kPinCount = 5;
 constexpr int kOccurrenceIndicator = 24;
 // 隐式线网标记：竖条画在页边距 2（默认宽度 0，出现隐式线网时才展开，不常驻空列），
 // 点线下划线用空闲 indicator 7。编号依据：0–9 与 37 之外基本空闲，但 8 是 Scintilla 的
@@ -522,7 +526,10 @@ EditorView::EditorView(QWidget *parent)
 	m_occurrenceTimer->setSingleShot(true);
 	m_occurrenceTimer->setInterval(30);
 	connect(m_occurrenceTimer, &QTimer::timeout, this, &EditorView::highlightSelectedOccurrences);
-	connect(this, &EditorView::textModified, this, &EditorView::scheduleOccurrenceHighlight);
+	connect(this, &EditorView::textModified, this, [this] {
+		m_pinsDirty = !m_pinnedSignals.isEmpty();
+		scheduleOccurrenceHighlight();
+	});
 
 	// YAML 编辑期诊断：防抖后跑结构检查，错误/警告画指示器并上报主窗口。
 	m_yamlTimer = new QTimer(this);
@@ -777,6 +784,8 @@ bool EditorView::setLanguage(const QString &key, QString *failure) {
 	if (m_lexerInstalled && m_languageKey == resolvedKey)
 		return true;
 	if (!lang::isHdl(resolvedKey)) {
+		if (!m_pinnedSignals.isEmpty())
+			pinSignal({}, -1);
 		clearHdlDiagnostics();
 		clearPreprocessDiagnostics();
 	}
@@ -2115,6 +2124,13 @@ void EditorView::applyTheme() {
 	send(SCI_INDICSETOUTLINEALPHA, kOccurrenceIndicator, 0);
 	// begin/end 按配对轮换颜色；同一对同色，嵌套对换色。
 	const bool darkBackground = c.background.lightness() < 128;
+	for (int i = 0; i < kPinCount; ++i) {
+		send(SCI_INDICSETSTYLE, kPinBase + i, INDIC_STRAIGHTBOX);
+		send(SCI_INDICSETUNDER, kPinBase + i, 1);
+		send(SCI_INDICSETFORE, kPinBase + i, styleColour(beginEndColor(i, darkBackground)));
+		send(SCI_INDICSETALPHA, kPinBase + i, 76);
+		send(SCI_INDICSETOUTLINEALPHA, kPinBase + i, 160);
+	}
 	// YAML 编辑期诊断：错误红色波浪线，警告琥珀色下划线。
 	send(SCI_INDICSETSTYLE, kYamlErrorIndicator, INDIC_SQUIGGLE);
 	send(SCI_INDICSETFORE, kYamlErrorIndicator, styleColour(c.braceBadFore));
@@ -2294,6 +2310,7 @@ void EditorView::setIndentWidth(int width) {
 }
 
 void EditorView::setDocumentText(const QString &text) {
+	m_pinnedSignals.clear();
 	endSnippet();
 	// 整体换文本会清掉 Scintilla 的 marker；不能让下面按旧缓存判断“无需重画”。
 	// 显式清条并把列宽收回，后续由问题刷新/隐式重算按新内容重新添加。
@@ -3614,7 +3631,54 @@ void EditorView::clearOccurrenceHighlight() {
 	send(SCI_INDICATORCLEARRANGE, 0, length);
 }
 
+bool EditorView::isSignalToken(int position) const {
+	if (position < 0 || !lang::isHdl(m_languageKey))
+		return false;
+	const int style = static_cast<int>(send(SCI_GETSTYLEAT, position)) & ~0x40;
+	return style == SCE_V_IDENTIFIER || style == SCE_V_INPUT || style == SCE_V_OUTPUT
+		|| style == SCE_V_INOUT || style == SCE_V_PORT_CONNECT;
+}
+
+void EditorView::pinSignal(const QByteArray &word, int shade) {
+	if (word.isEmpty())
+		m_pinnedSignals.clear();
+	else if (shade < 0)
+		m_pinnedSignals.remove(word);
+	else
+		m_pinnedSignals.insert(word, shade);
+	refreshPinnedSignals();
+}
+
+void EditorView::refreshPinnedSignals() {
+	m_pinsDirty = false;
+	for (int i = 0; i < kPinCount; ++i) {
+		send(SCI_SETINDICATORCURRENT, kPinBase + i);
+		send(SCI_INDICATORCLEARRANGE, 0, send(SCI_GETTEXTLENGTH));
+	}
+	if (m_pinnedSignals.isEmpty() || !lang::isHdl(m_languageKey))
+		return;
+	const QByteArray bytes = documentBytes();
+	send(SCI_COLOURISE, 0, -1);
+	for (int i = 0; i < bytes.size();) {
+		if (!isIdentChar(bytes.at(i))) {
+			++i;
+			continue;
+		}
+		const int start = i;
+		while (i < bytes.size() && isIdentChar(bytes.at(i)))
+			++i;
+		const int shade = m_pinnedSignals.value(bytes.mid(start, i - start), -1);
+		if (shade >= 0 && isSignalToken(start) && (!start || bytes.at(start - 1) != '`')) {
+			send(SCI_SETINDICATORCURRENT, kPinBase + shade);
+			send(SCI_SETINDICATORVALUE, 1);
+			send(SCI_INDICATORFILLRANGE, start, i - start);
+		}
+	}
+}
+
 void EditorView::highlightSelectedOccurrences() {
+	if (m_pinsDirty)
+		refreshPinnedSignals();
 	if (!m_occurrenceTimer)
 		return;
 	clearOccurrenceHighlight();
@@ -5299,13 +5363,13 @@ QString EditorView::symbolAt(int position, int *startPosition, bool *macro) cons
 	return QString::fromUtf8(buffer.constData());
 }
 
-int EditorView::positionFromPoint(const QPoint &point) const {
+int EditorView::positionFromPoint(const QPoint &point, bool character) const {
 	// Scintilla 内部坐标为像素；PixelAligned 缩放下需要用物理像素换算。
 	const qreal stored = viewport()->property("ScintillaScale").toDouble();
 	const qreal scale = stored > 0.0 ? stored : 1.0;
 	const int x = qRound(point.x() * scale);
 	const int y = qRound(point.y() * scale);
-	return static_cast<int>(send(SCI_POSITIONFROMPOINTCLOSE, static_cast<uptr_t>(x),
+	return static_cast<int>(send(character ? SCI_CHARPOSITIONFROMPOINTCLOSE : SCI_POSITIONFROMPOINTCLOSE, static_cast<uptr_t>(x),
 		static_cast<sptr_t>(y)));
 }
 
@@ -6870,6 +6934,26 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 				});
 		}
 	}
+	if (hdl && (!m_pinnedSignals.isEmpty() || (!macro && isSignalToken(start)))) {
+		auto *pins = menu.addMenu(QStringLiteral("固定高亮"));
+		const QByteArray word = symbol.toUtf8();
+		if (!macro && isSignalToken(start) && !word.isEmpty() && !isHdlKeyword(word)) {
+			const QStringList shades{QStringLiteral("蓝色"), QStringLiteral("粉色"), QStringLiteral("绿色"),
+				QStringLiteral("橙色"), QStringLiteral("紫色")};
+			for (int i = 0; i < kPinCount; ++i) {
+				QPixmap swatch(14, 14);
+				swatch.fill(beginEndColor(i, m_theme.background.lightness() < 128));
+				auto *action = pins->addAction(QIcon(swatch), shades.at(i));
+				action->setCheckable(true);
+				action->setChecked(m_pinnedSignals.value(word, -1) == i);
+				connect(action, &QAction::triggered, this, [this, word, i] { pinSignal(word, i); });
+			}
+			if (m_pinnedSignals.contains(word))
+				pins->addAction(QStringLiteral("取消当前高亮"), this, [this, word] { pinSignal(word, -1); });
+		}
+		if (!m_pinnedSignals.isEmpty())
+			pins->addAction(QStringLiteral("全部清除"), this, [this] { pinSignal({}, -1); });
+	}
 	QAction *traceDriver = menu.addAction(QStringLiteral("追踪信号驱动"));
 	traceDriver->setEnabled(!symbol.isEmpty());
 	QAction *traceLoad = menu.addAction(QStringLiteral("追踪信号负载"));
@@ -7166,6 +7250,7 @@ void EditorView::mousePressEvent(QMouseEvent *event) {
 		m_blockSelectStart = -1;
 		m_blockSelectEnd = -1;
 	}
+	m_drivePosition = -1;
 	m_dumpPressPending = m_dumpStyled && event->button() == Qt::LeftButton;
 	if (m_dumpPressPending)
 		m_dumpPressPos = event->pos();
@@ -7200,11 +7285,29 @@ void EditorView::mouseReleaseEvent(QMouseEvent *event) {
 		m_blockSelectStart = -1;
 		m_blockSelectEnd = -1;
 	}
+	// 等 Scintilla 完成选词和释放鼠标后再跳转，避免新落点被 release 覆盖。
+	if (event->button() == Qt::LeftButton && m_drivePosition >= 0) {
+		const int pos = m_drivePosition;
+		m_drivePosition = -1;
+		if ((event->pos() - m_drivePoint).manhattanLength() >= QApplication::startDragDistance())
+			return;
+		int start = -1;
+		bool macro = false;
+		const QString symbol = symbolAt(pos, &start, &macro);
+		if (symbol.isEmpty() || macro || pos >= start + symbol.toUtf8().size()
+			|| isHdlKeyword(symbol.toUtf8()))
+			return;
+		if (!isSignalToken(pos))
+			return;
+		send(SCI_SETSEL, start, start + symbol.toUtf8().size());
+		emit signalDoubleClicked(symbol, start, m_driveLoad);
+	}
 }
 
 void EditorView::mouseDoubleClickEvent(QMouseEvent *event) {
 	cancelPreeditForEdit();
 	ScintillaEditBase::mouseDoubleClickEvent(event);
+	m_drivePosition = -1;
 	if (event->button() != Qt::LeftButton)
 		return;
 	const int position = positionFromPoint(event->pos());
@@ -7214,6 +7317,12 @@ void EditorView::mouseDoubleClickEvent(QMouseEvent *event) {
 	} else {
 		m_blockSelectStart = -1;
 		m_blockSelectEnd = -1;
+		if (m_doubleClickDrive && lang::isHdl(m_languageKey) && !m_columnSelectionMode
+			&& (event->modifiers() == Qt::NoModifier || event->modifiers() == Qt::ShiftModifier)) {
+			m_drivePoint = event->pos();
+			m_drivePosition = positionFromPoint(m_drivePoint, true);
+			m_driveLoad = event->modifiers() == Qt::ShiftModifier;
+		}
 	}
 }
 

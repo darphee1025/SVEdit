@@ -40,13 +40,20 @@ ProjectWaves::~ProjectWaves() {
 	if (scanThread) scanThread->requestInterruption();
 }
 
+QString ProjectWaves::waveDirectory(const QString &workspace) {
+	if (workspace.isEmpty()) return {};
+	const QString sim = QDir(workspace).filePath("sim");
+	return QFileInfo(sim).isDir() ? sim : workspace;
+}
+
 void ProjectWaves::scan(const QString &directory) {
 	if (scanThread) scanThread->requestInterruption();
 	scanThread = nullptr;
 	if (directory != root) search->clear();
 	root = directory;
 	files->clear();
-	summary->setToolTip(root);
+	const QString base = waveDirectory(root);
+	summary->setToolTip(base);
 	if (root.isEmpty() || !QFileInfo(root).isDir()) {
 		summary->setText("请先打开项目或工作目录");
 		return;
@@ -54,7 +61,7 @@ void ProjectWaves::scan(const QString &directory) {
 	summary->setText("正在查找 VCD / FST / FSDB…");
 	struct Entry { QString path; QDateTime modified; qint64 bytes; };
 	auto entries = std::make_shared<QVector<Entry>>();
-	auto *thread = QThread::create([base = root, entries] {
+	auto *thread = QThread::create([base, entries] {
 		QDirIterator it(base, QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot,
 			QDirIterator::Subdirectories);
 		while (it.hasNext()) {

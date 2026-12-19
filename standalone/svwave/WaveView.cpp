@@ -35,6 +35,9 @@ QString bitName(QString name, int width, int bit) {
 } // namespace
 class Canvas final : public QWidget {
 	WaveView *v;
+	Qt::MouseButton pressed = Qt::NoButton;
+	Qt::MouseButton marker = Qt::MiddleButton;
+	int current = 0;
 	bool dragging = false;
 	int origin = 0;
 	quint64 initial = 0;
@@ -50,32 +53,61 @@ class Canvas final : public QWidget {
 		setMinimumWidth(120);
 		setMouseTracking(true);
 		setObjectName("waveCanvas");
-		setToolTip("左键 A · 右键 B · 中键拖动平移 · 滚轮缩放");
+		setMarkerButton(Qt::MiddleButton);
+	}
+	void setMarkerButton(Qt::MouseButton button) {
+		marker = button;
+		setToolTip(marker == Qt::MiddleButton
+			? "左键 A · 中键 B · 左拖放大 · 中拖平移 · 滚轮缩放"
+			: "左键 A · 右键 B · 左拖放大 · 中拖平移 · 滚轮缩放");
 	}
 	void resizeEvent(QResizeEvent *) override { v->queue(); }
 	void mousePressEvent(QMouseEvent *e) override {
-		if (e->button() == Qt::MiddleButton) {
-			dragging = true;
-			origin = e->pos().x();
-			initial = v->left;
+		if (e->button() != Qt::LeftButton && e->button() != Qt::MiddleButton && e->button() != marker)
 			return;
-		}
-		if (e->button() == Qt::RightButton)
-			v->b = tick(e->pos().x());
-		else {
-			v->a = tick(e->pos().x());
-			v->cycle = {};
-		}
-		v->queue();
+		setFocus(Qt::MouseFocusReason);
+		pressed = e->button();
+		origin = current = e->pos().x();
+		initial = v->left;
+		dragging = false;
 	}
-	void mouseReleaseEvent(QMouseEvent *) override { dragging = false; }
+	void mouseDoubleClickEvent(QMouseEvent *e) override {
+		if (e->button() != Qt::LeftButton || e->pos().y() < Ruler) return;
+		pressed = Qt::NoButton;
+		v->locateRow((e->pos().y() - Ruler + v->list->verticalScrollBar()->value()) / RowHeight);
+	}
 	void mouseMoveEvent(QMouseEvent *e) override {
-		if (dragging) {
-			long double pos =
-				initial + (origin - e->pos().x()) * static_cast<long double>(v->span) / qMax(1, width());
+		if (!(e->buttons() & pressed))
+			return;
+		moveTo(e->pos().x());
+	}
+	void moveTo(int px) {
+		current = qBound(0, px, width());
+		dragging |= qAbs(current - origin) >= QApplication::startDragDistance();
+		if (!dragging)
+			return;
+		if (pressed == Qt::MiddleButton) {
+			long double pos = initial + (origin - current) * static_cast<long double>(v->span) / qMax(1, width());
 			v->setRange(quint64(qBound(0.L, pos, static_cast<long double>(v->total - v->span))), v->span);
-		} else if (e->buttons() & (Qt::LeftButton | Qt::RightButton))
-			mousePressEvent(e);
+		} else if (pressed == Qt::LeftButton)
+			update();
+	}
+	void mouseReleaseEvent(QMouseEvent *e) override {
+		if (pressed != e->button())
+			return;
+		moveTo(e->pos().x());
+		if (pressed == Qt::LeftButton && dragging) {
+			const auto start = tick(qMin(origin, current)), end = tick(qMax(origin, current));
+			if (end > start)
+				v->setRange(start, end - start);
+		} else if (!dragging && (pressed == Qt::LeftButton || pressed == marker)) {
+			const int y = e->pos().y() - Ruler;
+			const int row = y < 0 ? -1 : (y + v->list->verticalScrollBar()->value()) / RowHeight;
+			v->placeCursor(row, tick(origin), pressed == marker);
+		}
+		pressed = Qt::NoButton;
+		dragging = false;
+		update();
 	}
 	void wheelEvent(QWheelEvent *e) override {
 		v->zoom(e->angleDelta().y() > 0 ? .5 : 2, e->position().x() / qMax(1, width()));
@@ -107,7 +139,7 @@ class Canvas final : public QWidget {
 		}
 		if (v->traces.isEmpty()) {
 			p.setPen(ink);
-			p.drawText(rect(), Qt::AlignCenter, v->loaded ? "双击左侧信号添加波形" : "打开 VCD / FST");
+			p.drawText(rect(), Qt::AlignCenter, v->loaded ? "点“＋信号”或从 RTL 加入信号" : "打开 VCD / FST");
 			return;
 		}
 		for (int row = v->list->verticalScrollBar()->value() / RowHeight; row < v->display.size(); ++row) {
@@ -173,6 +205,14 @@ class Canvas final : public QWidget {
 			p.setPen(bg);
 			p.drawText(qMin(pos, width() - 17) + 4, 12, label);
 		};
+		if (pressed == Qt::LeftButton && dragging) {
+			QColor shade = blue;
+			shade.setAlpha(55);
+			p.fillRect(qMin(origin, current), 0, qAbs(current - origin), height(), shade);
+			p.setPen(blue);
+			for (int edge : {origin, current})
+				p.drawLine(edge, 0, edge, height());
+		}
 		cursor(v->b, "B", amber);
 		cursor(v->a, "A", QColor(102, 215, 255));
 	}
@@ -237,7 +277,7 @@ WaveView::WaveView(QWidget *parent) : QWidget(parent) {
 	layout->addLayout(bottom);
 	radix = new QComboBox;
 	radix->setObjectName("waveRadix");
-	radix->addItems({"十六进制", "二进制", "无符号", "有符号", "八进制"});
+	radix->addItems({"十六进制", "二进制", "十进制（无符号）", "十进制（有符号）", "八进制"});
 	radix->setToolTip("当前信号的显示进制");
 	projectAction = bar->addAction("项目波形", this, &WaveView::browseProject);
 	projectAction->setVisible(false);
@@ -245,6 +285,8 @@ WaveView::WaveView(QWidget *parent) : QWidget(parent) {
 		if (!file.isEmpty())
 			open(file);
 	});
+	setupNavigation(bar);
+	bar->addWidget(radix);
 	bar->addAction("＋信号", this, &WaveView::addSelected);
 	tree->setDragEnabled(true);
 	tree->setDefaultDropAction(Qt::CopyAction);
@@ -300,7 +342,14 @@ WaveView::WaveView(QWidget *parent) : QWidget(parent) {
 		}
 	});
 	bar->addSeparator();
-	bar->addWidget(radix);
+	auto *buttons = new QComboBox;
+	buttons->setObjectName("waveButtons");
+	buttons->addItems({"Δ 左键＋中键", "Δ 左键＋右键"});
+	buttons->setToolTip("选择测量时间差的 A、B 鼠标按键");
+	buttons->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	connect(buttons, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int mode) {
+		canvas->setMarkerButton(mode ? Qt::RightButton : Qt::MiddleButton);
+	});
 	bar->addAction("−", this, [this] { zoom(2); });
 	bar->addAction("+", this, [this] { zoom(.5); });
 	bar->addAction("全图", this, &WaveView::resetRange);
@@ -321,11 +370,11 @@ WaveView::WaveView(QWidget *parent) : QWidget(parent) {
 	});
 	auto *hierarchy = bar->addAction("实例树");
 	hierarchy->setCheckable(true);
-	hierarchy->setChecked(true);
+	split->widget(0)->hide();
 	connect(hierarchy, &QAction::toggled, split->widget(0), &QWidget::setVisible);
 	hierarchy->setObjectName("waveHierarchy");
-	bar->addAction("复位布局", this, [this, hierarchy] {
-		hierarchy->setChecked(true);
+	auto *resetLayout = bar->addAction("复位布局", this, [this, hierarchy] {
+		hierarchy->setChecked(false);
 		split->setSizes({215, 220, 690});
 	});
 	bar->addAction("存布局", this, &WaveView::saveLayout);
@@ -338,8 +387,7 @@ WaveView::WaveView(QWidget *parent) : QWidget(parent) {
 			addId(item->data(0, Qt::UserRole).toInt());
 	});
 	connect(list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
-		auto loc = locations.value(traces[display[list->row(item)].trace].name);
-		emit locate(loc.first, loc.second);
+		locateRow(list->row(item));
 	});
 	connect(list->verticalScrollBar(), &QScrollBar::valueChanged, canvas, qOverload<>(&QWidget::update));
 	auto *measureBar = new QHBoxLayout;
@@ -358,6 +406,26 @@ WaveView::WaveView(QWidget *parent) : QWidget(parent) {
 	measurement->setTextFormat(Qt::PlainText);
 	measurement->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 	measurement->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	// 工具栏溢出时，嵌入的组合框不会出现在更多菜单中。
+	auto *layoutButton = new QToolButton;
+	layoutButton->setObjectName("waveLayoutButton");
+	layoutButton->setText("布局");
+	layoutButton->setStyleSheet("QToolButton { padding: 3px 16px 3px 5px; }");
+	layoutButton->setPopupMode(QToolButton::InstantPopup);
+	viewMenu = new QMenu(layoutButton);
+	layoutButton->setMenu(viewMenu);
+	viewMenu->addAction(hierarchy);
+	viewMenu->addAction(resetLayout);
+	// 中文字体和不同平台的箭头宽度不同，给实际文本留足空间。
+	for (auto *combo : {buttons, radix, units, clockSource}) {
+		int width = 0;
+		for (int i = 0; i < combo->count(); ++i)
+			width = qMax(width, combo->fontMetrics().horizontalAdvance(combo->itemText(i)));
+		combo->setMinimumWidth(width + combo->style()->pixelMetric(QStyle::PM_ScrollBarExtent) + 20);
+		combo->setMinimumHeight(combo->fontMetrics().height() + 10);
+	}
+	measureBar->addWidget(layoutButton);
+	measureBar->addWidget(buttons);
 	measureBar->addWidget(new QLabel("时间"));
 	measureBar->addWidget(units);
 	measureBar->addSpacing(8);
@@ -403,6 +471,161 @@ WaveView::WaveView(QWidget *parent) : QWidget(parent) {
 WaveView::~WaveView() {
 	stop();
 }
+// Decimal string conversion preserves 64-bit timestamps, even above 2^53.
+static bool parseTime(QString input, const QString &unit, QString fallback, quint64 *result) {
+	static const QRegularExpression pattern(R"(^([0-9]+)(?:\.([0-9]+))?\s*(tick|[zafpnumµ]?s)?$)");
+	const auto match = pattern.match(input.trimmed().toLower().replace("μ", "µ"));
+	if (!match.hasMatch())
+		return false;
+	QString suffix = match.captured(3);
+	if (suffix.isEmpty())
+		suffix = fallback;
+	suffix.replace("us", "µs");
+	QString digits = match.captured(1) + match.captured(2);
+	int shift = -int(match.captured(2).size());
+	if (suffix != "tick") {
+		const int from = exponent(unit.section(' ', 1));
+		const auto factor = unit.section(' ', 0, 0);
+		if (from > 0 || exponent(suffix) > 0 || !QRegularExpression("^10*$").match(factor).hasMatch())
+			return false;
+		shift += exponent(suffix) - from - (int(factor.size()) - 1);
+	}
+	if (shift >= 0)
+		digits += QString(shift, '0');
+	else {
+		// Round half up to the nearest representable tick.
+		const int cut = int(digits.size()) + shift;
+		const bool up = cut >= 0 && digits.at(cut) >= '5';
+		digits = cut > 0 ? digits.left(cut) : QString("0");
+		bool ok;
+		const auto n = digits.toULongLong(&ok);
+		if (!ok || (up && n == std::numeric_limits<quint64>::max()))
+			return false;
+		*result = n + up;
+		return true;
+	}
+	bool ok;
+	*result = digits.toULongLong(&ok);
+	return ok;
+}
+
+void WaveView::setupNavigation(QToolBar *bar) {
+	auto *button = new QToolButton;
+	button->setText("定位");
+	button->setStyleSheet("QToolButton { padding: 3px 16px 3px 5px; }");
+	button->setPopupMode(QToolButton::InstantPopup);
+	auto *menu = new QMenu(button);
+	button->setMenu(menu);
+	bar->addWidget(button);
+	canvas->setFocusPolicy(Qt::StrongFocus);
+	auto command = [this, menu](QString text, QString name, int key, auto callback) {
+		auto *action = menu->addAction(text);
+		action->setObjectName(name);
+		if (key) {
+			action->setShortcut(QKeySequence(key));
+			action->setShortcutContext(Qt::WidgetShortcut);
+			canvas->addAction(action);
+			list->addAction(action);
+		}
+		connect(action, &QAction::triggered, this, callback);
+		return action;
+	};
+	auto step = [this, &command](QString label, QString kind, int key, int prevKey) {
+		for (bool back : {false, true}) {
+			command((back ? "上一个" : "下一个") + label, (back ? "prev_" : "next_") + kind,
+				back ? prevKey : key, [this, kind, back] { seek(list->currentRow(), kind, back, a, 0); });
+		}
+	};
+	step("跳变", "change", Qt::Key_N, Qt::Key_P);
+	step("上升沿", "rise", Qt::Key_R, int(Qt::SHIFT) | Qt::Key_R);
+	step("下降沿", "fall", Qt::Key_F, int(Qt::SHIFT) | Qt::Key_F);
+	step(" X", "x", Qt::Key_X, int(Qt::SHIFT) | Qt::Key_X);
+	step(" Z", "z", Qt::Key_Z, int(Qt::SHIFT) | Qt::Key_Z);
+	menu->addSeparator();
+	command("跳转到时间…", "waveGoto", Qt::Key_G, [this] {
+		if (!loaded)
+			return;
+		const auto fallback = units->currentIndex() && exponent(unit.section(' ', 1)) <= 0
+			? units->currentText() : unit.section(' ', 1);
+		bool ok;
+		const auto text = QInputDialog::getText(this, "跳转到时间",
+			"时间（默认 " + fallback + "，可指定单位或 tick）", QLineEdit::Normal, {}, &ok);
+		if (!ok)
+			return;
+		quint64 tick;
+		if (!parseTime(text, unit, fallback, &tick) || tick > total) {
+			status->setText("时间无效或超出范围，终点为 " + timeLabel(total));
+			return;
+		}
+		moveToTime(tick);
+	});
+	snapAction = menu->addAction("游标吸附到跳变");
+	snapAction->setObjectName("waveSnap");
+	snapAction->setCheckable(true);
+	snapAction->setChecked(true);
+	undoZoom = command("返回上次缩放", "waveUndoZoom", Qt::Key_Backspace, [this] { restoreZoom(); });
+	undoZoom->setEnabled(false);
+	bar->addAction(undoZoom);
+}
+
+void WaveView::restoreZoom() {
+	if (ranges.isEmpty())
+		return;
+	const auto saved = ranges.takeLast();
+	setRange(saved.first, saved.second, false);
+	undoZoom->setEnabled(!ranges.isEmpty());
+}
+
+void WaveView::moveToTime(quint64 tick) {
+	++seekSerial[0];
+	a = tick;
+	cycle = {};
+	status->setText("已定位到 " + timeLabel(a));
+	setRange(a > span / 2 ? a - span / 2 : 0, span);
+}
+
+void WaveView::placeCursor(int row, quint64 tick, bool second) {
+	++seekSerial[second];
+	if (second)
+		b = tick;
+	else {
+		a = tick;
+		cycle = {};
+	}
+	queue();
+	if (row >= 0 && row < display.size()) {
+		list->setCurrentRow(row);
+		if (snapAction->isChecked() && seekSupported)
+			seek(row, "snap", false, tick, second);
+	}
+}
+
+void WaveView::seek(int row, const QString &kind, bool back, quint64 at, int marker) {
+	if (!loaded || row < 0 || row >= display.size()) {
+		status->setText("请先选择波形信号");
+		return;
+	}
+	if (!seekSupported) {
+		status->setText("请更新 svwave-reader 后使用跳变搜索");
+		return;
+	}
+	const auto entry = display.at(row);
+	const QString name = traces.at(entry.trace).name;
+	if (!byName.contains(name)) {
+		status->setText("波形中未找到 " + name);
+		return;
+	}
+	if ((kind == "rise" || kind == "fall") && entry.bit < 0 && widths.value(name) != 1) {
+		status->setText("请展开总线并选择单个位");
+		return;
+	}
+	const auto radius = quint64(static_cast<long double>(span) * 6 / qMax(6, canvas->width()));
+	QJsonObject req{{"seek", byName.value(name)}, {"seq", ++seekSerial[marker]}, {"kind", kind},
+		{"at", QString::number(at)}, {"bit", entry.bit}, {"back", back}, {"marker", marker},
+		{"radius", QString::number(radius)}};
+	worker->write(QJsonDocument(req).toJson(QJsonDocument::Compact) + "\n");
+}
+
 void WaveView::stop() {
 	loaded = busy = false;
 	timer->stop();
@@ -417,6 +640,9 @@ void WaveView::stop() {
 void WaveView::open(const QString &path) {
 	setProperty("restoreTrace", file == path ? selectedTrace() : -1);
 	stop();
+	seekSupported = false;
+	ranges.clear();
+	undoZoom->setEnabled(false);
 	if (file != path) {
 		traces.clear();
 		clockName.clear();
@@ -482,13 +708,15 @@ void WaveView::consume() {
 		}
 		auto obj = doc.object();
 		if (obj.contains("unit")) {
+			seekSupported = obj["seek"].toBool();
+			snapAction->setEnabled(seekSupported);
 			bool fresh = unit.isEmpty() && traces.isEmpty() && span == 1;
 			unit = obj["unit"].toString();
 			total = qMax<quint64>(1, obj["end"].toString().toULongLong());
 			loaded = true;
 			a = qMin(a, total);
 			b = fresh ? total : qMin(b, total);
-			setRange(left, fresh ? total : span);
+			setRange(left, fresh ? total : span, false);
 			fillTree();
 			rebuildList();
 			selectTrace(property("restoreTrace").toInt());
@@ -499,6 +727,24 @@ void WaveView::consume() {
 				addSymbol(name, loc.first, loc.second);
 			}
 			emit initialized();
+		} else if (obj.contains("seek")) {
+			const int marker = obj["marker"].toInt();
+			if (marker < 0 || marker > 1 || obj["seek"].toInt() != seekSerial[marker])
+				continue;
+			const bool snap = obj["snap"].toBool();
+			if (!obj["hit"].isString()) {
+				if (!snap)
+					status->setText("该方向没有匹配的跳变");
+				continue;
+			}
+			const auto tick = obj["hit"].toString().toULongLong();
+			if (snap) {
+				if (snapAction->isChecked()) {
+					(marker ? b : a) = tick;
+					queue();
+				}
+			} else
+				moveToTime(tick);
 		} else {
 			busy = false;
 			if (serial != obj["seq"].toInt()) {
@@ -558,7 +804,7 @@ void WaveView::fillTree() {
 	status->setText(QString("%1 个信号 · 文件精度 %2   %3")
 						.arg(names.size())
 						.arg(unit, hits > 12000 ? "仅列前 12000 项，请缩小搜索范围"
-												: "左键 A · 右键 B · 滚轮缩放 · 中键拖动"));
+												: "左拖放大 · 中拖平移 · 滚轮缩放"));
 }
 bool WaveView::eventFilter(QObject *object, QEvent *event) {
 	if (object == list->viewport() && event->type() == QEvent::MouseButtonPress) {
@@ -584,11 +830,23 @@ bool WaveView::eventFilter(QObject *object, QEvent *event) {
 	return QWidget::eventFilter(object, event);
 }
 void WaveView::addSelected() {
+	if (split->widget(0)->isHidden()) {
+		focusSearch();
+		return;
+	}
 	for (auto item : tree->selectedItems())
 		if (item->data(0, Qt::UserRole).isValid())
 			addId(item->data(0, Qt::UserRole).toInt());
 }
+void WaveView::locateRow(int row) {
+	if (row < 0 || row >= display.size()) return;
+	const QString name = traces.at(display.at(row).trace).name;
+	const auto loc = locations.value(name);
+	emit locate(loc.first, loc.second, name);
+}
+
 void WaveView::focusSearch() {
+	findChild<QAction *>("waveHierarchy")->setChecked(true);
 	search->setFocus();
 	search->selectAll();
 }
@@ -625,6 +883,84 @@ void WaveView::selectTrace(int i) {
 			break;
 		}
 }
+void WaveView::addSymbols(const QVector<QPair<QString, int>> &symbols, const QString &source) {
+	if (symbols.size() == 1) {
+		addSymbol(symbols.first().first, source, symbols.first().second);
+		return;
+	}
+	if (!loaded) {
+		// Tie deferred work to this reader, never to a subsequently opened dump.
+		if (worker) {
+			auto *once = new QObject(worker);
+			connect(this, &WaveView::initialized, once, [this, once, source, symbols] {
+				once->deleteLater();
+				if (once->parent() == worker)
+					addSymbols(symbols, source);
+			});
+		}
+		return;
+	}
+	QHash<QString, QStringList> matches;
+	for (const auto &symbol : symbols)
+		matches.insert(symbol.first, {});
+	for (const auto &name : names) {
+		auto it = matches.find(baseName(name));
+		if (it != matches.end())
+			it.value().append(name);
+	}
+	QDialog dialog(this);
+	dialog.setWindowTitle("选择波形实例");
+	auto *layout = new QVBoxLayout(&dialog);
+	layout->addWidget(new QLabel("同名信号有多个实例，请勾选要添加的完整路径。"));
+	auto *choices = new QListWidget;
+	layout->addWidget(choices);
+	for (const auto &symbol : symbols) {
+		const auto paths = matches.value(symbol.first);
+		if (paths.size() > 1)
+			for (const auto &path : paths)
+				(new QListWidgetItem(path, choices))->setCheckState(Qt::Unchecked);
+	}
+	QSet<QString> picked;
+	if (choices->count()) {
+		auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+		layout->addWidget(buttons);
+		connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+		connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+		dialog.resize(560, 360);
+		if (!dialog.exec())
+			return;
+		for (int i = 0; i < choices->count(); ++i)
+			if (choices->item(i)->checkState() == Qt::Checked)
+				picked.insert(choices->item(i)->text());
+	}
+	QStringList missing;
+	QSet<QString> existing;
+	for (const auto &trace : traces)
+		existing.insert(trace.name);
+	const int count = traces.size();
+	for (const auto &symbol : symbols) {
+		const auto paths = matches.value(symbol.first);
+		if (paths.isEmpty())
+			missing << symbol.first;
+		for (const auto &path : paths) {
+			if (paths.size() > 1 && !picked.contains(path))
+				continue;
+			locations.insert(path, qMakePair(source, symbol.second));
+			if (!existing.contains(path)) {
+				traces.append(Trace{path, {}, {}, {}});
+				existing.insert(path);
+			}
+		}
+	}
+	if (traces.size() > count) {
+		rebuildList();
+		selectTrace(count);
+		queue();
+	}
+	status->setText(QString("已新增 %1 条，未找到 %2 条  %3").arg(traces.size() - count)
+		.arg(missing.size()).arg(missing.mid(0, 4).join(", ")));
+}
+
 void WaveView::addSymbol(QString symbol, QString source, int line) {
 	if (!loaded) {
 		requests.insert(symbol, qMakePair(source, line));
@@ -685,8 +1021,15 @@ void WaveView::query() {
 void WaveView::resetRange() {
 	setRange(0, total);
 }
-void WaveView::setRange(quint64 start, quint64 width) {
-	span = qBound<quint64>(1, width, total);
+void WaveView::setRange(quint64 start, quint64 width, bool remember) {
+	width = qBound<quint64>(1, width, total);
+	if (remember && width != span) {
+		if (ranges.size() >= 64)
+			ranges.removeFirst();
+		ranges.append(qMakePair(left, span));
+		undoZoom->setEnabled(true);
+	}
+	span = width;
 	left = qMin(start, total - span);
 	QSignalBlocker block(pan);
 	pan->setEnabled(total > span);
@@ -878,7 +1221,9 @@ bool WaveView::applyLayout(const QJsonObject &o) {
 	units->setCurrentIndex(qMax(0, units->findText(o["units"].toString())));
 	if (o.contains("columns"))
 		split->restoreState(QByteArray::fromBase64(o["columns"].toString().toLatin1()));
-	findChild<QAction *>("waveHierarchy")->setChecked(o["hierarchy"].toBool(true));
+	findChild<QAction *>("waveHierarchy")->setChecked(o["hierarchy"].toBool(false));
+	++seekSerial[0];
+	++seekSerial[1];
 	a = qMin(total, o["a"].toString().toULongLong());
 	b = qMin(total, o["b"].toString().toULongLong());
 	rebuildList();

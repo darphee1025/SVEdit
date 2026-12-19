@@ -52,6 +52,50 @@ fn read_tick(v: &Value) -> u64 {
     v.as_str().and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
+// Work on the dump's time index. A display bucket may hide a short pulse.
+fn seek(signal: &Signal, times: &[u64], request: &Value) -> Option<u64> {
+    let changes = signal.time_indices();
+    let pivot = read_tick(&request["at"]);
+    let kind = request["kind"].as_str()?;
+    let bit = request["bit"].as_u64().map(|n| n as usize);
+    let sample = |i: usize| {
+        let raw = value(signal, changes[i]);
+        match bit {
+            Some(b) => raw.get(b..=b).unwrap_or("?").to_owned(),
+            None => raw,
+        }
+    };
+    let time = |i: usize| times[changes[i] as usize];
+    let matches = |i: usize| {
+        let now = sample(i);
+        if i == 0 {
+            return (kind == "x" || kind == "z") && now.to_ascii_lowercase().contains(kind);
+        }
+        let old = sample(i - 1);
+        match kind {
+            "rise" => old == "0" && now == "1",
+            "fall" => old == "1" && now == "0",
+            "x" | "z" => now.to_ascii_lowercase().contains(kind)
+                && !old.to_ascii_lowercase().contains(kind),
+            _ => old != now,
+        }
+    };
+    let before = changes.partition_point(|&k| times[k as usize] < pivot);
+    let after = changes.partition_point(|&k| times[k as usize] <= pivot);
+    if kind == "snap" {
+        let tolerance = read_tick(&request["radius"]);
+        let near = |i: &usize| time(*i).abs_diff(pivot) <= tolerance;
+        let left = (0..after).rev().take_while(near).find(|&i| matches(i));
+        let right = (before..changes.len()).take_while(near).find(|&i| matches(i));
+        return left.into_iter().chain(right).map(time).min_by_key(|t| t.abs_diff(pivot));
+    }
+    if request["back"] == true {
+        (0..before).rev().find(|&i| matches(i)).map(time)
+    } else {
+        (after..changes.len()).find(|&i| matches(i)).map(time)
+    }
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args_os().nth(1).ok_or("missing waveform")?;
     if !std::fs::metadata(&path)?.is_file() {
@@ -100,12 +144,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     writeln!(
         out,
         "{}",
-        json!({"unit":unit,"end":times.last().unwrap_or(&1).to_string()})
+        json!({"seek":true,"unit":unit,"end":times.last().unwrap_or(&1).to_string()})
     )?;
     out.flush()?;
     let mut loaded: Vec<SignalRef> = Vec::new();
     for line in io::stdin().lock().lines() {
         let req: Value = serde_json::from_str(&line?)?;
+        if let Some(id) = req["seek"].as_u64().and_then(|id| ids.get(id as usize)) {
+            if !loaded.contains(id) {
+                wave.load_signals(&[*id]);
+                loaded.push(*id);
+            }
+            let hit = wave.get_signal(*id)
+                .and_then(|sig| seek(sig, wave.time_table(), &req))
+                .map(|tick| tick.to_string());
+            writeln!(out, "{}", json!({"seek":req["seq"], "hit":hit, "marker":req["marker"], "snap":req["kind"] == "snap"}))?;
+            out.flush()?;
+            continue;
+        }
         let start = read_tick(&req["start"]);
         let end = read_tick(&req["end"]).max(start);
         let a = read_tick(&req["a"]);

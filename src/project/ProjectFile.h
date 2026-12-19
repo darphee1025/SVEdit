@@ -66,6 +66,7 @@ struct ProjectConfig {
 	QStringList defines;
 	QStringList tops;
 	QString uvmHome;      ///< -uvm_home：UVM 源码根目录
+	bool doubleClickDrive = false;
 	bool uvmEnabled = false; ///< -uvm：加载 uvm_home/src 下的源码
 	/// true = .f 内相对路径相对该 .f 所在目录；false = 相对 baseDir（默认，贴近仿真器按 cwd 的用法）
 	bool filelistRelativeToFile = false;

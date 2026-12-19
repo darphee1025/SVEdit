@@ -53,6 +53,9 @@ MediaPreview::MediaPreview(EditorView *editor) : QWidget(editor), m_editor(edito
 		m_scroll->setWidget(m_canvas);
 		m_scale->hide();
 		m_status->hide();
+		// Keep the cursor readout clear of Scintilla's scroll bars.
+		editor->viewport()->installEventFilter(this);
+		setGeometry(editor->viewport()->geometry());
 		m_sim = new svwave::WaveView(this);
 		layout->addWidget(m_sim, 1);
 		for (auto *child : m_sim->findChildren<QWidget *>())
@@ -454,9 +457,9 @@ void MediaPreview::copy() {
 }
 
 bool MediaPreview::eventFilter(QObject *object, QEvent *event) {
-	if (object == m_editor) {
-		if (event->type() == QEvent::Resize || event->type() == QEvent::Show) {
-			setGeometry(m_editor->rect());
+	if (object == m_editor || (m_sim && object == m_editor->viewport())) {
+		if (event->type() == QEvent::Resize || event->type() == QEvent::Show || event->type() == QEvent::Move) {
+			setGeometry(m_sim ? m_editor->viewport()->geometry() : m_editor->rect());
 			raise();
 		}
 		return false;

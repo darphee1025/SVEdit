@@ -234,6 +234,7 @@ QString projectFileCommentHeader() {
 		"#   -include <目录>           头文件搜索目录，可重复\n"
 		"#   -define <NAME[=VALUE]>    工程宏，可重复\n"
 		"#   -env <NAME=VALUE>         项目级环境变量，供 $VAR / ${VAR} 展开\n"
+		"#   -doubleClickDrive        默认双击信号追踪驱动\n"
 		"#   -top <模块名>             顶层模块，可重复；留空自动识别\n"
 		"#   -uvm_home <目录>          UVM 源码根目录（例如 uvm-1800.2-2020.3.2）\n"
 		"#   -uvm                      加载 uvm_home/src 下的 .sv/.svh，供阅读与跳转\n"
@@ -467,6 +468,8 @@ ResolvedProject loadProject(const QString &path, QString *error, bool fileListCo
 		} else if (entry.option == QLatin1String("-define")) {
 			if (!entry.value.isEmpty())
 				config.defines.append(entry.value);
+		} else if (entry.option == QLatin1String("-doubleclickdrive")) {
+			config.doubleClickDrive = true;
 		} else if (entry.option == QLatin1String("-top")) {
 			if (!entry.value.isEmpty())
 				config.tops.append(entry.value);

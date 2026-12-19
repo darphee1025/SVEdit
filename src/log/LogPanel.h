@@ -62,6 +62,8 @@ public:
 	/// 打开输出坞设置弹层；anchor 为空用日志页自己的 ⚙。
 	void showSettingsPopup(QWidget *anchor = nullptr);
 
+	void revealTraceHistory();
+
 	/// 在日志里定位某个问题：先按来源精确筛选，再按消息前缀找原文；
 	/// 找不到原文时退到该来源最近一次运行的头行。
 	enum class LocateResult { Located, SourceMissing, TextMissing };

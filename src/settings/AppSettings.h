@@ -91,6 +91,7 @@ struct ProjectFilesState {
 struct AppSettings {
 	QString fontFamily; ///< 空 = 随包霞鹜文楷等宽
 	QString workspaceRoot; ///< 上次打开的工作目录（不存在时忽略）
+	QMap<QString, bool> doubleClickDriveOverrides; ///< 项目规范路径 → 本机双击追踪偏好
 	QString projectFile; ///< 上次打开的 .svedit-project 或 .f（不存在时忽略）
 	/// 文件树工作区前进/后退历史保留条数（默认 50）。
 	int fileTreeHistoryLimit = 50;

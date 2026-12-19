@@ -14,6 +14,7 @@ class ProjectWaves final : public QWidget {
 public:
 	explicit ProjectWaves(QWidget *parent);
 	~ProjectWaves() override;
+	static QString waveDirectory(const QString &workspace);
 	void scan(const QString &directory);
 signals:
 	void openRequested(const QString &path);

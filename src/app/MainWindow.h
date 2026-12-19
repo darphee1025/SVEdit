@@ -633,7 +633,7 @@ private:
 	void gotoDefinition(EditorView *editor, const QString &symbol, int position, bool macro);
 	/// 工具栏/右键「跳转到赋值」：光标信号被赋值的位置；跨模块时先停在模块边界。
 	void requestAssignment();
-	void gotoAssignment(EditorView *editor, const QString &symbol, int position);
+	void gotoAssignment(EditorView *editor, const QString &symbol, int position, bool listSites = false);
 	/// 右键/路径栏「向上一级」：端口回父模块连接，内部信号回父模块例化行。
 	void gotoHierarchyUp(EditorView *editor, const QString &symbol, int position);
 	/// 右键/路径栏「进入子模块」：例化行进入定义，连接处进入并落到被连接端口的声明。
@@ -646,6 +646,11 @@ private:
 	bool chooseJumpSite(const QVector<analysis::JumpSite> &sites, const QString &file,
 		analysis::JumpSite *out);
 	/// 跳到落点并选中标识符；跨文件时先打开目标文件。
+	QVector<analysis::JumpSite> m_driverSteps;
+	QStringList m_driverLabels;
+	void visitDriverStep(int index);
+	void followDriver(EditorView *editor, const analysis::JumpWorld &world, const analysis::JumpScope &scope,
+		const QString &symbol, int line, int column, const analysis::ConnectionContext &context);
 	void jumpToSite(const analysis::JumpSite &site, EditorView *editor);
 	void showSymbolTooltip(EditorView *editor, const QString &symbol, int position,
 		const QPoint &globalPos, bool macro);
@@ -828,6 +833,8 @@ private:
 	QMenu *m_traceDriverMenu = nullptr;
 	QMenu *m_traceLoadMenu = nullptr;
 	/// 右键请求在共享菜单中携带显式符号/位置；populateTraceMenu 读取一次后清空。
+	bool m_refreshingTrace = false;
+	void showTraceHistory();
 	QString m_pendingTraceSymbol;
 	int m_pendingTracePosition = -1;
 	FileTreePanel *m_fileTree = nullptr;
@@ -835,6 +842,10 @@ private:
 	QDockWidget *m_waveDock = nullptr;
 	ProjectWaves *m_waveFiles = nullptr;
 	void showProjectWaves();
+	void stackWave(EditorView *editor);
+	void locateWaveSignal(EditorView *wave, QString file, int line, const QString &fullName);
+	void openWaveLayout(const QString &path);
+	QPointer<QTabWidget> m_waveBehindOutput;
 	HierarchyPanel *m_hierarchy = nullptr;
 	QDockWidget *m_hierarchyDock = nullptr;
 	UvmHierarchyPanel *m_uvmPanel = nullptr;
@@ -907,6 +918,7 @@ private:
 	QAction *m_actOpenFolder = nullptr;
 	QAction *m_actNewProject = nullptr;
 	QAction *m_actOpenProject = nullptr;
+	QAction *m_actDoubleClickDrive = nullptr;
 	QAction *m_actEditProject = nullptr;
 	QAction *m_actOpenFileList = nullptr;
 	QAction *m_actOpenUvm = nullptr;

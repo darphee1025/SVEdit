@@ -76,6 +76,7 @@ private slots:
 		const QString configPath = QDir(root).filePath(QStringLiteral("main.svedit-project"));
 		QCOMPARE(wizard.projectPath(), configPath);
 		const QString text = readAll(configPath);
+		QVERIFY(text.contains(QStringLiteral("\n-doubleClickDrive\n")));
 		QVERIFY2(text.contains(QStringLiteral("-name main")), qPrintable(text));
 		QVERIFY2(text.contains(QStringLiteral("-f main.f")), qPrintable(text));
 		QVERIFY2(text.contains(QStringLiteral("-base %1").arg(QDir(root).absolutePath())),

@@ -130,6 +130,18 @@ class TestSignalJump : public QObject {
 	Q_OBJECT
 
 private slots:
+	void driverPathsCrossBothDirections() {
+		const auto down = driverPaths(world(), scopeOf(kTopFile, "top"), "m_dout", 4);
+		QCOMPARE(down.paths.size(), 2);
+		QVERIFY(!down.truncated);
+		QCOMPARE(down.paths.last().last().file, kChildFile);
+		QCOMPARE(down.paths.last().last().line, 6);
+		const auto up = driverPaths(world(), scopeOf(kChildFile, "child"), "a", 4);
+		QCOMPARE(up.paths.size(), 1);
+		QCOMPARE(up.paths.first().last().symbol, QString("w"));
+		QCOMPARE(up.paths.first().last().kind, JumpKind::LocalAssignment);
+	}
+
 	void localAssignmentSitesListEveryAssignment() {
 		const JumpWorld jumpWorld = world();
 		const JumpScope mid = scopeOf(kMidFile, QStringLiteral("mid"));

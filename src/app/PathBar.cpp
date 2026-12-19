@@ -123,8 +123,45 @@ PathBar::PathBar(QWidget *parent)
 	});
 	layout->addWidget(m_modeButton, 0, 5);
 
+	m_previousStep = new QToolButton(this);
+	m_previousStep->setObjectName("driverPrevious");
+	m_previousStep->setText("「");
+	m_previousStep->setToolTip("返回上一处追踪连接");
+	m_steps = new QToolButton(this);
+	m_steps->setObjectName("driverSteps");
+	m_steps->setPopupMode(QToolButton::InstantPopup);
+	m_steps->setMenu(new QMenu(m_steps));
+	m_steps->setStyleSheet("QToolButton { padding-right: 16px; }");
+	m_nextStep = new QToolButton(this);
+	m_nextStep->setObjectName("driverNext");
+	m_nextStep->setText("」");
+	m_nextStep->setToolTip("前往下一处追踪连接");
+	layout->addWidget(m_previousStep, 0, 6);
+	layout->addWidget(m_steps, 0, 7);
+	layout->addWidget(m_nextStep, 0, 8);
+	connect(m_previousStep, &QToolButton::clicked, this, [this] { emit driverStepRequested(m_step - 1); });
+	connect(m_nextStep, &QToolButton::clicked, this, [this] { emit driverStepRequested(m_step + 1); });
+	setDriverSteps({}, -1);
 	setMode(Mode::File);
 	setNavigationEnabled(false, false);
+}
+
+void PathBar::setDriverSteps(const QStringList &labels, int index) {
+	m_step = index;
+	for (auto *button : {m_previousStep, m_steps, m_nextStep})
+		button->setVisible(labels.size() > 1);
+	m_previousStep->setEnabled(index > 0);
+	m_nextStep->setEnabled(index + 1 < labels.size());
+	m_steps->setText(QStringLiteral("追踪 %1/%2").arg(index + 1).arg(labels.size()));
+	m_steps->setToolTip(labels.value(index));
+	auto *menu = m_steps->menu();
+	menu->clear();
+	for (int i = 0; i < labels.size(); ++i) {
+		auto *item = menu->addAction(labels.at(i));
+		item->setCheckable(true);
+		item->setChecked(i == index);
+		connect(item, &QAction::triggered, this, [this, i] { emit driverStepRequested(i); }, Qt::QueuedConnection);
+	}
 }
 
 void PathBar::clearCrumbs() {

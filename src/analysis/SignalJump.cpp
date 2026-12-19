@@ -5,6 +5,7 @@
 
 #include <QFileInfo>
 #include <QSet>
+#include <QRegularExpression>
 #include <QStringList>
 
 #include <algorithm>
@@ -323,6 +324,8 @@ QVector<JumpSite> childDriverSites(const JumpWorld &world, const JumpScope &scop
 				site.instanceName = instance.instanceName;
 				site.instanceLine = instance.line;
 				fillConnectionSite(&site, connection, port.name, symbol);
+				site.nextModule = child->unit.name;
+				site.nextSignal = port.name;
 				site.detail = connectionDetail(instance.moduleName, instance, port.name, connection);
 				sites.append(site);
 			}
@@ -356,6 +359,11 @@ QVector<JumpSite> parentConnectionSites(const JumpWorld &world, const JumpScope 
 				site.instanceName = instance.instanceName;
 				site.instanceLine = instance.line;
 				fillConnectionSite(&site, connection, portName, portName);
+				site.nextModule = parent.unit.name;
+				const QString actual = connection.expression.trimmed();
+				static const QRegularExpression simple(QStringLiteral("^[a-zA-Z_][a-zA-Z0-9_$]*$"));
+				if (simple.match(actual).hasMatch())
+					site.nextSignal = actual;
 				site.detail = connectionDetail(scope.unit.name, instance, portName, connection);
 				sites.append(site);
 			}
@@ -517,6 +525,59 @@ BoundaryContinuation boundaryContinuation(const JumpWorld &world, const JumpScop
 		continuation.signal = actuals.first();
 	}
 	return continuation;
+}
+
+DriverPaths driverPaths(const JumpWorld &world, const JumpScope &scope,
+	const QString &symbol, int line, const JumpSite &firstChild) {
+	DriverPaths result;
+	QVector<JumpSite> path;
+	QSet<QString> visiting;
+	int budget = 512;
+	std::function<void(const JumpScope &, const QString &, int)> walk;
+	walk = [&](const JumpScope &here, const QString &name, int at) {
+		if (--budget < 0 || path.size() >= 48 || result.paths.size() >= 128) {
+			result.truncated = true;
+			return;
+		}
+		const QString key = here.unit.name + QLatin1Char('.') + name;
+		if (visiting.contains(key)) {
+			result.truncated = true;
+			return;
+		}
+		visiting.insert(key);
+		QVector<JumpSite> sites;
+		if (path.isEmpty() && firstChild.valid) {
+			JumpSite child = firstChild;
+			child.nextModule = child.module;
+			child.nextSignal = child.symbol;
+			sites.append(child);
+		} else {
+			const auto *port = findPort(here.unit, name);
+			if (port && isInputDirection(port->direction))
+				sites = inputPortAssignmentSites(world, here, name);
+			if (!port || !isInputDirection(port->direction) || isOutputDirection(port->direction))
+				sites += assignmentSites(world, here, name, at);
+		}
+		for (const JumpSite &site : sites) {
+			if (result.paths.size() >= 128 || budget <= 0) {
+				result.truncated = true;
+				break;
+			}
+			path.append(site);
+			const int before = result.paths.size();
+			if (!site.nextSignal.isEmpty()) {
+				if (const auto *next = world.module(site.nextModule)) {
+					const int nextLine = site.kind == JumpKind::ChildConnection ? next->unit.line : site.line;
+					walk({next->file, world.textOf(next->file), next->unit}, site.nextSignal, nextLine);
+				}
+			}
+			if (before == result.paths.size()) result.paths.append(path);
+			path.removeLast();
+		}
+		visiting.remove(key);
+	};
+	walk(scope, symbol, line);
+	return result;
 }
 
 QVector<JumpSite> upSites(const JumpWorld &world, const JumpScope &scope, const QString &symbol) {

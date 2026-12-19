@@ -151,6 +151,10 @@ QJsonObject toJson(const AppSettings &settings) {
 	root.insert(QStringLiteral("version"), 1);
 	root.insert(QStringLiteral("fontFamily"), settings.fontFamily);
 	root.insert(QStringLiteral("workspaceRoot"), settings.workspaceRoot);
+	QJsonObject driveOverrides;
+	for (auto it = settings.doubleClickDriveOverrides.cbegin(); it != settings.doubleClickDriveOverrides.cend(); ++it)
+		driveOverrides.insert(it.key(), it.value());
+	root.insert(QStringLiteral("doubleClickDriveOverrides"), driveOverrides);
 	root.insert(QStringLiteral("projectFile"), settings.projectFile);
 	root.insert(QStringLiteral("fileTreeHistoryLimit"), settings.fileTreeHistoryLimit);
 	root.insert(QStringLiteral("fileTreeIconMode"), settings.fileTreeIconMode);
@@ -257,6 +261,11 @@ AppSettings fromJson(const QJsonObject &root) {
 		settings.fontFamily = root.value(QStringLiteral("fontFamily")).toString();
 	if (root.contains(QStringLiteral("workspaceRoot")))
 		settings.workspaceRoot = root.value(QStringLiteral("workspaceRoot")).toString();
+	const auto driveOverrides = root.value(QStringLiteral("doubleClickDriveOverrides")).toObject();
+	for (auto it = driveOverrides.constBegin(); it != driveOverrides.constEnd(); ++it) {
+		if (it.value().isBool())
+			settings.doubleClickDriveOverrides.insert(it.key(), it.value().toBool());
+	}
 	if (root.contains(QStringLiteral("projectFile")))
 		settings.projectFile = root.value(QStringLiteral("projectFile")).toString();
 	if (root.contains(QStringLiteral("fileTreeHistoryLimit")))
@@ -633,6 +642,7 @@ QString taskPriorityTitle(TaskPriority priority) {
 
 bool AppSettings::operator==(const AppSettings &other) const {
 	return fontFamily == other.fontFamily && workspaceRoot == other.workspaceRoot
+		&& doubleClickDriveOverrides == other.doubleClickDriveOverrides
 		&& projectFile == other.projectFile
 		&& fileTreeHistoryLimit == other.fileTreeHistoryLimit
 		&& fileTreeIconMode == other.fileTreeIconMode

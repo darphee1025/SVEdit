@@ -149,6 +149,8 @@ class Top {
 public:
 	Top(int capacity, bool readings) : capacity(capacity), readings(readings) {}
 	void add(const Ranked &entry) {
+		// 末项也排不进的候选不可能改善已有的同词条目。
+		if (rows.size() >= capacity && !better(entry, rows.constLast())) return;
 		const QString id = readings ? identity(entry.candidate.word, entry.candidate.pinyin) : entry.candidate.word;
 		if (ids.contains(id)) {
 			for (int i = 0; i < rows.size(); ++i) {
@@ -159,8 +161,6 @@ public:
 					break;
 				}
 			}
-		} else if (rows.size() >= capacity && !better(entry, rows.last())) {
-			return;
 		}
 		const auto position = std::lower_bound(rows.begin(), rows.end(), entry, better);
 		rows.insert(position, entry);
@@ -718,12 +718,14 @@ void PinyinEngine::syncUserIndex() const {
 	m_userRevision = m_store->revision();
 }
 double PinyinEngine::adjacencyBonus(const QString &first, const QString &second) const {
+	if (m_adjacency.isEmpty()) return 0.0;
 	const int count = m_adjacency.value(first + QLatin1Char('\t') + second, 0);
 	return count > 0 ? qMin(1.2, 0.35 * std::log1p(count)) : 0.0;
 }
 
 double PinyinEngine::score(const Candidate &candidate) const {
 	double value = std::log1p(qMax(0, candidate.frequency));
+	if (m_learning.isEmpty()) return value;
 	const auto found = m_learning.constFind(identity(candidate.word, candidate.pinyin));
 	if (found != m_learning.cend() && found->count > 0) {
 		value += qMin(3.0, 0.45 * std::log1p(found->count));
@@ -760,8 +762,10 @@ QVector<PinyinEngine::Candidate> PinyinEngine::query(const QString &raw, int lim
 		if (!boundariesMatch(source, input, matched)) return;
 		Candidate candidate = source;
 		candidate.consumed = input.ends.at(matched - 1);
-		const auto learned = m_learning.constFind(identity(candidate.word, candidate.pinyin));
-		if (learned != m_learning.cend()) candidate.userWord = learned->userWord;
+		if (!m_learning.isEmpty()) {
+			const auto learned = m_learning.constFind(identity(candidate.word, candidate.pinyin));
+			if (learned != m_learning.cend()) candidate.userWord = learned->userWord;
+		}
 		const Ranked entry{candidate, group, score(candidate)};
 		top.add(entry);
 		if (segments && candidate.word.toUcs4().size() == 1) single.add(entry);
@@ -928,9 +932,10 @@ QVector<PinyinEngine::Candidate> PinyinEngine::lookupShorthand(const QString &ra
 		};
 		return starts(m_initialOrder) || starts(m_userInitialOrder);
 	};
+	// 本次查询中词库只读，排序和路径扩展只需传递词条指针。
 	struct WordMatch {
 		int length = 0;
-		Candidate candidate;
+		const Candidate *candidate = nullptr;
 		double gain = 0;
 		int characters = 0;
 	};
@@ -957,16 +962,22 @@ QVector<PinyinEngine::Candidate> PinyinEngine::lookupShorthand(const QString &ra
 				QString pattern;
 				for (int i = 0; i < span; ++i) pattern += tokens.at(start + i).text.at(0);
 				auto add = [&](const Candidate &entry) {
-					const QStringList syllables = entry.pinyin.split(QLatin1Char(' '));
-					if (syllables.size() != span) return;
+					// 首字母索引已匹配每个音节的首字母，只需核对全拼部分。
+					const QStringView syllables(entry.pinyin);
+					int offset = 0;
 					for (int i = 0; i < span; ++i) {
-						if (tokens.at(start + i).full ? syllables.at(i) != tokens.at(start + i).text
-							: !syllables.at(i).startsWith(tokens.at(start + i).text)) return;
+						const int space = syllables.indexOf(QLatin1Char(' '), offset);
+						if ((space < 0) != (i == span - 1)) return;
+						const auto &token = tokens.at(start + i);
+						const int end = space < 0 ? int(syllables.size()) : space;
+						if (token.full && syllables.mid(offset, end - offset) != token.text)
+							return;
+						offset = space + 1;
 					}
 					const int characters = entry.word.toUcs4().size();
 					if (characters <= 0 || characters > 12) return;
 					const double bonus = characters == 1 ? -8.0 : 1.2 + 0.4 * (characters - 2);
-					local.append(WordMatch{span, entry, score(entry) + domainBoost(entry.word) + bonus - 3.0,
+					local.append(WordMatch{span, &entry, score(entry) + domainBoost(entry.word) + bonus - 3.0,
 						characters});
 				};
 				auto scan = [&](const QVector<Candidate> &entries, const QVector<QPair<QString, int>> &index) {
@@ -982,14 +993,15 @@ QVector<PinyinEngine::Candidate> PinyinEngine::lookupShorthand(const QString &ra
 			std::sort(local.begin(), local.end(), [](const WordMatch &a, const WordMatch &b) {
 				if (a.gain != b.gain) return a.gain > b.gain;
 				if (a.characters != b.characters) return a.characters > b.characters;
-				return a.candidate.word < b.candidate.word;
+				return a.candidate->word < b.candidate->word;
 			});
 			QSet<QString> seen;
 			for (const WordMatch &match : local) {
-				const QString id = identity(match.candidate.word, match.candidate.pinyin);
+				const QString id = identity(match.candidate->word, match.candidate->pinyin);
 				if (seen.contains(id)) continue;
 				seen.insert(id);
-				if (perStart[start].size() < 8) perStart[start].append(match);
+				perStart[start].append(match);
+				if (perStart[start].size() == 8) break;
 			}
 		}
 		QVector<QVector<Path>> best(tokenCount + 1);
@@ -1001,7 +1013,7 @@ QVector<PinyinEngine::Candidate> PinyinEngine::lookupShorthand(const QString &ra
 					Path next = path;
 					next.score += match.gain;
 					if (!path.pieces.isEmpty())
-						next.score += adjacencyBonus(path.pieces.last().candidate.word, match.candidate.word);
+						next.score += adjacencyBonus(path.pieces.last().candidate->word, match.candidate->word);
 					next.pieces.append(match);
 					auto &bucket = best[start + match.length];
 					bucket.append(next);
@@ -1018,9 +1030,9 @@ QVector<PinyinEngine::Candidate> PinyinEngine::lookupShorthand(const QString &ra
 			Candidate candidate;
 			QStringList pinyin;
 			for (const WordMatch &piece : path.pieces) {
-				candidate.word += piece.candidate.word;
-				pinyin.append(piece.candidate.pinyin);
-				candidate.pieces.append(piece.candidate.word + QLatin1Char('\t') + piece.candidate.pinyin);
+				candidate.word += piece.candidate->word;
+				pinyin.append(piece.candidate->pinyin);
+				candidate.pieces.append(piece.candidate->word + QLatin1Char('\t') + piece.candidate->pinyin);
 			}
 			candidate.key = input.key;
 			candidate.pinyin = pinyin.join(QLatin1Char(' '));
@@ -1150,6 +1162,8 @@ QVector<PinyinEngine::Candidate> PinyinEngine::lookupCorrected(const QString &ra
 		corrected[i] = key.at(i + 1);
 		corrected[i + 1] = key.at(i);
 		++swapped;
+		// 只接受消耗整串的纠错候选。整串不是词库前缀时，分段查询只能命中短段。
+		if (!hasKeyPrefix(corrected)) continue;
 		const auto rows = query(corrected, 20, true);
 		for (const Candidate &row : rows) {
 			if (row.consumed != corrected.size()) continue;
@@ -1201,9 +1215,10 @@ QVector<PinyinEngine::Candidate> PinyinEngine::lookupSentence(const QString &raw
 	// 强整词由普通候选负责；权重 1 的弱同音词不得阻断更有用的整句组合。
 	if (hasStrongExactWord(raw)) return {};
 
+	// 本次查询中词库只读，排序和路径扩展只需传递词条指针。
 	struct Match {
 		int length = 0;
-		Candidate candidate;
+		const Candidate *candidate = nullptr;
 		double gain = 0;
 		int characters = 0;
 	};
@@ -1218,8 +1233,11 @@ QVector<PinyinEngine::Candidate> PinyinEngine::lookupSentence(const QString &raw
 	constexpr int kMaxPieces = 8;
 	constexpr int kMaxCharacters = 24;
 	const int length = input.key.size();
-	QVector<QVector<Match>> matches(length);
+	QVector<QVector<Path>> best(length + 1);
+	best[0].append(Path{});
 	for (int start = 0; start < length; ++start) {
+		// 所有转移都向右，未到达的位置无需查词或排序。
+		if (best.at(start).isEmpty()) continue;
 		QVector<Match> local;
 		const int maxSpan = std::min(kMaxWordKey, length - start);
 		for (int span = 1; span <= maxSpan; ++span) {
@@ -1230,7 +1248,7 @@ QVector<PinyinEngine::Candidate> PinyinEngine::lookupSentence(const QString &raw
 				if (characters <= 0 || characters > 12) return;
 				// 单字只作兜底：整词频率之和天然低于高频单字，必须显式惩罚碎字切分。
 				const double wordBonus = characters == 1 ? -8.0 : 1.0 + 0.4 * (characters - 2);
-				local.append(Match{span, entry, score(entry) + domainBoost(entry.word) + wordBonus - 7.0,
+				local.append(Match{span, &entry, score(entry) + domainBoost(entry.word) + wordBonus - 7.0,
 					characters});
 			};
 			exact(m_entries, m_keyOrder, key, collect);
@@ -1239,36 +1257,31 @@ QVector<PinyinEngine::Candidate> PinyinEngine::lookupSentence(const QString &raw
 		std::sort(local.begin(), local.end(), [](const Match &a, const Match &b) {
 			if (a.gain != b.gain) return a.gain > b.gain;
 			if (a.characters != b.characters) return a.characters > b.characters;
-			return a.candidate.word < b.candidate.word;
+			return a.candidate->word < b.candidate->word;
 		});
 		QSet<QString> seen;
 		QVector<Match> kept;
 		Match bestSingle;
 		for (const Match &match : local) {
-			const QString id = identity(match.candidate.word, match.candidate.pinyin);
+			const QString id = identity(match.candidate->word, match.candidate->pinyin);
 			if (match.characters == 1 && bestSingle.length == 0) bestSingle = match;
 			if (seen.contains(id)) continue;
 			seen.insert(id);
 			if (kept.size() < kMatchesPerStart) kept.append(match);
+			if (kept.size() == kMatchesPerStart && bestSingle.length > 0) break;
 		}
 		// 单字兜底不能被同位置的高频词全部挤掉，否则组合可能无路可走。
 		bool hasSingle = false;
 		for (const Match &match : kept) hasSingle = hasSingle || match.characters == 1;
 		if (!hasSingle && bestSingle.length > 0) kept.append(bestSingle);
-		matches[start] = kept;
-	}
-	QVector<QVector<Path>> best(length + 1);
-	best[0].append(Path{});
-	for (int start = 0; start < length; ++start) {
-		if (best.at(start).isEmpty()) continue;
 		for (const Path &path : best.at(start)) {
-			for (const Match &match : matches.at(start)) {
+			for (const Match &match : kept) {
 				if (path.pieces.size() >= kMaxPieces || path.characters + match.characters > kMaxCharacters)
 					continue;
 				Path next = path;
 				next.score += match.gain;
 				if (!path.pieces.isEmpty())
-					next.score += adjacencyBonus(path.pieces.last().candidate.word, match.candidate.word);
+					next.score += adjacencyBonus(path.pieces.last().candidate->word, match.candidate->word);
 				next.characters += match.characters;
 				next.pieces.append(match);
 				auto &bucket = best[start + match.length];
@@ -1292,9 +1305,9 @@ QVector<PinyinEngine::Candidate> PinyinEngine::lookupSentence(const QString &raw
 		Candidate candidate;
 		QStringList pinyin;
 		for (const Match &piece : path.pieces) {
-			candidate.word += piece.candidate.word;
-			pinyin.append(piece.candidate.pinyin);
-			candidate.pieces.append(piece.candidate.word + QLatin1Char('\t') + piece.candidate.pinyin);
+			candidate.word += piece.candidate->word;
+			pinyin.append(piece.candidate->pinyin);
+			candidate.pieces.append(piece.candidate->word + QLatin1Char('\t') + piece.candidate->pinyin);
 		}
 		candidate.key = input.key;
 		candidate.pinyin = pinyin.join(QLatin1Char(' '));

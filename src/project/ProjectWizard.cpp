@@ -585,6 +585,7 @@ void ProjectWizard::accept()
 QString ProjectWizard::buildConfigText() const
 {
 	QString text = project::projectFileCommentHeader();
+	text += QStringLiteral("-doubleClickDrive\n");
 	text += QStringLiteral("-name %1\n").arg(quotedValue(projectNameValue()));
 	text += QStringLiteral("-base %1\n").arg(quotedValue(m_baseDir->text().trimmed()));
 	text += QStringLiteral("-workspace %1\n").arg(quotedValue(m_workspace->text().trimmed()));

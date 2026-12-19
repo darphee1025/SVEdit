@@ -104,7 +104,9 @@ LinkSpan findLocationLink(const LogRecord &record, int stampLength)
 		"([A-Za-z0-9_./\\\\-]+\\.(?:sv|svh|v|vh|vlog|f))(?::|,|\\|)"
 		"(\\d+)(?:(?:\\||:)(\\d+))?"),
 		QRegularExpression::CaseInsensitiveOption);
-	const QRegularExpressionMatch match = located.match(record.text);
+	static const QRegularExpression traceLocation(QStringLiteral(" → (.+):([0-9]+)$"));
+	const bool trace = record.category == QLatin1String("trace");
+	const QRegularExpressionMatch match = (trace ? traceLocation : located).match(record.text);
 	if (!match.hasMatch())
 		return {};
 	QString file = match.captured(1);
@@ -119,8 +121,8 @@ LinkSpan findLocationLink(const LogRecord &record, int stampLength)
 	link.line = std::max(0, match.captured(2).toInt() - 1);
 	if (!match.captured(3).isEmpty())
 		link.column = std::max(0, match.captured(3).toInt() - 1);
-	link.start = stampLength + match.capturedStart();
-	link.length = match.capturedLength();
+	link.start = stampLength + match.capturedStart(trace ? 1 : 0);
+	link.length = match.capturedEnd() - match.capturedStart(trace ? 1 : 0);
 	return link;
 }
 
@@ -156,7 +158,9 @@ LogPanel::LogPanel(QWidget *parent)
 
 	m_sourceFilter = new QComboBox(this);
 	m_sourceFilter->setObjectName(QStringLiteral("logSourceFilter"));
-	m_sourceFilter->setFixedHeight(22);
+	m_sourceFilter->setMinimumHeight(26);
+	m_sourceFilter->setMinimumWidth(m_sourceFilter->fontMetrics().horizontalAdvance(QStringLiteral("信号追踪")) + 54);
+	m_sourceFilter->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 	connect(m_sourceFilter, QOverload<int>::of(&QComboBox::currentIndexChanged),
 		this, [this](int) {
 			m_filter = m_sourceFilter->currentData().toString();
@@ -312,6 +316,14 @@ bool LogPanel::matches(const LogRecord &record) const
 	if (m_filter.startsWith(QStringLiteral("src:")))
 		return record.source == m_filter.mid(4);
 	return record.category == m_filter;
+}
+
+void LogPanel::revealTraceHistory()
+{
+	if (m_filter != QLatin1String("all"))
+		m_sourceFilter->setCurrentIndex(m_sourceFilter->findData(QStringLiteral("src:信号追踪")));
+	auto *scroll = m_text->verticalScrollBar();
+	scroll->setValue(scroll->maximum());
 }
 
 void LogPanel::rebuildSourceFilter()

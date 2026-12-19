@@ -247,6 +247,7 @@ public:
 	void setCaretPosition(int line, int byteColumn);
 
 	/// 主选区的 UTF-8 字节范围（Scintilla 位置语义）；无选区时 start == end。
+	bool isSignalToken(int position) const;
 	void selectionByteRange(int *start, int *end) const;
 	/// 主选区文本；无选区时为空。
 	QString selectedText() const;
@@ -272,7 +273,8 @@ public:
 	/// 按 UTF-8 字节位置取标识符；macro 返回前面是否紧跟反引号。
 	QString symbolAt(int position, int *startPosition = nullptr, bool *macro = nullptr) const;
 	/// 控件坐标转文本位置；点在文本外返回 -1。
-	int positionFromPoint(const QPoint &point) const;
+	int positionFromPoint(const QPoint &point, bool character = false) const;
+	void setDoubleClickDrive(bool enabled) { m_doubleClickDrive = enabled; m_drivePosition = -1; }
 	int lineAtPosition(int position) const;
 
 	/// F3：对光标处（或单行选区）的标识符发出跳转定义请求。
@@ -330,6 +332,7 @@ signals:
 	/// 右键“跳转到定义”：symbol 为标识符，position 为其起始字节位置。
 	void symbolDefinitionRequested(const QString &symbol, int position, bool macro);
 	/// 右键“跳转到赋值”：跳到光标处信号被赋值的位置（跨模块时在边界停一次）。
+	void signalDoubleClicked(const QString &symbol, int position, bool load);
 	void signalAssignmentRequested(const QString &symbol, int position);
 	/// 右键“向上一级”：端口回父模块连接，内部信号回父模块例化行。
 	void hierarchyUpRequested(const QString &symbol, int position);
@@ -479,6 +482,10 @@ private:
 	void applyColumnSelectionMode();
 	void highlightSelectedOccurrences();
 	void clearOccurrenceHighlight();
+	void refreshPinnedSignals();
+	void pinSignal(const QByteArray &word, int shade);
+	QHash<QByteArray, int> m_pinnedSignals;
+	bool m_pinsDirty = false;
 	/// YAML 编辑期诊断：防抖触发与执行；切换语言时清理指示器与上报状态。
 	void scheduleYamlDiagnostics();
 	void runYamlDiagnostics();
@@ -654,6 +661,10 @@ private:
 	bool m_dumpPressPending = false;
 	QPoint m_hoverGlobalPos;
 	bool m_hoverMacro = false;
+	bool m_doubleClickDrive = false;
+	int m_drivePosition = -1;
+	QPoint m_drivePoint;
+	bool m_driveLoad = false;
 	int m_blockSelectStart = -1;
 	int m_blockSelectEnd = -1;
 };

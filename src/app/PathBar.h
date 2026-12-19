@@ -28,6 +28,7 @@ public:
 
 	explicit PathBar(QWidget *parent = nullptr);
 
+	void setDriverSteps(const QStringList &labels, int index);
 	void setFilePath(const QString &path);
 	void setHierarchy(const QStringList &labels, const QStringList &tooltips, int activeIndex = -1);
 	/// 同一文件有多条例化路径时显示“N 处”选择入口；count<=1 隐藏。
@@ -46,6 +47,7 @@ protected:
 	bool eventFilter(QObject *watched, QEvent *event) override;
 
 signals:
+	void driverStepRequested(int index);
 	void directoryActivated(const QString &path);
 	void fileActivated(const QString &path);
 	void copyRequested();
@@ -76,6 +78,10 @@ private:
 	QWidget *m_crumbHost = nullptr;
 	QHBoxLayout *m_crumbLayout = nullptr;
 	QScrollBar *m_crumbBar = nullptr;
+	QToolButton *m_previousStep = nullptr;
+	QToolButton *m_nextStep = nullptr;
+	QToolButton *m_steps = nullptr;
+	int m_step = -1;
 	QToolButton *m_up = nullptr;
 	QToolButton *m_enter = nullptr;
 	QToolButton *m_copy = nullptr;

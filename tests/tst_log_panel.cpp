@@ -349,6 +349,31 @@ private slots:
 	}
 
 
+	void traceHistoryLocationAndFilter()
+	{
+		QTemporaryDir dir;
+		QFile source(dir.filePath(QStringLiteral("模块 top.sv")));
+		QVERIFY(source.open(QIODevice::WriteOnly));
+		source.close();
+		LogPanel panel;
+		panel.resize(1050, 300);
+		panel.show();
+		auto *filter = panel.findChild<QComboBox *>("logSourceFilter");
+		auto *text = panel.findChild<QPlainTextEdit *>("logText");
+		QVERIFY(filter && text);
+		QTRY_VERIFY(filter->width() >= filter->fontMetrics().horizontalAdvance("全部") + 32);
+		RunLog::instance().appendMeta("信号追踪", "trace", "Load · clk  → " + source.fileName() + ":7");
+		panel.revealTraceHistory();
+		QCOMPARE(filter->currentData().toString(), QStringLiteral("all"));
+		QTextCursor cursor(text->document());
+		cursor.setPosition(text->toPlainText().indexOf("模块"));
+		QSignalSpy spy(&panel, &LogPanel::locationActivated);
+		QTest::mouseClick(text->viewport(), Qt::LeftButton, Qt::NoModifier, text->cursorRect(cursor).center());
+		QCOMPARE(spy.count(), 1);
+		QCOMPARE(spy.first()[0].toString(), source.fileName());
+		QCOMPARE(spy.first()[1].toInt(), 6);
+	}
+
 	void locationLinkEmitsResolvedFileAndLine()
 	{
 		QTemporaryDir dir;

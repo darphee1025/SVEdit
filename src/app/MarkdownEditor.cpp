@@ -8,6 +8,7 @@
 
 #include "editor/EditorView.h"
 #include <QAction>
+#include <QComboBox>
 #include <QApplication>
 #include <QTabWidget>
 #include <QTreeWidget>
@@ -121,6 +122,18 @@ MarkdownEditor::MarkdownEditor(EditorView *editor, QAction *mode) : QWidget(edit
 	auto *edit = bar->addAction(QStringLiteral("编辑"));
 	edit->setObjectName("markdownEdit");
 	edit->setCheckable(true);
+	auto *themes = new QComboBox;
+	themes->setObjectName("markdownTheme");
+	themes->setToolTip("当前 Markdown 标签的排版主题");
+	themes->addItem("跟随编辑器", QString());
+	for (const QString &id : QStringList{"light", "sepia", "green", "solarized-light", "one-dark", "monokai", "dracula"})
+		themes->addItem(themeById(id).title, id);
+	themes->setCurrentIndex(qMax(0, themes->findData(editor->property("markdownTheme").toString())));
+	bar->addWidget(themes);
+	connect(themes, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, themes] {
+		m_editor->setProperty("markdownTheme", themes->currentData());
+		refresh(m_theme);
+	});
 	const int firstEditAction = bar->actions().size();
 	bar->addSeparator();
 	auto button = [this, bar](const QString &title, const QString &marker) {
@@ -345,7 +358,10 @@ void MarkdownEditor::refresh(const QString &theme) {
 		doc->addResource(QTextDocument::ImageResource, QUrl(fmt.name()), item.image);
 		cursor.insertImage(fmt);
 	}
-	const auto &colors = themeById(theme).editor;
+	const auto preset = m_editor->property("markdownTheme").toString();
+	const auto &page = themeById(preset.isEmpty() ? theme : preset);
+	const auto &colors = page.editor;
+	doc->setDocumentMargin(preset.isEmpty() ? 20 : 28);
 	QElapsedTimer budget;
 	budget.start();
 	QString warning;
@@ -386,10 +402,13 @@ void MarkdownEditor::refresh(const QString &theme) {
 		m_notice->show();
 	} else if (m_notice->text().startsWith("公式保留源码"))
 		m_notice->hide();
-	QPalette palette = m_reader->palette();
+	QPalette palette = preset.isEmpty() ? this->palette() : page.palette;
 	palette.setColor(QPalette::Base, colors.background);
 	palette.setColor(QPalette::Text, colors.foreground);
 	m_reader->setPalette(palette);
+	m_reader->viewport()->setPalette(palette);
+	m_reader->viewport()->setBackgroundRole(QPalette::Base);
+	m_reader->viewport()->setAutoFillBackground(true);
 	for (auto block = doc->begin(); block.isValid(); block = block.next()) {
 		auto format = block.blockFormat();
 		const int level = format.headingLevel();
@@ -400,6 +419,23 @@ void MarkdownEditor::refresh(const QString &theme) {
 				style.setCellPadding(6);
 				style.setCellSpacing(0);
 				table->setFormat(style);
+			}
+		}
+		if (!preset.isEmpty()) {
+			const bool code = format.hasProperty(QTextFormat::BlockCodeLanguage);
+			if (level > 0) {
+				QTextCharFormat heading;
+				heading.setForeground(level == 1 ? colors.keyword : colors.keyword2);
+				cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+				cursor.mergeCharFormat(heading);
+				cursor.clearSelection();
+			} else if (code) {
+				format.setBackground(page.palette.alternateBase());
+				cursor.setBlockFormat(format);
+			} else if (!cursor.currentTable()) {
+				format.setLineHeight(135, QTextBlockFormat::ProportionalHeight);
+				format.setBottomMargin(cursor.currentList() ? 3 : 10);
+				cursor.setBlockFormat(format);
 			}
 		}
 		if (level > 0) {

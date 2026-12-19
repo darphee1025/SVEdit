@@ -1,5 +1,10 @@
 #include "../standalone/svwave/WaveView.h"
 #include <QListWidget>
+#include <QDockWidget>
+#include <QToolButton>
+#include "log/RunLog.h"
+#include <QComboBox>
+#include "app/ProjectWaves.h"
 #include "Diagram.h"
 #include "app/MainWindow.h"
 #include "app/Theme.h"
@@ -66,10 +71,11 @@ private slots:
 	void projectWaveDiscoveryAndGvPaging() {
 		QTemporaryDir dir;
 		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		QCOMPARE(ProjectWaves::waveDirectory(dir.path()), dir.path());
 		QVERIFY(QDir(dir.path()).mkpath("sim/results"));
 		QVERIFY(writeFile(dir.filePath("sim/results/a.VCD"), ""));
 		QVERIFY(writeFile(dir.filePath("b.fst"), ""));
-		QVERIFY(writeFile(dir.filePath("c.fsdb"), ""));
+		QVERIFY(writeFile(dir.filePath("sim/c.fsdb"), ""));
 		QVERIFY(writeFile(dir.filePath("sim/ignore.vcd.log"), ""));
 		QByteArray content("module top;\n");
 		for (int i = 0; i < 500; ++i)
@@ -87,7 +93,8 @@ private slots:
 		QVERIFY2(w.openProject(dir.filePath("demo.svedit-project"),&error),qPrintable(error));
 		auto files=w.findChild<QListWidget *>("projectWaveFiles");
 		QVERIFY(files);
-		QTRY_COMPARE(files->count(),3);
+		QTRY_COMPARE(files->count(),2);
+		QVERIFY(files->findItems("b.fst", Qt::MatchStartsWith).isEmpty());
 		QCOMPARE(files->findItems("sim/results/a.VCD",Qt::MatchStartsWith).size(),1);
 		QVERIFY(w.openPath(dir.filePath("top.v")));
 		auto *editor=w.currentEditor();
@@ -162,6 +169,143 @@ private slots:
 		QCOMPARE(restored.currentEditor()->gvimMode(), EditorView::GvimMode::Normal);
 	}
 
+	void markdownPageThemes() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		const auto path = dir.filePath("page.md");
+		QVERIFY(writeFile(path, "# Heading\n\nSome **text** here.\n\n```sv\nwire test;\n```\n"));
+		QVERIFY(w.openPath(path));
+		auto *editor = w.currentEditor();
+		auto *themes = editor->findChild<QComboBox *>("markdownTheme");
+		auto *reader = editor->findChild<QTextEdit *>("markdownText");
+		QVERIFY(themes && reader);
+		QTRY_VERIFY(reader->isVisible());
+		const auto source = editor->documentText();
+		const auto original = reader->palette().color(QPalette::Base);
+		QTRY_VERIFY(reader->toPlainText().contains("text"));
+		reader->setTextCursor(reader->document()->find("text"));
+		QVERIFY(themes->count() >= 5);
+		for (int i = themes->count() - 1; i >= 0; --i) {
+			themes->setCurrentIndex(i);
+			QCOMPARE(reader->palette().color(QPalette::Base),
+				i ? themeById(themes->currentData().toString()).editor.background : original);
+			QCOMPARE(reader->viewport()->grab().toImage().pixelColor(5, 5), reader->palette().color(QPalette::Base));
+			QCOMPARE(reader->textCursor().selectedText(), QString("text"));
+			QCOMPARE(editor->documentText(), source);
+			QVERIFY(reader->isReadOnly());
+		}
+	}
+	void waveLayoutRoundTrip() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		if (!QFileInfo::exists(QCoreApplication::applicationDirPath()+"/svwave-reader"))
+			QSKIP("svwave-reader unavailable");
+		const auto source = dir.filePath("top.sv");
+		const auto path = dir.filePath("top.vcd");
+		QVERIFY(writeFile(source, "module top; wire clk; endmodule\n"));
+		QVERIFY(writeFile(path, "$timescale 1ns $end\n$scope module tb $end\n"
+			"$var wire 1 ! clk $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n#5\n1!\n"));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.resize(1100, 760);
+		w.show();
+		QVERIFY(w.openPath(source));
+		auto *code = w.currentEditor();
+		QVERIFY(w.openPath(path));
+		auto *wave = w.currentEditor()->findChild<svwave::WaveView *>();
+		QVERIFY(wave);
+		QTRY_VERIFY(wave->ready());
+		QCOMPARE(w.editorGroupCount(), 2);
+		QTRY_VERIFY(code->isVisible() && wave->isVisible());
+		QVERIFY(code->mapToGlobal(QPoint()).y() < wave->mapToGlobal(QPoint()).y());
+		auto *buttons = wave->findChild<QComboBox *>("waveButtons");
+		QVERIFY(buttons && buttons->isVisible());
+		auto *tree = wave->findChild<QTreeWidget *>("waveTree");
+		QVERIFY(tree && !tree->isVisible());
+		auto *radix = wave->findChild<QComboBox *>("waveRadix");
+		QVERIFY(radix && radix->isVisible());
+		for (auto *action : wave->findChildren<QAction *>())
+			if (action->text() == "＋信号") action->trigger();
+		QTRY_VERIFY(tree->isVisible());
+		wave->findChild<QAction *>("waveHierarchy")->trigger();
+		auto *output = w.findChild<QDockWidget *>("issuesDock");
+		QVERIFY(output);
+		QVERIFY(w.openPath(source));
+		const auto count = RunLog::instance().records().size();
+		emit code->signalDoubleClicked("clk", code->documentText().indexOf("clk"), false);
+		QVERIFY(RunLog::instance().records().size() > count);
+		QVERIFY(!output->isVisible() && wave->isVisible());
+		output->show();
+		QTRY_VERIFY(!wave->isVisible() && code->isVisible());
+		output->hide();
+		QTRY_VERIFY(wave->isVisible());
+		buttons->setCurrentIndex(1);
+		wave->addSymbol("clk");
+		QTRY_COMPARE(wave->selectedNames(), QStringList{"tb.clk"});
+		auto *detach = wave->findChild<QAction *>("waveDetach");
+		auto *dock = wave->findChild<QAction *>("waveDock");
+		auto *stack = wave->findChild<QAction *>("waveStack");
+		QVERIFY(detach && dock && stack);
+		const auto original = wave->layoutData();
+		detach->trigger();
+		QCOMPARE(w.detachedWindowCount(), 1);
+		QVERIFY(wave->window() != &w);
+		dock->trigger();
+		QCOMPARE(w.detachedWindowCount(), 0);
+		QCOMPARE(w.editorGroupCount(), 1);
+		QVERIFY(wave->window() == &w);
+		auto *browser = w.findChild<ProjectWaves *>();
+		QVERIFY(browser);
+		emit browser->openRequested(path);
+		QCOMPARE(w.editorGroupCount(), 2);
+		stack->trigger();
+		QCOMPARE(w.editorGroupCount(), 2);
+		QCOMPARE(wave->layoutData(), original);
+		QCOMPARE(buttons->currentIndex(), 1);
+	}
+
+	void waveformInstanceLocation() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		const auto project = dir.filePath("demo.svedit-project");
+		const auto top = dir.filePath("top.sv"), leaf = dir.filePath("leaf.sv");
+		const auto path = dir.filePath("tb.vcd");
+		QVERIFY(writeFile(project, "-file top.sv\n-file leaf.sv\n-top top\n-doubleClickDrive\n"));
+		QVERIFY(writeFile(top, "module top;\nwire data;\nleaf u0(.q(data));\nendmodule\n"));
+		QVERIFY(writeFile(leaf, "module leaf(output wire q);\nwire data;\nassign q = data;\nendmodule\n"));
+		QVERIFY(writeFile(path, "$timescale 1ns $end\n$scope module tb $end\n$scope module u0 $end\n"
+			"$var wire 1 ! data $end\n$upscope $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n#5\n1!\n"));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		QVERIFY(w.openProject(project));
+		QVERIFY(w.openPath(top));
+		auto *editor = w.currentEditor();
+		emit editor->signalDoubleClicked("data", editor->documentText().indexOf("data"), false);
+		QCOMPARE(w.currentEditor()->filePath(), leaf);
+		QCOMPARE(w.currentEditor()->currentLine(), 2);
+		auto *prev = w.findChild<QToolButton *>("driverPrevious");
+		QVERIFY(prev && prev->isVisible());
+		prev->click();
+		QCOMPARE(w.currentEditor()->filePath(), top);
+		QCOMPARE(w.currentEditor()->currentLine(), 2);
+		QVERIFY(w.openPath(path));
+		auto *wave = w.currentEditor()->findChild<svwave::WaveView *>();
+		QVERIFY(wave);
+		QTRY_VERIFY(wave->ready());
+		wave->addSymbol("data");
+		QTRY_COMPARE(wave->selectedNames().size(), 1);
+		auto *canvas = wave->findChild<QWidget *>("waveCanvas");
+		QVERIFY(canvas);
+		QTest::mouseDClick(canvas, Qt::LeftButton, {}, QPoint(40, 48));
+		QCOMPARE(w.currentEditor()->filePath(), leaf);
+		QCOMPARE(w.currentEditor()->selectedText(), QString("data"));
+		QVERIFY(wave->isVisible());
+	}
+
 	void waveformShortcut() {
 		QTemporaryDir dir;
 		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
@@ -183,6 +327,8 @@ private slots:
 		QVERIFY(wave);
 		QVERIFY(!w.currentEditor()->gvimEnabled());
 		QTRY_VERIFY(wave->ready());
+		w.resize(1180, 760);
+		QTRY_COMPARE(wave->parentWidget()->geometry(), w.currentEditor()->viewport()->geometry());
 		auto code = dir.filePath("top.v");
 		QVERIFY(writeFile(code, "module top;\nwire clk;\nwire data;\nendmodule\n"));
 		for (int i = 1; i <= 2; ++i) {
@@ -200,6 +346,38 @@ private slots:
 		QVERIFY(list);
 		list->itemDoubleClicked(list->item(0));
 		QTRY_COMPARE(w.currentEditor()->filePath(), code);
+	}
+
+	void waveformSelectionShortcut() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		if (!QFileInfo::exists(QCoreApplication::applicationDirPath()+"/svwave-reader"))
+			QSKIP("svwave-reader unavailable");
+		const auto wavePath = dir.filePath("batch.vcd");
+		QVERIFY(writeFile(wavePath, "$timescale 1ns $end\n$scope module tb $end\n"
+			"$var wire 1 ! clk $end\n$var wire 1 # data $end\n$var wire 1 % other $end\n"
+			"$upscope $end\n$enddefinitions $end\n#0\n0!\n1#\n0%\n#5\n1!\n0#\n"));
+		const auto code = dir.filePath("demo.sv");
+		QVERIFY(writeFile(code, "module demo;\nwire clk, data, other;\nassign data = clk & clk; // other\nendmodule\n"));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		w.activateWindow();
+		QVERIFY(w.openPath(wavePath));
+		auto *wave = w.currentEditor()->findChild<svwave::WaveView *>();
+		QVERIFY(wave);
+		QTRY_VERIFY(wave->ready());
+		QVERIFY(w.openPath(code));
+		auto *editor = w.currentEditor();
+		editor->setFocus();
+		QTRY_VERIFY(editor->hasFocus());
+		editor->selectRange(2, 0, 34);
+#ifdef Q_OS_MACOS
+		QTest::keyClick(editor, Qt::Key_W, Qt::MetaModifier);
+#else
+		QTest::keyClick(editor, Qt::Key_W, Qt::ControlModifier);
+#endif
+		QTRY_COMPARE(wave->selectedNames(), (QStringList{"tb.data", "tb.clk"}));
 	}
 
 	void timingAndDrawingTabs() {

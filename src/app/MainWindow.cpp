@@ -686,6 +686,7 @@ MainWindow::MainWindow(QWidget *parent)
 	m_editorSplit->addWidget(m_tabs);
 	m_activeTabs = m_tabs;
 	m_pathBar = new PathBar(this);
+	connect(m_pathBar, &PathBar::driverStepRequested, this, &MainWindow::visitDriverStep);
 	auto *central = new QWidget(this);
 	auto *centralLayout = new QVBoxLayout(central);
 	centralLayout->setContentsMargins(0, 0, 0, 0);
@@ -775,7 +776,7 @@ MainWindow::MainWindow(QWidget *parent)
 	addDockWidget(Qt::LeftDockWidgetArea, m_waveDock);
 	tabifyDockWidget(m_fileTreeDock, m_waveDock);
 	m_waveDock->hide();
-	connect(m_waveFiles, &ProjectWaves::openRequested, this, [this](const QString &path) { openPath(path); });
+	connect(m_waveFiles, &ProjectWaves::openRequested, this, &MainWindow::openWaveLayout);
 	createUvmPanel();
 	createOutlinePanel();
 	createDiagramDock();
@@ -951,6 +952,20 @@ void MainWindow::createActions() {
 	m_actOpenProject->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+P")));
 	m_actOpenProject->setToolTip(QStringLiteral("打开 .svedit-project，按文件列表构建模块层次"));
 	connect(m_actOpenProject, &QAction::triggered, this, &MainWindow::openProjectDialog);
+
+	m_actDoubleClickDrive = new QAction(QStringLiteral("双击信号追踪驱动"), this);
+	m_actDoubleClickDrive->setObjectName(QStringLiteral("actionDoubleClickDrive"));
+	m_actDoubleClickDrive->setCheckable(true);
+	m_actDoubleClickDrive->setEnabled(false);
+	m_actDoubleClickDrive->setStatusTip(QStringLiteral("双击追踪驱动，Shift + 双击查看负载。仅对当前项目生效"));
+	connect(m_actDoubleClickDrive, &QAction::triggered, this, [this](bool enabled) {
+		const QString key = project::canonicalHistoryPath(m_project.config.filePath);
+		if (enabled == m_project.config.doubleClickDrive)
+			m_settings.doubleClickDriveOverrides.remove(key);
+		else
+			m_settings.doubleClickDriveOverrides.insert(key, enabled);
+		saveSettings();
+	});
 
 	m_actEditProject = new QAction(QStringLiteral("编辑项目文件…(&E)"), this);
 	m_actEditProject->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+E")));
@@ -1443,7 +1458,7 @@ void MainWindow::createActions() {
 	m_actionsProject = { m_actNewProject, m_actOpenProject };
 	if (m_recentProjectsMenu)
 		m_actionsProject.append(m_recentProjectsMenu->menuAction());
-	m_actionsProject.append({ m_actEditProject,
+	m_actionsProject.append({ m_actEditProject, m_actDoubleClickDrive,
 		m_actOpenFileList, m_actSaveProjectAs, m_actOpenUvm, m_actRefreshProject,
 		m_actCloseProject });
 	m_actionsEdit = { m_actUndo, m_actRedo, m_actAddCaret, m_actSingleCaret, m_actColumnMode, m_actToggleComment,
@@ -1698,9 +1713,9 @@ void MainWindow::createMenus() {
 	toolsMenu->addAction(QStringLiteral("项目波形…"), this, &MainWindow::showProjectWaves)
 		->setObjectName("actionProjectWaves");
 	toolsMenu->addAction(QStringLiteral("打开仿真波形…"), this, [this] {
-		const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("打开仿真波形"), {},
+		const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("打开仿真波形"), ProjectWaves::waveDirectory(m_settings.workspaceRoot),
 			QStringLiteral("VCD / FST (*.vcd *.fst *.VCD *.FST)"));
-		if (!path.isEmpty()) openPath(path);
+		if (!path.isEmpty()) openWaveLayout(path);
 	});
 	toolsMenu->addAction("新建时序图…", this, [this] { createTiming(nullptr); });
 	toolsMenu->addAction("从 RTL 生成时序图…", this, [this] {
@@ -1979,7 +1994,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
 		if (gvim && gvim->gvimEnabled()) {
 			const auto *key = static_cast<QKeyEvent *>(event);
 			const QKeySequence seq(key->key() | int(key->modifiers()));
-			if ((m_actAddToWave && seq == m_actAddToWave->shortcut())
+			if ((m_actAddToWave && m_actAddToWave->shortcuts().contains(seq))
 				|| (m_actAddToDiagram && seq == m_actAddToDiagram->shortcut()))
 				return false;
 			// Other shortcuts belong to GV.
@@ -3077,6 +3092,17 @@ void MainWindow::wireEditor(EditorView *editor, DocumentService *document) {
 		[this, editor](const QString &symbol, int position, bool macro) {
 			gotoDefinition(editor, symbol, position, macro);
 		});
+	editor->setDoubleClickDrive(m_actDoubleClickDrive->isChecked());
+	connect(m_actDoubleClickDrive, &QAction::toggled, editor, &EditorView::setDoubleClickDrive);
+	connect(editor, &EditorView::signalDoubleClicked, this,
+		[this, editor](const QString &symbol, int position, bool load) {
+			if (editor != currentEditor())
+				return;
+			if (load)
+				showTracePositionMenu(false, symbol, position);
+			else
+				gotoAssignment(editor, symbol, position, true);
+		});
 	connect(editor, &EditorView::signalAssignmentRequested, this,
 		[this, editor](const QString &symbol, int position) {
 			gotoAssignment(editor, symbol, position);
@@ -3795,6 +3821,8 @@ void MainWindow::activateTab(int globalIndex) {
 }
 
 void MainWindow::activateTab(Tab *tab) {
+	if (tab && m_waveBehindOutput && tab->group == m_waveBehindOutput)
+		m_issuesDock->hide();
 	if (!tab || !tab->group)
 		return;
 	if (m_batchOpening) {
@@ -4238,9 +4266,11 @@ void MainWindow::installDetachedShortcuts(DetachedEditorWindow *win) {
 		if (!action || action->shortcut().isEmpty())
 			continue;
 		// 主窗口按钮都是 WindowShortcut：按窗口再注册一份，独立窗口激活时才生效。
-		auto *shortcut = new QShortcut(action->shortcut(), win);
-		shortcut->setContext(Qt::WindowShortcut);
-		connect(shortcut, &QShortcut::activated, action, &QAction::trigger);
+		for (const auto &sequence : action->shortcuts()) {
+			auto *shortcut = new QShortcut(sequence, win);
+			shortcut->setContext(Qt::WindowShortcut);
+			connect(shortcut, &QShortcut::activated, action, &QAction::trigger);
+		}
 	}
 }
 
@@ -4943,6 +4973,10 @@ bool MainWindow::openPath(const QString &path) {
 bool MainWindow::openPathPrepared(const QString &target, const PreparedLoad &prepared) {
 	if (activateIfOpen(target))
 		return true;
+	EditorView *previous = currentEditor();
+	const bool stack = !m_batchOpening && !m_secondaryTabs && previous
+		&& lang::isHdl(previous->languageKey()) && activeTabs() == m_tabs
+		&& DocumentService::waveformPath(target);
 	const int index = addDocumentTab(target);
 	QString text;
 	const LoadReport report = m_tabList[index].document->applyLoad(prepared, &text);
@@ -4958,6 +4992,11 @@ bool MainWindow::openPathPrepared(const QString &target, const PreparedLoad &pre
 	m_tabList[index].document->markClean();
 	recordRecentFile(target);
 	activateTab(index);
+	if (stack) {
+		stackWave(m_tabList[index].editor);
+		m_tabs->setCurrentWidget(previous);
+		activateTab(index);
+	}
 	if (report.lossy) {
 		m_tabList[index].editor->setWriteProtected(true);
 		onNotice(QStringLiteral(
@@ -6302,6 +6341,9 @@ bool MainWindow::applyProject(const project::ResolvedProject &loaded, QString *e
 	m_actRefreshProject->setEnabled(true);
 	m_actOpenUvm->setEnabled(!m_project.uvmFiles.isEmpty());
 	m_actEditProject->setEnabled(true);
+	m_actDoubleClickDrive->setEnabled(true);
+	m_actDoubleClickDrive->setChecked(m_settings.doubleClickDriveOverrides.value(
+		project::canonicalHistoryPath(m_project.config.filePath), m_project.config.doubleClickDrive));
 	m_actCloseProject->setEnabled(true);
 	{
 		const QString suffix = QFileInfo(m_project.config.filePath).suffix().toLower();
@@ -7074,6 +7116,9 @@ void MainWindow::closeProject() {
 }
 
 void MainWindow::closeProjectInternal(bool captureState, bool notify) {
+	m_driverSteps.clear();
+	m_driverLabels.clear();
+	m_pathBar->setDriverSteps({}, -1);
 	if (!m_hasProject)
 		return;
 	clearAnalysisCache();
@@ -7084,6 +7129,8 @@ void MainWindow::closeProjectInternal(bool captureState, bool notify) {
 		m_lintRunner->cancel();
 	m_lintIssues.clear();
 	m_hasProject = false;
+	m_actDoubleClickDrive->setChecked(false);
+	m_actDoubleClickDrive->setEnabled(false);
 	m_waveFiles->scan({});
 	m_waveDock->hide();
 	if (m_issuesPanel)
@@ -8056,6 +8103,23 @@ void MainWindow::addCurrentSignalToDiagram() {
 	addSignalToModuleDiagram(symbol, position);
 }
 
+// 同一会话的追踪是连续历史，不开启会清除同源记录的外部命令运行。
+static void logTrace(const QString &message, const QString &file = {}, int line = -1) {
+	QString text = message;
+	if (!file.isEmpty() && line >= 0)
+		text += QStringLiteral("  → %1:%2").arg(file).arg(line + 1);
+	RunLog::instance().appendMeta(QStringLiteral("信号追踪"), QStringLiteral("trace"), text);
+}
+
+void MainWindow::showTraceHistory() {
+	// 波形标签尚未关闭时只追加历史，不改动当前底栏、来源筛选或波形。
+	for (const auto &tab : m_tabList)
+		if (DocumentService::waveformPath(tab.editor->filePath()))
+			return;
+	showLogView();
+	if (m_logPanel) m_logPanel->revealTraceHistory();
+}
+
 void MainWindow::requestSignalTrace(bool drivers) {
 	EditorView *editor = currentEditor();
 	if (!editor) {
@@ -8107,8 +8171,17 @@ analysis::TraceResult MainWindow::traceAtPosition(const QString &symbol, int pos
 	});
 	if (ok)
 		*ok = true;
-	return tracer.trace(symbol, unit ? unit->name : QString(), file, std::max(0, line),
+	const auto result = tracer.trace(symbol, unit ? unit->name : QString(), file, std::max(0, line),
 		drivers ? analysis::TraceMode::Drivers : analysis::TraceMode::Loads);
+	if (!m_refreshingTrace) {
+		const QString direction = drivers ? QStringLiteral("Driver") : QStringLiteral("Load");
+		logTrace(QStringLiteral("%1 · %2 · %3 处").arg(direction, symbol).arg(result.hits.size()), file, line);
+		for (const auto &hit : result.hits)
+			logTrace(QStringLiteral("%1 · %2 · %3").arg(direction, symbol, hit.kind),
+				hit.file.isEmpty() ? file : hit.file, hit.line);
+		showTraceHistory();
+	}
+	return result;
 }
 
 QVector<TracePopupRow> MainWindow::buildTracePopupRows(bool drivers, const QString &symbol,
@@ -8571,6 +8644,8 @@ void MainWindow::populateTraceMenu(bool drivers) {
 			const QString symbol = hit.locationIsRelated && !hit.relatedSignal.isEmpty()
 				? hit.relatedSignal : res.signal;
 			connect(action, &QAction::triggered, this, [this, hit, file, symbol] {
+				logTrace(QStringLiteral("追踪跳转 · %1").arg(symbol), file, hit.line);
+				showTraceHistory();
 				showTraceLocation(file, hit.line, hit.column);
 				EditorView *editor = currentEditor();
 				if (!editor)
@@ -8656,6 +8731,8 @@ void MainWindow::showTracePositionMenu(bool drivers, const QString &symbol, int 
 						return;
 					if (m_tracePopup)
 						m_tracePopup->dismiss();
+					logTrace(QStringLiteral("追踪跳转 · %1").arg(target.symbol), target.file, target.line);
+					showTraceHistory();
 					showTraceLocation(target.file, target.line, target.column);
 					EditorView *editor = currentEditor();
 					if (!editor)
@@ -8704,6 +8781,8 @@ void MainWindow::showTracePositionMenu(bool drivers, const QString &symbol, int 
 		return;
 	m_pendingTraceSymbol = symbol;
 	m_pendingTracePosition = position;
+	// 空树回退到菜单时，aboutToShow 会重新查询同一信号。
+	QScopedValueRollback<bool> fallback(m_refreshingTrace, m_settings.tracePopupLayout == QLatin1String("tree"));
 	menu->popup(QCursor::pos());
 }
 
@@ -8712,6 +8791,7 @@ void MainWindow::refreshTracePopupRows() {
 		return;
 	QString title;
 	bool truncated = false;
+	QScopedValueRollback<bool> refresh(m_refreshingTrace, true);
 	const QVector<TracePopupRow> rows = buildTracePopupRows(m_tracePopupDrivers,
 		m_tracePopupSymbol, m_tracePopupPosition, &title, m_tracePopupLimit,
 		&truncated);
@@ -9811,13 +9891,125 @@ void MainWindow::requestAssignment() {
 	gotoAssignment(editor, symbol, position);
 }
 
-void MainWindow::gotoAssignment(EditorView *editor, const QString &symbol, int position) {
+void MainWindow::visitDriverStep(int index) {
+	if (index < 0 || index >= m_driverSteps.size()) return;
+	auto step = m_driverSteps.at(index);
+	// 这里跳到路径中已解析好的具体位置，不再重复执行单步的进出层次逻辑。
+	step.kind = analysis::JumpKind::LocalAssignment;
+	jumpToSite(step, currentEditor());
+	m_pathBar->setDriverSteps(m_driverLabels, index);
+}
+
+void MainWindow::followDriver(EditorView *editor, const analysis::JumpWorld &world,
+	const analysis::JumpScope &scope, const QString &symbol, int line, int column,
+	const analysis::ConnectionContext &context) {
+	const auto boundary = analysis::boundaryContinuation(world, scope, context, symbol);
+	// 点击实际信号时保留用户指定的操作数，不能一律选表达式中第一个标识符。
+	const QString target = boundary.signal.isEmpty() || context.connection.port != symbol
+		? symbol : boundary.signal;
+	const auto result = analysis::driverPaths(world, scope, target, line, boundary.site);
+	if (result.truncated)
+		logTrace(QStringLiteral("Driver · %1 · 连接循环或达到追踪上限，路径不完整").arg(symbol));
+	if (result.paths.isEmpty()) {
+		logTrace(QStringLiteral("Driver · %1 · 未找到驱动").arg(target));
+		onNotice(QStringLiteral("未找到 %1 被赋值的位置").arg(target));
+		return;
+	}
+
+	analysis::JumpSite start;
+	start.valid = true;
+	start.file = scope.file;
+	start.module = scope.unit.name;
+	start.symbol = symbol;
+	start.length = symbol.toUtf8().size();
+	start.line = line;
+	start.column = column;
+	const auto chains = hierarchyPathsForFile(scope.file);
+	const auto saved = m_hierarchyChoiceKeys.value(canonicalPath(scope.file));
+	QVector<analysis::JumpSite> choices;
+	QVector<QStringList> labels;
+	for (const auto &path : result.paths) {
+		QStringList names;
+		for (const auto &chain : chains) {
+			if (chain.isEmpty() || chain.last().moduleName != scope.unit.name) continue;
+			int level = chain.size() - 1;
+			for (const auto &step : path) {
+				if (step.kind != analysis::JumpKind::ParentConnection) break;
+				if (level <= 0 || chain.at(level).label != step.instanceName
+					|| chain.at(level - 1).moduleName != step.module) {
+					level = -1;
+					break;
+				}
+				--level;
+			}
+			if (level < 0) continue;
+			const bool anchored = !saved.isEmpty() && hierarchyPathKey(chain) == saved;
+			if (names.isEmpty() || anchored) {
+				names.clear();
+				for (const auto &node : chain) names << node.label;
+			}
+			if (anchored) break;
+		}
+		if (names.isEmpty()) names << scope.unit.name;
+		QStringList route{names.join('.') + "." + symbol};
+		for (const auto &step : path) {
+			if (step.kind == analysis::JumpKind::ParentConnection) {
+				if (names.size() > 1) names.removeLast();
+				else names = QStringList{step.module};
+			} else if (!step.instanceName.isEmpty()) {
+				names << step.instanceName;
+			}
+			const QString signal = step.nextSignal.isEmpty() ? step.symbol : step.nextSignal;
+			const QString label = names.join('.') + "." + signal + QStringLiteral(" · %1:%2")
+				.arg(QFileInfo(step.file).fileName()).arg(step.line + 1);
+			route << label;
+			logTrace(QStringLiteral("Driver · %1 · %2 · %3").arg(target,
+				result.paths.size() > 1 ? QStringLiteral("候选") : QStringLiteral("路径"), label),
+				step.file, step.line);
+		}
+		auto dest = path.last();
+		dest.detail = route.join(QStringLiteral(" → "));
+		logTrace(QStringLiteral("Driver · %1").arg(dest.detail));
+		choices.append(dest);
+		labels.append(route);
+	}
+	int selected = 0;
+	if (choices.size() > 1) {
+		QMenu menu(this);
+		menu.setToolTipsVisible(true);
+		for (int i = 0; i < choices.size(); ++i) {
+			auto *item = menu.addAction(labels.at(i).last());
+			item->setToolTip(choices.at(i).detail);
+			item->setData(i);
+		}
+		auto *choice = menu.exec(QCursor::pos());
+		if (!choice) return;
+		selected = choice->data().toInt();
+	}
+	m_driverSteps = result.paths.at(selected);
+	m_driverSteps.prepend(start);
+	m_driverLabels = labels.at(selected);
+	const auto &dest = choices.at(selected);
+	logTrace(QStringLiteral("Driver · %1 · 跳转 · %2").arg(target, analysis::jumpKindLabel(dest.kind)),
+		dest.file, dest.line);
+	visitDriverStep(m_driverSteps.size() - 1);
+}
+
+void MainWindow::gotoAssignment(EditorView *editor, const QString &symbol, int position, bool listSites) {
 	if (!editor || symbol.isEmpty() || position < 0) {
 		onNotice(QStringLiteral("光标处没有可跳转的信号"));
 		return;
 	}
+	if (listSites) {
+		m_driverSteps.clear();
+		m_driverLabels.clear();
+		m_pathBar->setDriverSteps({}, -1);
+		logTrace(QStringLiteral("Driver · %1").arg(symbol), editor->filePath(), editor->lineAtPosition(position));
+		showTraceHistory();
+	}
 	analysis::JumpScope scope;
 	if (!jumpScopeAt(editor, position, &scope)) {
+		if (listSites) logTrace(QStringLiteral("Driver · %1 · 不在模块或接口内").arg(symbol));
 		onNotice(QStringLiteral("光标不在模块/接口内，无法定位赋值"));
 		return;
 	}
@@ -9826,11 +10018,29 @@ void MainWindow::gotoAssignment(EditorView *editor, const QString &symbol, int p
 		static_cast<uptr_t>(line)));
 	const int column = std::max(0, position - lineStart);
 	const analysis::JumpWorld world = jumpWorld(scope.file);
+	if (listSites) {
+		for (const auto &instance : scope.unit.instances) {
+			if (instance.line != line || instance.instanceName != symbol)
+				continue;
+			const auto site = analysis::childModuleSite(world, instance);
+			logTrace(QStringLiteral("实例 · %1 · %2").arg(symbol, site.valid ? site.module : QStringLiteral("未找到定义")),
+				site.file, site.line);
+			if (site.valid)
+				jumpToSite(site, editor);
+			else
+				onNotice(QStringLiteral("找不到子模块 %1 的定义").arg(instance.moduleName));
+			return;
+		}
+	}
 
 	// 模块边界：光标正落在实例连接上时，这一次点击负责跨过去（进子模块 / 换成父层实际信号）。
 	QString target = symbol;
 	const analysis::ConnectionContext context = analysis::connectionContextAt(scope.unit,
 		scope.text, line, column);
+	if (listSites) {
+		followDriver(editor, world, scope, symbol, line, column, context);
+		return;
+	}
 	if (context.inConnection) {
 		const analysis::BoundaryContinuation continuation = analysis::boundaryContinuation(
 			world, scope, context, symbol);
@@ -9894,7 +10104,7 @@ void MainWindow::gotoAssignment(EditorView *editor, const QString &symbol, int p
 			.arg(target, analysis::jumpKindLabel(chosen.kind));
 		break;
 	}
-	if (sites.size() > 1 && !parentBoundary) {
+	if (sites.size() > 1 && !parentBoundary && !listSites) {
 		int index = -1;
 		for (int i = 0; i < sites.size(); ++i) {
 			if (sites.at(i).kind != chosen.kind || sites.at(i).line != chosen.line
@@ -11668,6 +11878,11 @@ void MainWindow::applySettings(const AppSettings &settings) {
 			continue;
 		const QString configured = m_settings.shortcuts.value(spec.id);
 		action->setShortcut(QKeySequence(configured.isEmpty() ? spec.defaultSequence : configured));
+#ifdef Q_OS_MACOS
+		// Qt maps Control to Command and Meta to the physical Control key on macOS.
+		if (action == m_actAddToWave && action->shortcut() == QKeySequence(QStringLiteral("Ctrl+W")))
+			action->setShortcuts({action->shortcut(), QKeySequence(QStringLiteral("Meta+W"))});
+#endif
 	}
 
 	if (m_actOutlineEmbedded) {
@@ -13149,6 +13364,23 @@ void MainWindow::createIssuesPanel() {
 		m_actOutputDock->setChecked(false);
 	}
 	m_issuesDock->hide();
+	connect(m_issuesDock, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+		if (!visible) {
+			if (m_waveBehindOutput) {
+				m_waveBehindOutput->show();
+				m_waveBehindOutput.clear();
+			}
+			return;
+		}
+		if (!m_secondaryTabs || m_editorSplit->orientation() != Qt::Vertical) return;
+		auto *bottom = qobject_cast<QTabWidget *>(m_editorSplit->widget(1));
+		auto *editor = bottom ? qobject_cast<EditorView *>(bottom->currentWidget()) : nullptr;
+		if (!editor || !DocumentService::waveformPath(editor->filePath())) return;
+		m_waveBehindOutput = bottom;
+		if (m_activeTabs == bottom)
+			setActiveGroup(qobject_cast<QTabWidget *>(m_editorSplit->widget(0)));
+		bottom->hide();
+	});
 
 	connect(m_issuesPanel, &IssuesPanel::columnVisibilityChanged, this,
 		[this](const QStringList &hidden) {
@@ -15462,6 +15694,8 @@ void MainWindow::showSyntaxHintMenu() {
 			QStringLiteral("UVM 源码根目录"));
 		addOption(QStringLiteral("-uvm               加载 UVM"), QStringLiteral("-uvm"),
 			QStringLiteral("加载 uvm_home/src 下的 UVM 源码"));
+		addOption(QStringLiteral("-doubleClickDrive  双击追踪驱动"), QStringLiteral("-doubleClickDrive"),
+			QStringLiteral("默认双击追踪驱动，Shift + 双击查看负载"));
 		addOption(QStringLiteral("-filelistbase FILE .f 相对该文件"), QStringLiteral("-filelistbase "),
 			QStringLiteral(".f 内相对路径相对该文件所在目录"));
 	} else if (lang::isHdl(effectiveLanguageKey(currentGlobalIndex()))) {
@@ -15932,11 +16166,58 @@ void MainWindow::showProjectWaves() {
 }
 
 void MainWindow::addSignalToWave(EditorView *editor, const QString &symbol, int line) {
-	if (!lang::isHdl(editor->languageKey()) || symbol.isEmpty()) {
-		onNotice(QStringLiteral("请在 HDL 源码中选择信号"));
+	if (!lang::isHdl(editor->languageKey()))
+		return;
+	const QString source = editor->filePath();
+	int first = 0, last = 0;
+	editor->selectionByteRange(&first, &last);
+	QVector<QPair<QString, int>> batch;
+	if (last > first && (symbol.isEmpty() || editor->selectedText().trimmed() != symbol)) {
+		const auto bytes = editor->documentText().toUtf8();
+		const auto doc = hdl::parseHdl(analysisTextForFile(QString::fromUtf8(bytes), source));
+		const auto *unit = hdl::unitAtLine(doc, editor->lineAtPosition(first));
+		if (!unit || hdl::unitAtLine(doc, editor->lineAtPosition(last - 1)) != unit) {
+			onNotice(QStringLiteral("请在同一模块内选择要加入波形的代码"));
+			return;
+		}
+		QSet<QString> candidates;
+		for (const auto &port : unit->ports)
+			candidates.insert(port.name);
+		for (const auto &decl : unit->declarations)
+			candidates.insert(decl.name);
+		for (const auto &net : hdl::findImplicitNets(*unit, doc))
+			candidates.insert(net.name);
+
+		editor->send(SCI_COLOURISE, first, last);
+		auto ident = [](char c) {
+			return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+				|| (c >= '0' && c <= '9') || c == '_' || c == '$';
+		};
+		for (int i = first; i < last && i < bytes.size();) {
+			if (!ident(bytes.at(i))) {
+				++i;
+				continue;
+			}
+			const int start = i;
+			while (i < bytes.size() && ident(bytes.at(i)))
+				++i;
+			if (i > last || (start && (ident(bytes.at(start - 1)) || bytes.at(start - 1) == '`'))
+				|| !editor->isSignalToken(start))
+				continue;
+			int prev = start - 1;
+			while (prev >= 0 && QByteArray(" \t\n\r").contains(bytes.at(prev)))
+				--prev;
+			if (prev >= 0 && bytes.at(prev) == '.')
+				continue;
+			const auto name = QString::fromUtf8(bytes.mid(start, i - start));
+			if (candidates.remove(name))
+				batch.append(qMakePair(name, editor->lineAtPosition(start)));
+		}
+	}
+	if (batch.isEmpty() && (symbol.isEmpty() || (last > first && editor->selectedText().trimmed() != symbol))) {
+		onNotice(QStringLiteral("选区中未找到可加入波形的信号"));
 		return;
 	}
-	const QString source = editor->filePath();
 	auto *target = m_waveTarget.data();
 	if (!target || indexOfEditor(target) < 0) {
 		target = nullptr;
@@ -15946,14 +16227,125 @@ void MainWindow::addSignalToWave(EditorView *editor, const QString &symbol, int 
 	}
 	if (!target) {
 		const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("选择仿真波形"),
-			QFileInfo(source).absolutePath(), QStringLiteral("VCD / FST (*.vcd *.fst *.VCD *.FST)"));
+			ProjectWaves::waveDirectory(m_settings.workspaceRoot.isEmpty() ? QFileInfo(source).absolutePath() : m_settings.workspaceRoot),
+			QStringLiteral("VCD / FST (*.vcd *.fst *.VCD *.FST)"));
 		if (path.isEmpty() || !openPath(path)) return;
 		target = currentEditor();
 	}
 	if (auto *wave = target->findChild<svwave::WaveView *>()) {
 		activateTab(indexOfEditor(target));
-		wave->addSymbol(symbol, source, line);
+		if (batch.isEmpty())
+			wave->addSymbol(symbol, source, line);
+		else
+			wave->addSymbols(batch, source);
 	}
+}
+
+void MainWindow::locateWaveSignal(EditorView *wave, QString file, int line, const QString &fullName) {
+	QStringList parts = fullName.split('.');
+	const QString name = parts.takeLast().section('[', 0, 0).trimmed();
+	if (name.isEmpty()) return;
+	if (file.isEmpty() || !QFileInfo(file).isFile()) {
+		// 仿真器可能加上 tb、TOP 等前缀，从靠近信号的实例向外比较。
+		struct Match { QString file, module; int line; QVector<PathHierarchyNode> chain; };
+		QVector<Match> best;
+		int score = -1;
+		for (const auto &unit : traceUnits(QString())) {
+			if (unit.file.isEmpty()) continue;
+			int declaration = -1;
+			for (const auto &port : unit.unit.ports)
+				if (port.name == name) declaration = port.line;
+			for (const auto &item : unit.unit.declarations)
+				if (item.name == name) declaration = item.line;
+			if (declaration < 0) continue;
+			int rank = parts.value(parts.size() - 1) == unit.unit.name ? 1 : 0;
+			QVector<PathHierarchyNode> matched;
+			for (const auto &chain : hierarchyPathsForFile(unit.file)) {
+				if (chain.isEmpty() || chain.last().moduleName != unit.unit.name) continue;
+				int n = 0;
+				while (n < chain.size() && n < parts.size()
+					&& chain.at(chain.size() - n - 1).label == parts.at(parts.size() - n - 1)) ++n;
+				if (n > 0 && n >= rank) {
+					rank = n;
+					matched = chain;
+				}
+			}
+			if (rank < score) continue;
+			if (rank > score) best.clear();
+			score = rank;
+			best.append({unit.file, unit.unit.name, declaration, matched});
+		}
+		if (best.isEmpty()) {
+			onNotice(QStringLiteral("工程和已打开的 RTL 中未找到 %1 的声明").arg(fullName));
+			return;
+		}
+		int choice = 0;
+		if (best.size() > 1) {
+			QMenu menu(wave);
+			for (int i = 0; i < best.size(); ++i) {
+				const auto &hit = best.at(i);
+				menu.addAction(QStringLiteral("%1.%2 · %3:%4").arg(hit.module, name, hit.file)
+					.arg(hit.line + 1))->setData(i);
+			}
+			auto *action = menu.exec(QCursor::pos());
+			if (!action) return;
+			choice = action->data().toInt();
+		}
+		const auto &hit = best.at(choice);
+		file = hit.file;
+		line = hit.line;
+		if (!hit.chain.isEmpty()) rememberHierarchyChoice(file, hit.chain);
+	}
+	// 未打开的 RTL 要在源码组中新建，避免把下方波形盖掉。
+	if (auto *tab = tabForEditor(wave)) {
+		auto *group = tab->group;
+		if (isDetachedGroup(group)) setActiveGroup(m_tabs);
+		else if (m_secondaryTabs) setActiveGroup(group == m_tabs ? m_secondaryTabs : m_tabs);
+	}
+	if (!navigateTo(file, line, 0, true)) return;
+	auto *editor = currentEditor();
+	const auto text = editor->documentText().section('\n', line, line);
+	const auto match = QRegularExpression(QStringLiteral("(?<![a-zA-Z0-9_$])%1(?![a-zA-Z0-9_$])")
+		.arg(QRegularExpression::escape(name))).match(text);
+	if (match.hasMatch())
+		editor->selectRange(line, text.left(match.capturedStart()).toUtf8().size(), name.toUtf8().size());
+	editor->window()->raise();
+	editor->window()->activateWindow();
+}
+
+void MainWindow::openWaveLayout(const QString &path) {
+	if (DocumentService::waveformPath(path) && m_waveBehindOutput)
+		m_issuesDock->hide();
+	if (!openPath(path) || !DocumentService::waveformPath(path)) return;
+	auto *editor = currentEditor();
+	if (editor && DocumentService::waveformPath(editor->filePath()))
+		stackWave(editor);
+}
+
+void MainWindow::stackWave(EditorView *editor) {
+	if (m_issuesDock) m_issuesDock->hide();
+	Tab *tab = tabForEditor(editor);
+	if (!tab) return;
+	if (isDetachedGroup(tab->group))
+		moveTabToGroup(tab, m_tabs, -1);
+	if (!m_secondaryTabs) {
+		if (tab->group->count() > 1)
+			splitTab(tab, Qt::BottomEdge);
+		else
+			onNotice(QStringLiteral("打开源码后可使用上下布局"));
+		return;
+	}
+	auto *bottom = qobject_cast<QTabWidget *>(m_editorSplit->widget(1));
+	if (!bottom) return;
+	m_editorSplit->setOrientation(Qt::Vertical);
+	if (tab->group != bottom) {
+		if (tab->group->count() > 1)
+			moveTabToGroup(tab, bottom, -1);
+		else
+			m_editorSplit->insertWidget(0, bottom);
+	}
+	const int half = qMax(1, m_editorSplit->height() / 2);
+	m_editorSplit->setSizes({half, half});
 }
 
 void MainWindow::syncMediaPreview(EditorView *editor, const QByteArray &raw) {
@@ -15982,10 +16374,43 @@ void MainWindow::syncMediaPreview(EditorView *editor, const QByteArray &raw) {
 		if (auto *sim = view->findChild<svwave::WaveView *>()) {
 			m_waveTarget = editor;
 			sim->enableProjectBrowser();
+			auto *menu = sim->layoutMenu();
+			auto *before = menu->actions().first();
+			auto layoutAction = [menu, before](const QString &name, const QString &text) {
+				auto *action = new QAction(text, menu);
+				action->setObjectName(name);
+				menu->insertAction(before, action);
+				return action;
+			};
+			auto *stack = layoutAction("waveStack", QStringLiteral("默认布局（上方源码，下方波形）"));
+			auto *detach = layoutAction("waveDetach", QStringLiteral("独立窗口"));
+			auto *dock = layoutAction("waveDock", QStringLiteral("回到主窗口标签页"));
+			menu->insertSeparator(before);
+			connect(stack, &QAction::triggered, this, [this, editor] { stackWave(editor); });
+			connect(detach, &QAction::triggered, this, [this, editor] {
+				auto *tab = tabForEditor(editor);
+				if (!tab || isDetachedGroup(tab->group)) return;
+				if (mainEditorTabCount() == 1) addDocumentTab(QString());
+				if (detachTab(tabForEditor(editor), mapToGlobal(QPoint(100, 60)))) {
+					if (auto *win = windowForGroup(tabForEditor(editor)->group))
+						win->resize(size().boundedTo(win->screen()->availableGeometry().size()));
+				}
+			});
+			connect(dock, &QAction::triggered, this, [this, editor] {
+				auto *tab = tabForEditor(editor);
+				if (tab && tab->group != m_tabs) moveTabToGroup(tab, m_tabs, -1);
+				activateTab(indexOfEditor(editor));
+				raise();
+				activateWindow();
+			});
+			connect(menu, &QMenu::aboutToShow, this, [this, editor, detach, dock] {
+				auto *tab = tabForEditor(editor);
+				detach->setEnabled(tab && !isDetachedGroup(tab->group));
+				dock->setEnabled(tab && tab->group != m_tabs);
+			});
 			connect(sim, &svwave::WaveView::browseProject, this, &MainWindow::showProjectWaves);
-			connect(sim, &svwave::WaveView::locate, this, [this](const QString &file, int line) {
-				if (file.isEmpty()) onNotice(QStringLiteral("从 HDL 加入信号后可双击返回源码"));
-				else jumpToLocation(file, line);
+			connect(sim, &svwave::WaveView::locate, this, [this, editor](const QString &file, int line, const QString &name) {
+				locateWaveSignal(editor, file, line, name);
 			});
 		}
 		connect(view, &MediaPreview::locate, this, &MainWindow::locateDrawingLabel);
