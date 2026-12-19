@@ -784,6 +784,7 @@ MainWindow::MainWindow(QWidget *parent)
 	createIssuesPanel();
 	createMenus();
 	createToolBar();
+	createFlowWorkspace();
 	for (QDockWidget *dock : leftDocks()) {
 		connect(dock, &QDockWidget::visibilityChanged, this,
 			[this](bool) { updateLeftDockState(); });
@@ -832,6 +833,21 @@ MainWindow::MainWindow(QWidget *parent)
 	applySettings(m_settings);
 	// 恢复上次的停靠布局/主窗口几何；恢复期间不触发保存，避免原样回写。
 	restoreWindowLayout();
+	auto installFlow = [this] {
+		insertToolBar(m_toolBar, m_flowBar);
+		insertToolBarBreak(m_toolBar);
+		m_flowBar->show();
+		syncFlowLayout();
+	};
+	if (m_settings.layoutHasFlowBar) {
+		syncFlowLayout();
+	} else if (m_settings.windowState.isEmpty()) {
+		installFlow();
+	} else {
+		// Cocoa 首次显示时还会应用旧布局。等它完成再插入新栏，避免两栏重叠。
+		m_flowBar->hide();
+		QTimer::singleShot(0, this, installFlow);
+	}
 	installDockLayoutTracking();
 	tuneDockChrome();
 	m_layoutRestored = true;
@@ -918,7 +934,7 @@ MainWindow::~MainWindow() {
 	// QWidget 基类析构会关闭 dock 并再发 visibilityChanged；必须先断开 dock 入站连接，
 	// 否则此时 MainWindow 的 QList/布尔成员已析构，槽函数会访问失效成员。
 	disconnect(&m_pinyinUserStore, nullptr, this, nullptr);
-	for (QDockWidget *dock : leftDocks())
+	for (QDockWidget *dock : findChildren<QDockWidget *>(QString(), Qt::FindDirectChildrenOnly))
 		disconnect(dock, nullptr, this, nullptr);
 }
 
@@ -1652,6 +1668,7 @@ void MainWindow::createMenus() {
 		searchMenu->addAction(action);
 
 	QMenu *viewMenu = menuBar()->addMenu(QStringLiteral("视图(&V)"));
+	m_flowViewMenu = viewMenu;
 	for (QAction *action : m_actionsView)
 		viewMenu->addAction(action);
 	viewMenu->addSeparator();
@@ -1716,7 +1733,7 @@ void MainWindow::createMenus() {
 		const auto path = QFileDialog::getOpenFileName(this, QStringLiteral("打开仿真波形"), ProjectWaves::waveDirectory(m_settings.workspaceRoot),
 			QStringLiteral("VCD / FST (*.vcd *.fst *.VCD *.FST)"));
 		if (!path.isEmpty()) openWaveLayout(path);
-	});
+	})->setObjectName("actionOpenWaveFile");
 	toolsMenu->addAction("新建时序图…", this, [this] { createTiming(nullptr); });
 	toolsMenu->addAction("从 RTL 生成时序图…", this, [this] {
 		if (auto *editor = currentEditor()) createTiming(editor);
@@ -1836,6 +1853,7 @@ void MainWindow::saveWindowLayout() {
 	if (m_layoutTimer)
 		m_layoutTimer->stop();
 	m_settings.windowState = QString::fromLatin1(saveState().toBase64());
+	m_settings.layoutHasFlowBar = toolBarArea(m_flowBar) != Qt::NoToolBarArea;
 	m_settings.windowGeometry = QString::fromLatin1(saveGeometry().toBase64());
 	saveSettings();
 }
@@ -5990,8 +6008,19 @@ bool MainWindow::openPathOrWorkspace(const QString &path) {
 		setWorkspaceRoot(info.absoluteFilePath());
 		return true;
 	}
-	if (info.isFile())
-		return openPath(info.absoluteFilePath());
+	if (info.isFile()) {
+		// 项目批量恢复可能已把命令行指定的波形打开在源码页旁。
+		// 从 RTL 显式打开时补上默认分栏，保留已有分栏和独立窗口。
+		auto *source = currentEditor();
+		const bool fromRtl = !m_secondaryTabs && activeTabs() == m_tabs && source
+			&& lang::isHdl(source->languageKey()) && DocumentService::waveformPath(path);
+		if (!openPath(info.absoluteFilePath()))
+			return false;
+		if (fromRtl && !m_secondaryTabs && activeTabs() == m_tabs && currentEditor()
+			&& DocumentService::waveformPath(currentEditor()->filePath()))
+			stackWave(currentEditor());
+		return true;
+	}
 	onNotice(QStringLiteral("路径不存在：%1").arg(path));
 	return false;
 }
@@ -6283,6 +6312,7 @@ bool MainWindow::applyProject(const project::ResolvedProject &loaded, QString *e
 			m_project.includeDirs});
 	}
 	m_hasProject = true;
+	updateFlowProject();
 	if (m_fileTree)
 		m_fileTree->setProjectAvailable(true);
 	if (m_issuesPanel)
@@ -7086,6 +7116,7 @@ void MainWindow::rebuildProjectAnalysis() {
 	progress.finish();
 	QApplication::restoreOverrideCursor();
 	m_projectIndex = index;
+	updateFlowProject();
 	m_uvmIndex = uvmIndex;
 	m_projectIssuesDirty = true;
 	for (const Tab &tab : m_tabList) {
@@ -7129,6 +7160,7 @@ void MainWindow::closeProjectInternal(bool captureState, bool notify) {
 		m_lintRunner->cancel();
 	m_lintIssues.clear();
 	m_hasProject = false;
+	updateFlowProject();
 	m_actDoubleClickDrive->setChecked(false);
 	m_actDoubleClickDrive->setEnabled(false);
 	m_waveFiles->scan({});
@@ -13054,7 +13086,7 @@ QList<QDockWidget *> MainWindow::leftDocks() const
 {
 	QList<QDockWidget *> docks;
 	for (QDockWidget *dock : {m_fileTreeDock, m_hierarchyDock, m_uvmDock,
-		m_outlineDock, m_tasksDock, m_diagramDock, m_waveDock}) {
+		m_outlineDock, m_tasksDock, m_diagramDock, m_waveDock, m_flowDock}) {
 		if (dock)
 			docks.append(dock);
 	}
@@ -15356,6 +15388,7 @@ void MainWindow::snapshotNow() {
 }
 
 void MainWindow::updateStatusBar() {
+	updateFlowContext();
 	EditorView *editor = currentEditor();
 	m_labelMode->setText(m_actBuiltinPinyin->isChecked()
 		? QStringLiteral("内置拼音")

@@ -197,6 +197,7 @@ QJsonObject toJson(const AppSettings &settings) {
 	root.insert(QStringLiteral("theme"), settings.theme);
 	root.insert(QStringLiteral("candidateTheme"), settings.candidateTheme);
 	root.insert(QStringLiteral("windowState"), settings.windowState);
+	root.insert(QStringLiteral("layoutHasFlowBar"), settings.layoutHasFlowBar);
 	root.insert(QStringLiteral("windowGeometry"), settings.windowGeometry);
 	root.insert(QStringLiteral("pointSize"), settings.pointSize);
 	root.insert(QStringLiteral("uiPointSize"), settings.uiPointSize);
@@ -453,6 +454,7 @@ AppSettings fromJson(const QJsonObject &root) {
 		settings.candidateTheme = root.value(QStringLiteral("candidateTheme")).toString();
 	if (root.contains(QStringLiteral("windowState")))
 		settings.windowState = root.value(QStringLiteral("windowState")).toString();
+	settings.layoutHasFlowBar = root.value(QStringLiteral("layoutHasFlowBar")).toBool();
 	if (root.contains(QStringLiteral("windowGeometry")))
 		settings.windowGeometry = root.value(QStringLiteral("windowGeometry")).toString();
 	if (root.contains(QStringLiteral("pointSize")))
@@ -659,6 +661,7 @@ bool AppSettings::operator==(const AppSettings &other) const {
 		&& searchWindowGeometry == other.searchWindowGeometry
 		&& searchHistory == other.searchHistory && replaceHistory == other.replaceHistory
 		&& windowState == other.windowState && windowGeometry == other.windowGeometry
+		&& layoutHasFlowBar == other.layoutHasFlowBar
 		&& pointSize == other.pointSize
 		&& theme == other.theme && candidateTheme == other.candidateTheme
 		&& uiPointSize == other.uiPointSize

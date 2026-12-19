@@ -311,6 +311,93 @@ private slots:
 		qunsetenv("SVEDIT_GVIM_LOG");
 	}
 
+	void legacyToolbarGetsOwnRow() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", dir.path().toLocal8Bit());
+		QMainWindow legacy;
+		legacy.addToolBar("导航与追踪")->setObjectName("mainToolBar");
+		AppSettings settings;
+		settings.windowState = QString::fromLatin1(legacy.saveState().toBase64());
+		QVERIFY(SettingsStore(dir.filePath("settings.json")).save(settings));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.resize(980, 700);
+		w.show();
+		auto *flow = w.findChild<QToolBar *>("flowToolBar");
+		QVERIFY(flow);
+		QTRY_VERIFY(flow->isVisible());
+		QTRY_VERIFY(flow->geometry().bottom() < w.mainToolBar()->geometry().top());
+	}
+
+	void classicWorkspaceRestores() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toLocal8Bit());
+		{
+			MainWindow w;
+			w.setRestoreOnStartup(false);
+			w.show();
+			auto *toggle = w.findChild<QAction *>("actionFlowWorkspace");
+			QVERIFY(toggle && toggle->isChecked());
+			toggle->trigger();
+			QVERIFY(w.close());
+		}
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		QVERIFY(w.findChild<QToolBar *>("flowToolBar")->isHidden());
+		QVERIFY(w.findChild<QToolBar *>("flowViews")->isHidden());
+		QVERIFY(w.mainToolBar()->isVisible());
+	}
+
+	void flowWorkspacePreservesEditor() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toLocal8Bit());
+		const auto path = writeScratch(dir.path(), "demo.sv", "module demo; wire data; endmodule\n");
+		const auto project = writeScratch(dir.path(), "demo.svedit-project", "-top demo\n-file demo.sv\n");
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.resize(1280, 800);
+		w.show();
+		auto *toggle = w.findChild<QAction *>("actionFlowWorkspace");
+		auto *bar = w.findChild<QToolBar *>("flowToolBar");
+		auto *views = w.findChild<QToolBar *>("flowViews");
+		auto *tree = w.findChild<QTreeWidget *>("flowTree");
+		auto *ai = w.findChild<QDockWidget *>("flowAssistant");
+		auto *context = w.findChild<QLabel *>("flowContext");
+		auto *top = w.findChild<QAction *>("flowTop");
+		QVERIFY(toggle && bar && views && tree && ai && context && top);
+		QTRY_VERIFY(bar->isVisible() && views->isVisible());
+		QVERIFY(!ai->isVisible() && !top->isEnabled());
+		QCOMPARE(tree->topLevelItemCount(), 4);
+		for (int i = 1; i < tree->topLevelItemCount(); ++i) {
+			auto *group = tree->topLevelItem(i);
+			for (int j = 0; j < group->childCount(); ++j)
+				QVERIFY(group->child(j)->isDisabled());
+		}
+		QVERIFY(w.openProject(project));
+		QVERIFY(top->isEnabled() && top->text().contains("demo"));
+		QVERIFY(w.openPath(path));
+		auto *editor = w.currentEditor();
+		QVERIFY(editor);
+		const auto before = editor->documentText();
+		ai->toggleViewAction()->trigger();
+		QTRY_VERIFY(context->text().contains("demo.sv"));
+		toggle->trigger();
+		QTRY_VERIFY(!bar->isVisible() && !views->isVisible() && !ai->isVisible());
+		QVERIFY(w.mainToolBar()->isVisible());
+		toggle->trigger();
+		QTRY_VERIFY(bar->isVisible() && views->isVisible() && tree->isVisible());
+		QCOMPARE(w.currentEditor(), editor);
+		QCOMPARE(editor->documentText(), before);
+		QVERIFY(views->actions().contains(w.findChild<QAction *>("actionAddToWave")));
+		// QWidget 析构隐藏侧栏时不应再调用 MainWindow 的槽。
+		ai->show();
+		QTRY_VERIFY(ai->isVisible());
+	}
+
 	void markdownEditingTracksSourceAndTabs() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());

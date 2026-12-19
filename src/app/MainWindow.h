@@ -839,6 +839,18 @@ private:
 	int m_pendingTracePosition = -1;
 	FileTreePanel *m_fileTree = nullptr;
 	QDockWidget *m_fileTreeDock = nullptr;
+	void createFlowWorkspace();
+	void syncFlowLayout();
+	QToolBar *m_flowBar = nullptr;
+	QToolBar *m_flowViews = nullptr;
+	void updateFlowProject();
+	void updateFlowContext();
+	QMenu *m_flowViewMenu = nullptr;
+	QDockWidget *m_flowDock = nullptr;
+	QDockWidget *m_assistantDock = nullptr;
+	QLabel *m_flowContext = nullptr;
+	QAction *m_flowProject = nullptr;
+	QAction *m_flowTop = nullptr;
 	QDockWidget *m_waveDock = nullptr;
 	ProjectWaves *m_waveFiles = nullptr;
 	void showProjectWaves();

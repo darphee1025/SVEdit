@@ -238,6 +238,13 @@ private slots:
 		emit code->signalDoubleClicked("clk", code->documentText().indexOf("clk"), false);
 		QVERIFY(RunLog::instance().records().size() > count);
 		QVERIFY(!output->isVisible() && wave->isVisible());
+		auto *logAction = w.findChild<QAction *>("flowLog");
+		auto *waveAction = w.findChild<QAction *>("flowReturnWave");
+		QVERIFY(logAction && waveAction);
+		logAction->trigger();
+		QTRY_VERIFY(output->isVisible() && !wave->isVisible() && code->isVisible());
+		waveAction->trigger();
+		QTRY_VERIFY(!output->isVisible() && wave->isVisible() && code->isVisible());
 		output->show();
 		QTRY_VERIFY(!wave->isVisible() && code->isVisible());
 		output->hide();
@@ -257,6 +264,12 @@ private slots:
 		QCOMPARE(w.detachedWindowCount(), 0);
 		QCOMPARE(w.editorGroupCount(), 1);
 		QVERIFY(wave->window() == &w);
+		QVERIFY(w.openPath(source));
+		QVERIFY(w.openPathOrWorkspace(path));
+		QCOMPARE(w.editorGroupCount(), 2);
+		QCOMPARE(wave->layoutData(), original);
+		dock->trigger();
+		QCOMPARE(w.editorGroupCount(), 1);
 		auto *browser = w.findChild<ProjectWaves *>();
 		QVERIFY(browser);
 		emit browser->openRequested(path);

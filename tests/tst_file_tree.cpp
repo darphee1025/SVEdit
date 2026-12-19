@@ -75,7 +75,10 @@ QString makeP4Script(const QString &dirPath) {
 	if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
 		return QString();
 	file.write("#!/bin/sh\n"
-		"printf '%s\\n' \"$@\" >> \"$P4_TEST_LOG\"\n"
+		// 后台状态查询与 add 可并发，单独记录 add 参数，避免多进程逐行交错。
+		"for arg in \"$@\"; do\n"
+		"  if [ \"$arg\" = add ]; then printf '%s\\n' \"$@\" >> \"$P4_TEST_LOG\"; break; fi\n"
+		"done\n"
 		"exit 0\n");
 	file.close();
 	QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner

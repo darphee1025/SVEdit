@@ -122,6 +122,7 @@ struct AppSettings {
 	QString candidateTheme = QStringLiteral("glass"); ///< glass/paper/bean/sand/mist/qingfeng
 	/// base64(QMainWindow::saveState())：停靠面板位置/大小/显隐与工具栏状态。
 	QString windowState;
+	bool layoutHasFlowBar = false; ///< 旧版窗口布局没有设计工具栏，恢复后再安装。
 	/// base64(QMainWindow::saveGeometry())：主窗口几何；空表示使用默认。
 	QString windowGeometry;
 	/// base64(QWidget::saveGeometry())：浮动搜索窗几何；空表示按屏幕自适应。
