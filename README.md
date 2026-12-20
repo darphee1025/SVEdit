@@ -1,5 +1,7 @@
 # SVEdit
 
+应用内下拉菜单跟随界面字号。macOS 用户打开 DMG 后，将 SVEdit 拖到同一窗口中的 Applications 即可安装。
+
 SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代码编辑器，专注 Verilog / SystemVerilog / UVM
 的日常阅读、搜索、跳转与信号追踪。它不是完整的 IDE，也不替代仿真、综合或时序分析工具。
 

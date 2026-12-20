@@ -49,7 +49,7 @@ void MainWindow::createFlowWorkspace()
 		"QToolBar#flowToolBar QToolButton[flowControl=true] { padding: 4px 9px; border: 1px solid palette(mid);"
 		" border-radius: 4px; background: palette(base); }"
 		"QToolBar#flowToolBar QToolButton::menu-indicator { subcontrol-position: right center; }"
-		"QToolBar#flowToolBar QToolButton[popupMode=\"2\"] { padding-right: 17px; }"
+		"QToolBar#flowToolBar QToolButton[popupMode=\"2\"] { padding-right: 1.6em; }"
 		"QToolBar#flowToolBar QToolButton:hover { background: palette(midlight); }"
 		"QToolBar#flowToolBar QToolButton#flowPrimary, QToolBar#flowToolBar QToolButton:checked"
 		" { background: palette(highlight); color: palette(highlighted-text); }");

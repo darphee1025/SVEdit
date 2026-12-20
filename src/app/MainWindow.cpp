@@ -11747,6 +11747,9 @@ void MainWindow::applyUiFont() {
 	if (!families.isEmpty())
 		font.setFamilies(families);
 	QApplication::setFont(font);
+	// 平台样式可能为后创建的弹出控件单独指定字号。
+	for (const char *type : {"QMenu", "QComboBox", "QComboBoxListView"})
+		QApplication::setFont(font, type);
 	QToolTip::setFont(font);
 	// Qt5 的 QStyleSheetStyle 会为已有控件解析出固定字体，setFont() 不保证重新推送；
 	// 与上面的 palette 处理同理，这里显式覆盖所有顶层窗口。停靠面板随后由

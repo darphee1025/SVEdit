@@ -43,6 +43,7 @@
 
 #include <QAction>
 #include <QCheckBox>
+#include <QAbstractItemView>
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QClipboard>
@@ -4497,6 +4498,12 @@ private slots:
 			svedit::BundledFont::install().chosenFamily));
 		// Qt5 下菜单/工具栏/状态栏不会随 QApplication::setFont 自动换族；
 		// 这里必须显式覆盖，否则界面中文会显示成方框。
+		QMenu lateMenu(&window);
+		QComboBox lateCombo(&window);
+		lateCombo.addItem(QStringLiteral("左键 + 右键"));
+		QCOMPARE(lateMenu.font().pointSizeF(), 13.0);
+		QCOMPARE(lateCombo.font().pointSizeF(), 13.0);
+		QCOMPARE(lateCombo.view()->font().pointSizeF(), 13.0);
 		const QFont menuFont = window.menuBar()->font();
 		QCOMPARE(menuFont.pointSizeF(), 13.0);
 		QVERIFY(menuFont.families().contains(QStringLiteral("Ubuntu Mono")));
