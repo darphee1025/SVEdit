@@ -1,5 +1,7 @@
 # SVEdit
 
+RTL 设计与验证工作台。项目波形扫描整个工程目录并优先列出 sim 下的 VCD、FST 和 FSDB。
+
 应用内下拉菜单跟随界面字号。macOS 用户打开 DMG 后，将 SVEdit 拖到同一窗口中的 Applications 即可安装。
 
 SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代码编辑器，专注 Verilog / SystemVerilog / UVM
@@ -36,7 +38,7 @@ Windows、deepin 下载仍为 v261213.1。Linux 包按 CentOS 7.9 基线验证�
 
 ## v261219.0 仿真波形与代码导航
 
-打开项目后选“工具 → 项目波形”，优先扫描 `sim/`，双击 VCD 或 FST。从 HDL 打开波形时默认上下分栏，可在“布局”中独立显示或回到主窗口标签页。默认隐藏波形实例树，双击信号名或波形线可定位 RTL。测量栏可选左键＋中键或左键＋右键。左拖框选放大，总线可选有符号或无符号十进制。在 HDL 中按 Ctrl+W（macOS 为 Command+W）加入信号。默认只显示短名，点击“完整路径”查看实例路径。FSDB 调用本机 nWave。
+打开项目后选“工具 → 项目波形”，扫描整个工程并优先列出 `sim/`，双击 VCD 或 FST。从 HDL 打开波形时默认上下分栏，可在“布局”中独立显示或回到主窗口标签页。默认隐藏波形实例树，双击信号名或波形线可定位 RTL。测量栏可选左键＋中键或左键＋右键。左拖框选放大，总线可选有符号或无符号十进制。在 HDL 中按 Ctrl+W（macOS 为 Command+W）加入信号。默认只显示短名，点击“完整路径”查看实例路径。FSDB 调用本机 nWave。
 
 ![SVWave 时钟测量与总线展开](docs/releases/v261215.0/short.png)
 

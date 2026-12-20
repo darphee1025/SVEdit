@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QListWidget>
+#include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTemporaryDir>
@@ -113,6 +114,8 @@ private slots:
 		};
 
 		StartupDialog dialog(projects, files, 0);
+		auto *tagline = dialog.findChild<QLabel *>(QStringLiteral("startupTagline"));
+		QVERIFY(tagline && tagline->text() == QStringLiteral("RTL 设计与验证工作台"));
 		dialog.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&dialog));
 		auto *projectList = dialog.findChild<QListWidget *>(QStringLiteral("startupProjectList"));

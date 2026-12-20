@@ -33,7 +33,7 @@ AboutDialog::AboutDialog(QWidget *parent)
 	description->setObjectName(QStringLiteral("aboutDescription"));
 	description->setWordWrap(true);
 	description->setText(QStringLiteral(
-		"<p style=\"margin:0\">Verilog / SystemVerilog / UVM 原生编辑器。</p>"
+		"<p style=\"margin:0\">RTL 设计与验证工作台。</p>"
 		"<p style=\"margin:8px 0 0 0\">版本号来自构建 tag（本地开发构建取最近 tag）。"
 		"<br/>Qt 运行版本：%1</p>")
 		.arg(QString::fromLatin1(qVersion()).toHtmlEscaped()));

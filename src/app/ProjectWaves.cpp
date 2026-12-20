@@ -52,7 +52,7 @@ void ProjectWaves::scan(const QString &directory) {
 	if (directory != root) search->clear();
 	root = directory;
 	files->clear();
-	const QString base = waveDirectory(root);
+	const QString base = root;
 	summary->setToolTip(base);
 	if (root.isEmpty() || !QFileInfo(root).isDir()) {
 		summary->setText("请先打开项目或工作目录");
@@ -74,7 +74,11 @@ void ProjectWaves::scan(const QString &directory) {
 			if (info.isFile())
 				entries->append({path, info.lastModified(), info.size()});
 		}
-		std::sort(entries->begin(), entries->end(), [](const Entry &a, const Entry &b) {
+		const QString sim = QDir(base).filePath("sim/");
+		std::sort(entries->begin(), entries->end(), [sim](const Entry &a, const Entry &b) {
+			const bool aSim = a.path.startsWith(sim);
+			const bool bSim = b.path.startsWith(sim);
+			if (aSim != bSim) return aSim;
 			return a.modified == b.modified ? a.path < b.path : a.modified > b.modified;
 		});
 	});
@@ -104,6 +108,6 @@ void ProjectWaves::filter() {
 		item->setHidden(!match);
 		if (match) ++shown;
 	}
-	summary->setText(QString("%1 / %2 个波形 · 最新优先").arg(shown).arg(files->count()));
+	summary->setText(QString("%1 / %2 个波形 · sim 优先，组内最新优先").arg(shown).arg(files->count()));
 }
 }

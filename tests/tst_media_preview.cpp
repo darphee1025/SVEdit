@@ -93,8 +93,10 @@ private slots:
 		QVERIFY2(w.openProject(dir.filePath("demo.svedit-project"),&error),qPrintable(error));
 		auto files=w.findChild<QListWidget *>("projectWaveFiles");
 		QVERIFY(files);
-		QTRY_COMPARE(files->count(),2);
-		QVERIFY(files->findItems("b.fst", Qt::MatchStartsWith).isEmpty());
+		QTRY_COMPARE(files->count(),3);
+		QCOMPARE(files->findItems("b.fst", Qt::MatchStartsWith).size(),1);
+		QVERIFY(files->item(0)->text().startsWith("sim/"));
+		QVERIFY(files->item(1)->text().startsWith("sim/"));
 		QCOMPARE(files->findItems("sim/results/a.VCD",Qt::MatchStartsWith).size(),1);
 		QVERIFY(w.openPath(dir.filePath("top.v")));
 		auto *editor=w.currentEditor();

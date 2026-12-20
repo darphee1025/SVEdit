@@ -93,6 +93,9 @@ StartupDialog::StartupDialog(const QVector<ProjectHistoryEntry> &recentProjects,
 	titleFont.setBold(true);
 	title->setFont(titleFont);
 	layout->addWidget(title);
+	auto *tagline = new QLabel(QStringLiteral("RTL 设计与验证工作台"), this);
+	tagline->setObjectName(QStringLiteral("startupTagline"));
+	layout->addWidget(tagline);
 
 	auto *subtitleRow = new QHBoxLayout();
 	subtitleRow->setSpacing(8);

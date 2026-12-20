@@ -1715,6 +1715,7 @@ private slots:
 		auto *details = dialog->findChild<QLabel *>(QStringLiteral("aboutDescription"));
 		QVERIFY(title && title->text().contains(svedit::versionString()));
 		QVERIFY(details && details->text().contains(QString::fromLatin1(qVersion())));
+		QVERIFY(details->text().contains(QStringLiteral("RTL 设计与验证工作台")));
 		QCOMPARE(dialog->findChildren<QLabel *>().size(), 2);
 		QVERIFY(dialog->findChild<QPushButton *>(QStringLiteral("aboutCloseButton")));
 		QVERIFY(dialog->findChild<QPushButton *>("aboutCheckUpdates"));
