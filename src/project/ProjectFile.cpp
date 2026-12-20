@@ -579,6 +579,8 @@ ResolvedProject loadFileListProject(const QString &fileListPath, const QString &
 	config.baseDir = resolvedBase;
 	config.workspaceRoot = info.absolutePath();
 	config.filelistRelativeToFile = false;
+	const auto suffix = info.suffix().toLower();
+	config.doubleClickDrive = suffix == QStringLiteral("f") || suffix == QStringLiteral("lst");
 
 	EnvExpander expander(config.projectDir, config.env);
 	FileListOptions options;

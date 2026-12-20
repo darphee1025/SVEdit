@@ -11618,6 +11618,30 @@ private slots:
 		QCOMPARE(window.currentEditor()->selectedText(), QString("child"));
 	}
 
+	void fileListDriveDefaultsAndOverrides() {
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		writeScratch(dir.path(), "demo.sv", "module demo; endmodule\n");
+		AppSettings settings;
+		settings.projectRestoreFileLimit = 0;
+		QVERIFY(SettingsStore(dir.filePath("state/settings.json")).save(settings));
+		const auto f = writeScratch(dir.path(), "top.f", "demo.sv\n");
+		const auto lst = writeScratch(dir.path(), "top.lst", "demo.sv\n");
+		for (int pass = 0; pass < 2; ++pass) {
+			MainWindow w;
+			w.setRestoreOnStartup(false);
+			auto *toggle = w.findChild<QAction *>("actionDoubleClickDrive");
+			QVERIFY(toggle && w.openProject(f));
+			QCOMPARE(toggle->isChecked(), pass == 0);
+			if (!pass) toggle->trigger();
+			QVERIFY(w.openProject(lst));
+			QVERIFY(toggle->isChecked());
+			QVERIFY(w.openFileList(f));
+			QVERIFY(!toggle->isChecked());
+		}
+	}
+
 	void doubleClickDriveIsProjectLocal() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());

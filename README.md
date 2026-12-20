@@ -13,32 +13,32 @@ SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代�
 
 本仓库基于 [linshi-2026/svedit](https://cnb.cool/linshi-2026/svedit) 的 v261213.0，保留上游提交历史。感谢原作者 shilin、linshi 及各位贡献者。本分支的 SVEdit 主程序采用 [MIT 许可证](LICENSE)。第三方代码、字体、词库与运行库沿用各自许可证，见[组件清单](packaging/bundle/LICENSES-INDEX.md)。
 
-[下载 v261219.0 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261219.0) · [查看本次更新](docs/releases/v261219.0/README.md)
+[下载 v261220.2 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261220.2)
 
 | 平台 | 下载 | 使用方式 |
 |---|---|---|
-| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261219.0/SVEdit-v261219.0-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
-| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261219.0/SVEdit-v261219.0-macOS-arm64.zip) | 解压后打开 SVEdit.app |
+| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261220.2/SVEdit-v261220.2-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
+| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261220.2/SVEdit-v261220.2-macOS-arm64.zip) | 解压后打开 SVEdit.app |
 | Windows x64 | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-Windows-x64-v261213.1.zip) | 解压到可写目录，运行 SVEdit.exe |
-| CentOS 7.9 / RHEL 兼容 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261219.0/svedit-centos7-v261219.0.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
+| CentOS 7.9 / RHEL 兼容 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261220.2/svedit-centos7-v261220.2.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
 | deepin 25 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.tar.gz) | 自带 Qt6，解压后运行 `./svedit` |
 | deepin 25 amd64 | [DEB](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.deb) | 使用系统 Qt6，执行 `sudo apt install ./svedit-deepin25-v261213.1.deb` |
 
-[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261219.0/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261219.0)
+[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261220.2/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261220.2)
 
 macOS 应用使用本地临时签名，未公证。Windows 绿色版未签名，使用独立终端。
 
 Windows、deepin 下载仍为 v261213.1。Linux 包按 CentOS 7.9 基线验证，未在独立 RHEL 真机验收。
 
-## 开发版设计工作区
+## 设计工作区
 
-开发版可在“帮助 → 检查更新”查询 GitHub 正式版。启动检查默认关闭，下载前需主动点击。系统工具要求及安装方式见[检查更新](docs/使用指南/50-检查更新.md)。
+可在“帮助 → 检查更新”查询 GitHub 正式版。启动检查默认关闭，下载前需主动点击。系统工具要求及安装方式见[检查更新](docs/使用指南/50-检查更新.md)。
 
-“视图 → 设计工作区”集中提供工程、Lint、波形、信号路径图和底栏入口，保留原工具栏和快捷键。灰色规划项尚未接入，AI 侧栏只显示本机上下文。详见[设计工作区](docs/使用指南/49-设计工作区.md)。该界面未包含在 v261219.0 发布包中。
+“视图 → 设计工作区”集中提供工程、Lint、波形、信号路径图和底栏入口，保留原工具栏和快捷键。灰色规划项尚未接入，AI 侧栏只显示本机上下文。详见[设计工作区](docs/使用指南/49-设计工作区.md)。
 
-## v261219.0 仿真波形与代码导航
+## 仿真波形与代码导航
 
-打开项目后选“工具 → 项目波形”，扫描整个工程并优先列出 `sim/`，双击 VCD 或 FST。从 HDL 打开波形时默认上下分栏，可在“布局”中独立显示或回到主窗口标签页。默认隐藏波形实例树，双击信号名或波形线可定位 RTL。测量栏可选左键＋中键或左键＋右键。左拖框选放大，总线可选有符号或无符号十进制。在 HDL 中按 Ctrl+W（macOS 为 Command+W）加入信号。默认只显示短名，点击“完整路径”查看实例路径。FSDB 调用本机 nWave。
+打开项目后选“工具 → 项目波形”，扫描整个工程并优先列出 `sim/`，双击 VCD 或 FST。从 HDL 打开波形时默认上下分栏，可在“布局”中独立显示或回到主窗口标签页。默认隐藏波形实例树，双击信号名或波形线可定位 RTL。测量栏可选左键＋中键或左键＋右键。左拖框选放大，总线可选有符号或无符号十进制。按住中键可将 RTL 信号拖到内置波形。也可在 HDL 中按 Ctrl+W（macOS 为 Command+W）加入信号。默认只显示短名，点击“完整路径”查看实例路径。FSDB 调用本机 nWave。
 
 ![SVWave 时钟测量与总线展开](docs/releases/v261215.0/short.png)
 
@@ -86,7 +86,7 @@ open dist/SVEdit.app
 - F3 定义跳转（非 ANSI 端口在端口表行与方向声明行之间循环）、工具栏「赋值」跳转（跨模块先停在模块边界）、右键「向上一级 / 进入子模块」、`Ctrl+Space` HDL/UVM 补全、UVM 字段编辑器（勾选决定是否进注册块，flags/进制按字段独立、多选批量应用改动）、代码片段、符号/数字悬停提示。
 - HDL 右键信号可用五种颜色固定高亮。开启双击追踪后，双击实例名进入子模块。选中一段 RTL 按 Ctrl+W 可按源码顺序批量加入波形，macOS 也支持 Command+W。
 - 内置 VCD/FST 查看器支持前后跳变、上升沿和下降沿、X/Z 搜索、游标吸附、按时间定位与返回上次缩放。
-- 新建项目默认双击 HDL 信号跳到驱动，Shift + 双击查看负载。双击跨层追踪可逐步回看连接。打开波形时仅追加历史，其他情况下自动显示日志，点击历史位置可回到源码。可在「项目」菜单按工程开关，已有项目保留原来的选词行为。
+- 新建项目和直接打开的 .f、.lst 默认双击 HDL 信号跳到驱动，Shift + 双击查看负载。双击跨层追踪可逐步回看连接。打开波形时仅追加历史，其他情况下自动显示日志，点击历史位置可回到源码。可在「项目」菜单按工程开关，已有项目保留原来的选词行为。
 - 驱动/负载追踪树、信号路径图、只读模块图与可导出的 PNG。
 - 文件拖入即打开：编辑区、标签栏与工具栏/状态栏等窗口空白处都接收本地文件，目录设为工作目录，已打开的文件只切换不重复。
 

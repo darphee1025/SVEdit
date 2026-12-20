@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QClipboard>
 #include "editor/EditorView.h"
 #include "editor/NumberLiteral.h"
 #include "editor/SnippetHighlight.h"
@@ -6745,7 +6746,22 @@ void EditorView::dumpKeyLatency(const char *reason) {
 	}
 }
 
+void EditorView::cancelWaveDrag() {
+	m_wavePosition = -1;
+	if (m_waveDragging)
+		viewport()->unsetCursor();
+	m_waveDragging = false;
+}
+
 void EditorView::mouseMoveEvent(QMouseEvent *event) {
+	if (m_wavePosition >= 0 && (event->buttons() & Qt::MiddleButton)) {
+		if (!m_waveDragging && (event->pos() - m_wavePress).manhattanLength() >= QApplication::startDragDistance()) {
+			m_waveDragging = true;
+			viewport()->setCursor(Qt::DragCopyCursor);
+		}
+		event->accept();
+		return;
+	}
 	ScintillaEditBase::mouseMoveEvent(event);
 	if (m_columnSelectionMode && (event->buttons() & Qt::LeftButton))
 		applyColumnSelectionMode();
@@ -7099,6 +7115,11 @@ void EditorView::contextMenuEvent(QContextMenuEvent *event) {
 }
 
 void EditorView::keyPressEvent(QKeyEvent *event) {
+	if (event->key() == Qt::Key_Escape && m_wavePosition >= 0) {
+		cancelWaveDrag();
+		event->accept();
+		return;
+	}
 	// Scintilla 的程序化选区更新可能延迟到下一帧，提交前也必须验证位置。
 	if (!preeditPositionIsCurrent())
 		cancelPreeditForEdit();
@@ -7241,6 +7262,17 @@ void EditorView::mousePressEvent(QMouseEvent *event) {
 	if (snippetActive())
 		endSnippet();
 	hideCompletion();
+	cancelWaveDrag();
+	// X11 上 Scintilla 在按下中键时立即粘贴，必须先区分单击和拖动。
+	if (event->button() == Qt::MiddleButton && event->modifiers() == Qt::NoModifier
+		&& lang::isHdl(m_languageKey)) {
+		m_wavePress = event->pos();
+		m_wavePosition = positionFromPoint(m_wavePress, true);
+		if (m_wavePosition >= 0) {
+			event->accept();
+			return;
+		}
+	}
 	if (m_writeProtected && event->button() == Qt::MiddleButton && !ensureWritable()) {
 		event->accept();
 		return;
@@ -7265,6 +7297,27 @@ void EditorView::mousePressEvent(QMouseEvent *event) {
 }
 
 void EditorView::mouseReleaseEvent(QMouseEvent *event) {
+	if (event->button() == Qt::MiddleButton && m_wavePosition >= 0) {
+		const int pos = m_wavePosition;
+		const bool dragged = m_waveDragging
+			|| (event->pos() - m_wavePress).manhattanLength() >= QApplication::startDragDistance();
+		cancelWaveDrag();
+		event->accept();
+		if (dragged) {
+			int start = -1;
+			bool macro = false;
+			const QString symbol = symbolAt(pos, &start, &macro);
+			if (isSignalToken(pos) && !macro && !symbol.isEmpty() && !isHdlKeyword(symbol.toUtf8())
+				&& pos < start + symbol.toUtf8().size())
+				emit waveSignalDropped(symbol, lineAtPosition(pos), viewport()->mapToGlobal(event->pos()));
+		} else if (QApplication::clipboard()->supportsSelection() && (!m_writeProtected || ensureWritable())) {
+			QMouseEvent press(QEvent::MouseButtonPress, m_wavePress, viewport()->mapToGlobal(m_wavePress),
+				Qt::MiddleButton, Qt::MiddleButton, Qt::NoModifier);
+			ScintillaEditBase::mousePressEvent(&press);
+			ScintillaEditBase::mouseReleaseEvent(event);
+		}
+		return;
+	}
 	ScintillaEditBase::mouseReleaseEvent(event);
 	if (m_dumpStyled && event->button() == Qt::LeftButton && m_dumpPressPending
 		&& (event->pos() - m_dumpPressPos).manhattanLength() <= 4) {
@@ -7336,6 +7389,7 @@ void EditorView::focusInEvent(QFocusEvent *event) {
 }
 
 void EditorView::focusOutEvent(QFocusEvent *event) {
+	cancelWaveDrag();
 	clearHover();
 	// 规则：失去焦点时取消预编辑，不写入文件。
 	if (m_input && m_input->isTarget(this) && m_input->isPreeditActive())

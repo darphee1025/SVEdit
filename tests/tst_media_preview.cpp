@@ -1,5 +1,6 @@
 #include "../standalone/svwave/WaveView.h"
 #include <QListWidget>
+#include <Scintilla.h>
 #include <QDockWidget>
 #include <QToolButton>
 #include "log/RunLog.h"
@@ -201,6 +202,51 @@ private slots:
 			QVERIFY(reader->isReadOnly());
 		}
 	}
+	void middleDragToWave() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		if (!QFileInfo::exists(QCoreApplication::applicationDirPath()+"/svwave-reader"))
+			QSKIP("svwave-reader unavailable");
+		const auto source = dir.filePath("top.sv");
+		const auto path = dir.filePath("top.vcd");
+		QVERIFY(writeFile(source, "module top; wire clk; // clk\nendmodule\n"));
+		QVERIFY(writeFile(path, "$timescale 1ns $end\n$scope module tb $end\n"
+			"$var wire 1 ! clk $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n#5\n1!\n"));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.resize(1000, 740);
+		w.show();
+		QVERIFY(w.openPath(source));
+		auto *code = w.currentEditor();
+		QVERIFY(w.openPath(path));
+		auto *wave = w.currentEditor()->findChild<svwave::WaveView *>();
+		QVERIFY(wave);
+		QTRY_VERIFY(wave->ready() && wave->isVisible() && code->isVisible());
+		QVERIFY(w.openPath(source));
+		const auto original = code->documentText();
+		code->send(SCI_COLOURISE, 0, -1);
+		code->send(SCI_SETSEL, 0, 6);
+		auto *view = code->viewport();
+		auto drop = view->mapFromGlobal(wave->mapToGlobal(wave->rect().center()));
+		auto drag = [&](int pos, QPoint dest) {
+			const auto scale = qMax(1.0, view->property("ScintillaScale").toDouble());
+			QPoint from(qRound((code->send(SCI_POINTXFROMPOSITION, 0, pos)+1)/scale),
+				qRound((code->send(SCI_POINTYFROMPOSITION, 0, pos)+3)/scale));
+			QTest::mousePress(view, Qt::MiddleButton, Qt::NoModifier, from);
+			QMouseEvent move(QEvent::MouseMove, dest, view->mapToGlobal(dest),
+				Qt::NoButton, Qt::MiddleButton, Qt::NoModifier);
+			QApplication::sendEvent(view, &move);
+			QTest::mouseRelease(view, Qt::MiddleButton, Qt::NoModifier, dest);
+		};
+		drag(original.lastIndexOf("clk")+1, drop);
+		drag(original.indexOf("clk")+1, view->rect().center());
+		QVERIFY(wave->selectedNames().isEmpty());
+		drag(original.indexOf("clk")+1, drop);
+		QTRY_COMPARE(wave->selectedNames(), QStringList{"tb.clk"});
+		QCOMPARE(code->documentText(), original);
+		QCOMPARE(code->selectedText(), QStringLiteral("module"));
+	}
+
 	void waveLayoutRoundTrip() {
 		QTemporaryDir dir;
 		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());

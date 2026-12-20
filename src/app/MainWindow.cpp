@@ -3120,6 +3120,18 @@ void MainWindow::wireEditor(EditorView *editor, DocumentService *document) {
 		});
 	editor->setDoubleClickDrive(m_actDoubleClickDrive->isChecked());
 	connect(m_actDoubleClickDrive, &QAction::toggled, editor, &EditorView::setDoubleClickDrive);
+	connect(editor, &EditorView::waveSignalDropped, this,
+		[this, editor](const QString &symbol, int line, const QPoint &point) {
+			// 直接使用落点所在波形，避免已有选区或另一个活动波形影响目标。
+			auto *hit = QApplication::widgetAt(point);
+			for (const auto &tab : m_tabList) {
+				auto *wave = tab.editor->findChild<svwave::WaveView *>();
+				if (wave && hit && (wave == hit || wave->isAncestorOf(hit))) {
+					wave->addSymbol(symbol, editor->filePath(), line);
+					return;
+				}
+			}
+		});
 	connect(editor, &EditorView::signalDoubleClicked, this,
 		[this, editor](const QString &symbol, int position, bool load) {
 			if (editor != currentEditor())

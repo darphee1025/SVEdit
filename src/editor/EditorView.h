@@ -332,6 +332,7 @@ signals:
 	/// 右键“跳转到定义”：symbol 为标识符，position 为其起始字节位置。
 	void symbolDefinitionRequested(const QString &symbol, int position, bool macro);
 	/// 右键“跳转到赋值”：跳到光标处信号被赋值的位置（跨模块时在边界停一次）。
+	void waveSignalDropped(const QString &symbol, int line, const QPoint &globalPos);
 	void signalDoubleClicked(const QString &symbol, int position, bool load);
 	void signalAssignmentRequested(const QString &symbol, int position);
 	/// 右键“向上一级”：端口回父模块连接，内部信号回父模块例化行。
@@ -664,6 +665,10 @@ private:
 	bool m_doubleClickDrive = false;
 	int m_drivePosition = -1;
 	QPoint m_drivePoint;
+	QPoint m_wavePress;
+	int m_wavePosition = -1;
+	bool m_waveDragging = false;
+	void cancelWaveDrag();
 	bool m_driveLoad = false;
 	int m_blockSelectStart = -1;
 	int m_blockSelectEnd = -1;
