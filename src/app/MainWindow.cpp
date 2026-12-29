@@ -1,3 +1,5 @@
+#include <QTreeWidget>
+#include "app/SheetView.h"
 #include "Diagram.h"
 #include "app/MarkdownEditor.h"
 #include "app/MediaPreview.h"
@@ -1198,7 +1200,7 @@ void MainWindow::createActions() {
 	m_actGvimMode->setIconText(QStringLiteral("GV模式"));
 	m_actGvimMode->setCheckable(true);
 	m_actGvimMode->setToolTip(QStringLiteral(
-		"当前编辑器进入 gvim 模式：Normal/Insert/Command-line；ESC 返回 Normal，再点按钮退出"));
+		"GV 模式：v 选字符，V 选行，Ctrl+V 选块，i 插入，Esc 返回 Normal"));
 	connect(m_actGvimMode, &QAction::toggled, this, [this](bool enabled) {
 		EditorView *editor = currentEditor();
 		if (!editor) {
@@ -11022,6 +11024,25 @@ void MainWindow::handleGvimFileCommand(EditorView *editor, const QString &comman
 	auto finish = [editor](const QString &message) {
 		editor->gvimSetMessage(message);
 	};
+	if (command == "sp" || command == "split" || command == "vsp" || command == "vsplit") {
+		const bool vertical = command.startsWith('v');
+		if (m_secondaryTabs)
+			m_editorSplit->setOrientation(vertical ? Qt::Horizontal : Qt::Vertical);
+		else if (m_tabs->count() > 1 && activeTabs() == m_tabs)
+			splitTab(currentTab(), vertical ? Qt::RightEdge : Qt::BottomEdge);
+		else
+			finish(QStringLiteral("分栏需要主窗口至少两个标签页"));
+		return;
+	}
+	if (command == "only") {
+		for (auto &tab : m_tabList) {
+			if (m_secondaryTabs && tab.group == m_secondaryTabs)
+				moveTabToGroup(&tab, m_tabs);
+		}
+		m_tabs->setCurrentWidget(editor);
+		editor->setFocus();
+		return;
+	}
 	if (command == QLatin1String("gvoff")) {
 		editor->setGvimEnabled(false);
 		updateGvimUi();
@@ -11752,12 +11773,7 @@ QVector<ShortcutEntry> MainWindow::shortcutSpecs() {
 }
 
 void MainWindow::applyUiFont() {
-	QFont font = m_systemUiFont;
-	if (m_settings.uiPointSize > 0)
-		font.setPointSize(m_settings.uiPointSize);
-	const QStringList families = fontFallbackFamilies(m_settings.fontFamily);
-	if (!families.isEmpty())
-		font.setFamilies(families);
+	const auto font = uiFontForSettings(m_systemUiFont, m_settings);
 	QApplication::setFont(font);
 	// 平台样式可能为后创建的弹出控件单独指定字号。
 	for (const char *type : {"QMenu", "QComboBox", "QComboBoxListView"})
@@ -11774,6 +11790,7 @@ void MainWindow::applyUiFont() {
 
 void MainWindow::applyPanelFonts() {
 	QFont font = QApplication::font();
+	font = areaFont(font, m_settings.fonts.value("panel"));
 	font.setPointSizeF(m_settings.panelPointSize);
 	const QVector<QWidget *> panels{
 		m_fileTree, m_hierarchy, m_uvmPanel, m_outline, m_tasksPanel,
@@ -11790,7 +11807,11 @@ void MainWindow::applySettingsToEditor(EditorView *editor) {
 	editor->setSharedAnalysisEnabled(m_settings.sharedAnalysisCache);
 	editor->setTheme(themeById(m_settings.theme).editor);
 	editor->setCandidateTheme(candidateThemeById(m_settings.candidateTheme).colors);
-	editor->setFontFamily(m_settings.fontFamily);
+	const auto families = codeFont(m_settings).families();
+	if (m_settings.fonts.value("code").empty())
+		editor->setFontFamily(m_settings.fontFamily);
+	else
+		editor->setFontFamily(families.value(0), families.mid(1));
 	editor->setPointSize(m_settings.pointSize);
 	editor->setLineSpacingFactor(m_settings.lineSpacing);
 	editor->setUseTabs(m_settings.useTabs
@@ -11855,6 +11876,9 @@ void MainWindow::applyDumpColumnBase(int base) {
 
 void MainWindow::applySettings(const AppSettings &settings) {
 	const QString previousTheme = m_settings.theme;
+	const bool fontsChanged = settings.fonts != m_settings.fonts || settings.fontFamily != m_settings.fontFamily
+		|| settings.pointSize != m_settings.pointSize || settings.uiPointSize != m_settings.uiPointSize;
+	setDiagramFontChoice(settings.fonts.value("diagram"));
 	const bool conditionalChanged = m_settings.conditionalCompilation
 		!= settings.conditionalCompilation;
 	const bool fileListConditionsChanged = m_settings.fileListConditionals
@@ -11999,6 +12023,28 @@ void MainWindow::applySettings(const AppSettings &settings) {
 		widget->setPalette(palette);
 	applyUiFont();
 	applyPanelFonts();
+	const auto output = areaFont(QApplication::font(), m_settings.fonts.value("output"));
+	if (m_logPanel) {
+		if (auto *text = m_logPanel->findChild<QPlainTextEdit *>("logText"))
+			text->setFont(output);
+	}
+	if (m_issuesPanel) {
+		if (auto *tree = m_issuesPanel->findChild<QTreeWidget *>("issueTree"))
+			tree->setFont(output);
+	}
+	for (const auto &tab : m_tabList) {
+		if (tab.editor) {
+			if (auto *sheet = tab.editor->findChild<SheetView *>())
+				sheet->applyFonts(m_settings);
+		}
+	}
+	if (m_markdownEditor)
+		m_markdownEditor->setFonts(m_settings);
+	if (fontsChanged) {
+		for (const auto &diagram : m_moduleDiagrams)
+			if (diagram)
+				diagram->refreshFonts();
+	}
 	compactToolBarButtons();
 	const QPalette navigation = navigationPalette(uiTheme, palette);
 	if (m_toolBar) {
@@ -12034,7 +12080,7 @@ void MainWindow::applySettings(const AppSettings &settings) {
 	if (m_terminalPanel) {
 		m_terminalPanel->setShellOverride(m_settings.terminalShell);
 		m_terminalPanel->setBackend(m_settings.terminalBackend);
-		m_terminalPanel->setTerminalFontFamily(m_settings.terminalFontFamily);
+		m_terminalPanel->setTerminalFontFamily(m_settings.terminalFontFamily, m_settings.fonts.value("terminal").chinese);
 		m_terminalPanel->setTerminalFontSize(m_settings.terminalFontSize);
 		m_terminalPanel->setTabsMode(m_settings.terminalTabsMode);
 		m_terminalPanel->applyTheme();
@@ -12056,7 +12102,7 @@ void MainWindow::applySettings(const AppSettings &settings) {
 		// （On）状态在部分样式下会改用 HighlightedText，米色主题会整段文字消失。
 		lintButton->setTextColor(navigation.color(QPalette::ButtonText));
 	}
-	if (previousTheme != m_settings.theme) {
+	if (previousTheme != m_settings.theme || fontsChanged) {
 		if (m_markdownEditor)
 			m_markdownEditor->refresh(m_settings.theme);
 		// 状态行/状态标签的颜色来自档位色，主题变了要重发一次。
@@ -13376,7 +13422,7 @@ void MainWindow::createIssuesPanel() {
 		if (m_terminalPanel) {
 			m_terminalPanel->setShellOverride(m_settings.terminalShell);
 			m_terminalPanel->setBackend(m_settings.terminalBackend);
-			m_terminalPanel->setTerminalFontFamily(m_settings.terminalFontFamily);
+			m_terminalPanel->setTerminalFontFamily(m_settings.terminalFontFamily, m_settings.fonts.value("terminal").chinese);
 			m_terminalPanel->setTerminalFontSize(m_settings.terminalFontSize);
 			m_terminalPanel->setTabsMode(m_settings.terminalTabsMode);
 			}
@@ -16430,6 +16476,8 @@ void MainWindow::syncMediaPreview(EditorView *editor, const QByteArray &raw) {
 	}
 	if (!view) {
 		view = new MediaPreview(editor);
+		if (auto *sheet = view->findChild<SheetView *>())
+			sheet->applyFonts(m_settings);
 		view->setProperty("previewType", ext);
 		if (auto *sim = view->findChild<svwave::WaveView *>()) {
 			m_waveTarget = editor;
@@ -16518,6 +16566,7 @@ void MainWindow::syncMarkdownEditor() {
 	}
 	if (editor) {
 		m_markdownEditor = new MarkdownEditor(editor, m_markdownAction);
+		m_markdownEditor->setFonts(m_settings);
 		connect(m_markdownEditor, &MarkdownEditor::openDocument, this,
 			[this](const QString &path, const QString &fragment) {
 				if (openPath(path) && !fragment.isEmpty() && m_markdownEditor) {

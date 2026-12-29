@@ -1,16 +1,16 @@
+#include "resources/FontPolicy.h"
+#include "settings/AppSettings.h"
 #include "terminal/GhosttyTerminalView.h"
 
 #include "terminal/GhosttyTerminalEngine.h"
 #include "terminal/TerminalTheme.h"
 #include "terminal/TerminalSpawn.h"
-#include "resources/BundledFont.h"
 
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QFileInfo>
-#include <QFontDatabase>
 #include <QFontMetrics>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
@@ -188,15 +188,7 @@ GhosttyTerminalView::~GhosttyTerminalView()
 
 void GhosttyTerminalView::updateCellMetrics()
 {
-	m_font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-	QString family = m_fontFamilyOverride;
-	if (family == QLatin1String("svedit-bundled-mono")) {
-		const QString bundled = BundledFont::install().chosenFamily;
-		if (!bundled.isEmpty())
-			family = bundled;
-	}
-	if (!family.isEmpty())
-		m_font.setFamily(family);
+	m_font = areaFont(terminalFont(m_fontFamilyOverride), FontChoice{{}, m_chineseFamily, 0});
 	const int base = m_font.pointSize() > 0 ? m_font.pointSize() : 10;
 	m_font.setPointSize(m_fontPointOverride > 0 ? m_fontPointOverride
 		: qMax(8, base - 1));
@@ -220,8 +212,9 @@ void GhosttyTerminalView::setTerminalFontSize(int pointSize)
 	update();
 }
 
-void GhosttyTerminalView::setTerminalFontFamily(const QString &family)
+void GhosttyTerminalView::setTerminalFontFamily(const QString &family, const QString &chinese)
 {
+	m_chineseFamily = chinese;
 	m_fontFamilyOverride = family.trimmed();
 	updateCellMetrics();
 	syncGridToSize(m_masterFd >= 0);

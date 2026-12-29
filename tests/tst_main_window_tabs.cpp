@@ -6974,6 +6974,37 @@ private slots:
 		QVERIFY(w.openPath(dir.filePath("top.sv")));
 		QVERIFY(!w.currentEditor()->gvimEnabled());
 	}
+	void gvimSplitAndBlockShortcut() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.filePath("state").toUtf8());
+		MainWindow window;
+		window.setRestoreOnStartup(false);
+		window.show();
+		for (auto name : {"left.sv", "right.sv"}) {
+			QFile file(dir.filePath(name));
+			QVERIFY(file.open(QIODevice::WriteOnly));
+			file.write("wire a;\nwire b;\n");
+			file.close();
+			QVERIFY(window.openPath(file.fileName()));
+		}
+		auto *editor = window.currentEditor();
+		editor->setFocus();
+		QTRY_COMPARE(QApplication::focusWidget(), editor);
+		QTest::keyClick(editor, Qt::Key_V, Qt::ControlModifier);
+		QCOMPARE(editor->gvimMode(), EditorView::GvimMode::VisualBlock);
+		QTest::keyClicks(editor, "jI//");
+		QTest::keyClick(editor, Qt::Key_Escape);
+		QCOMPARE(editor->documentText(), QStringLiteral("//wire a;\n//wire b;\n"));
+		QTest::keyClicks(editor, ":vsp");
+		QTest::keyClick(editor, Qt::Key_Return);
+		QCOMPARE(window.editorGroupCount(), 2);
+		QTest::keyClicks(editor, ":only");
+		QTest::keyClick(editor, Qt::Key_Return);
+		QCOMPARE(window.editorGroupCount(), 1);
+		QCOMPARE(window.currentEditor(), editor);
+		QCOMPARE(editor->documentText(), QStringLiteral("//wire a;\n//wire b;\n"));
+	}
+
 	void gvimModeTogglesEditorAndShowsStatusBar() {
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());

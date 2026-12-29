@@ -1,6 +1,9 @@
 // 设置持久化验收（R16）：往返一致、越界回落、损坏文件降级、快捷键冲突检测。
 #include "app/SettingsDialog.h"
 #include "app/Theme.h"
+#include "resources/BundledFont.h"
+#include "resources/FontPolicy.h"
+#include <QTextLayout>
 #include "hdl/HdlTemplates.h"
 #include "settings/AppSettings.h"
 #include "input/TextInputEdit.h"
@@ -51,6 +54,9 @@ private slots:
 
 		AppSettings settings;
 		settings.fontFamily = QStringLiteral("DejaVu Sans Mono");
+		settings.fonts["markdown"] = {"Times New Roman", "Songti SC", 15};
+		settings.fonts["terminal"] = {{}, "SimSun", 0};
+		settings.useWorkbookFonts = true;
 		settings.workspaceRoot = QStringLiteral("/work/sv");
 		settings.projectFile = QStringLiteral("/work/sv/.svedit-project");
 		settings.fileTreeHistoryLimit = 87;
@@ -753,6 +759,74 @@ private slots:
 		QCOMPARE(edited.externalTerminal, QStringLiteral("/new/terminal"));
 		QCOMPARE(edited.p4Program, QStringLiteral("/new/p4"));
 		QVERIFY(edited.fallbackToTerminalVim);
+	}
+
+	void independentFontRowsAndPresets() {
+		AppSettings old;
+		old.pointSize = 17;
+		old.fontFamily = "Ubuntu Mono";
+		SettingsDialog dialog(old, {});
+		auto combo = [&dialog](const QString &name) { return dialog.findChild<QComboBox *>(name); };
+		for (const QString key : {"code","ui","panel","markdown","heading","mdCode",
+				"sheet","output","terminal","diagram"}) {
+			auto *zh = combo(key + "ChineseFont");
+			auto *en = combo(key + "LatinFont");
+			QVERIFY(zh && en && zh->isEditable() && en->isEditable());
+			QVERIFY(zh->findData(BundledFont::install().chosenFamily) >= 0);
+			QVERIFY2(en->findData("Ubuntu Mono") >= 0, qPrintable(key));
+			QVERIFY(dialog.findChild<QSpinBox *>(key + "FontSize"));
+		}
+		QVERIFY(QMetaObject::invokeMethod(&dialog, "accept", Qt::DirectConnection));
+		QVERIFY(dialog.settings().fonts.isEmpty());
+		QCOMPARE(dialog.settings().pointSize, 17);
+		QCOMPARE(dialog.settings().fontFamily, old.fontFamily);
+		QVERIFY(!dialog.settings().useWorkbookFonts);
+		auto *preset = combo("fontPresets");
+		QVERIFY(preset);
+		QVERIFY(QMetaObject::invokeMethod(preset, "activated", Q_ARG(int, 1)));
+		QVERIFY(!combo("markdownChineseFont")->currentData().toString().isEmpty());
+		QVERIFY(!combo("markdownLatinFont")->currentData().toString().isEmpty());
+		QCOMPARE(combo("codeLatinFont")->currentIndex(), 0);
+		dialog.findChild<QPushButton *>("headingFontReset")->click();
+		dialog.findChild<QSpinBox *>("sheetFontSize")->setValue(19);
+		dialog.findChild<QCheckBox *>("useWorkbookFonts")->setChecked(true);
+		QVERIFY(QMetaObject::invokeMethod(&dialog, "accept", Qt::DirectConnection));
+		const auto updated = dialog.settings();
+		QVERIFY(updated.fonts.contains("markdown"));
+		QVERIFY(!updated.fonts.contains("heading"));
+		QCOMPARE(updated.fonts.value("sheet").size, 19);
+		QVERIFY(updated.useWorkbookFonts);
+		QCOMPARE(updated.pointSize, 17);
+		QCOMPARE(updated.terminalFontFamily, old.terminalFontFamily);
+	}
+
+	void mixedScriptGlyphsAndMissingFonts() {
+		const auto bundled = BundledFont::install().chosenFamily;
+		const auto base = codeFont({});
+		QCOMPARE(base.families().first(), bundled);
+		QCOMPARE(areaFont(base, {"Missing-font-987", "Missing-font-123", 0}).families(), base.families());
+		const auto mixed = areaFont(base, {"Ubuntu Mono", bundled, 16});
+		QCOMPARE(mixed.pointSize(), 16);
+		auto runs = [](const QFont &font) {
+			QTextLayout layout(QStringLiteral("RTL123中文"), font);
+			layout.beginLayout();
+			layout.createLine();
+			layout.endLayout();
+			QStringList result;
+			for (const auto &run : layout.glyphRuns())
+				// Qt5 basic 字体引擎可能把整个回退序列放在第一个字形组的名字里。
+				result << run.rawFont().familyName().section(',', 0, 0);
+			return result;
+		};
+		const auto families = runs(mixed);
+		QVERIFY2(families.contains("Ubuntu Mono"), qPrintable(families.join(", ")));
+		QVERIFY2(families.contains(bundled), qPrintable(families.join(", ")));
+		if (!availableFamily("Songti SC").isEmpty() && !availableFamily("Times New Roman").isEmpty()) {
+			const auto custom = runs(areaFont(base, {"Times New Roman", "Songti SC", 14}));
+			QVERIFY(custom.contains("Times New Roman") && custom.contains("Songti SC"));
+			const auto chineseOnly = runs(areaFont(base, {{}, "Songti SC", 0}));
+			QVERIFY(chineseOnly.contains("SVEdit Latin Mono") && chineseOnly.contains("Songti SC"));
+		}
 	}
 
 	void dialogIsCompactResizableAndListsBundledFonts() {

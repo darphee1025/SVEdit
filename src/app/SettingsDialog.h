@@ -30,6 +30,7 @@ class QToolButton;
 namespace svedit {
 
 class TextInputController;
+class FontSettingsPage;
 
 struct ShortcutEntry {
 	QString id;
@@ -96,15 +97,11 @@ private:
 	AppSettings m_settings;
 	QVector<ShortcutEntry> m_shortcuts;
 
-	QComboBox *m_fontCombo = nullptr;
-	QSpinBox *m_pointSize = nullptr;
-	QSpinBox *m_uiPointSize = nullptr;
-	QSpinBox *m_panelPointSize = nullptr;
+	FontSettingsPage *m_fonts = nullptr;
 	QSpinBox *m_signalCycleTimeout = nullptr;
 	QSpinBox *m_fileTreeHistoryLimit = nullptr;
 	QSpinBox *m_notificationMaxCount = nullptr;
 	QSpinBox *m_notificationMaxAgeDays = nullptr;
-	QDoubleSpinBox *m_lineSpacing = nullptr;
 	QCheckBox *m_autoCheckUpdates = nullptr;
 	QComboBox *m_theme = nullptr;
 	QComboBox *m_detachedClose = nullptr;

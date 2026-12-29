@@ -1,3 +1,4 @@
+#include "resources/FontPolicy.h"
 #include "diagram/StateGraphView.h"
 
 #include <QApplication>
@@ -75,8 +76,9 @@ CanvasColors colorsFor(const QString &themeId)
 QFont uiFont(int pixelSize, bool bold = false)
 {
 	// 用应用统一字体：Qt5/CentOS 目标机上没有 Noto Sans CJK 时由启动入口的捆绑/系统字体兜底。
-	QFont font = QApplication::font();
-	font.setPixelSize(pixelSize);
+	QFont font = diagramFont(QApplication::font());
+	font.setPixelSize(qMax(1, qRound(pixelSize * font.pointSizeF()
+		/ qMax(1.0, QApplication::font().pointSizeF()))));
 	font.setBold(bold);
 	return font;
 }

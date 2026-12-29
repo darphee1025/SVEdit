@@ -1,3 +1,4 @@
+#include "resources/FontPolicy.h"
 #include "Diagram.h"
 #include "app/MarkdownEditor.h"
 #include "app/Theme.h"
@@ -312,6 +313,63 @@ void MarkdownEditor::editFormula(int index) {
 	refresh(m_theme);
 }
 
+void MarkdownEditor::setFonts(const AppSettings &settings) {
+	const auto body = settings.fonts.value("markdown");
+	const auto heading = settings.fonts.value("heading");
+	const auto code = settings.fonts.value("mdCode");
+	m_overrideBody = !body.empty();
+	m_overrideHeading = !heading.empty();
+	m_explicitHeadingSize = heading.size > 0;
+	m_overrideCode = !code.empty();
+	m_bodyFont = areaFont(QApplication::font(), body);
+	m_headingFont = areaFont(m_bodyFont, heading);
+	m_codeFont = areaFont(codeFont(settings), code);
+	m_reader->setFont(m_bodyFont);
+}
+
+void MarkdownEditor::applyDocumentFonts() {
+	if (!m_overrideBody && !m_overrideCode && !m_overrideHeading)
+		return;
+	// 只改字符格式，不替换文本或图片。先收集范围，避免格式合并使迭代器失效。
+	auto *doc = m_reader->document();
+	struct Span { int start, end; QTextCharFormat style; };
+	QVector<Span> spans;
+	for (auto block = doc->begin(); block.isValid(); block = block.next()) {
+		const auto format = block.blockFormat();
+		const bool heading = format.headingLevel() > 0;
+		const bool fenced = format.hasProperty(QTextFormat::BlockCodeLanguage)
+			|| format.hasProperty(QTextFormat::BlockCodeFence);
+		for (auto it = block.begin(); !it.atEnd(); ++it) {
+			const auto fragment = it.fragment();
+			auto style = fragment.charFormat();
+			if (style.isImageFormat())
+				continue;
+			// Qt5 的 Markdown 导入器给行内代码写完整字体属性，系统等宽字体
+			// 有时不设置 FixedPitch。普通文本及强调只写各自的局部属性。
+			const bool code = fenced || style.fontFixedPitch()
+				|| (style.hasProperty(QTextFormat::FontFamilies)
+					&& style.hasProperty(QTextFormat::FontStyleHint));
+			if (code ? !m_overrideCode : !(m_overrideBody || (heading && m_overrideHeading)))
+				continue;
+			const auto font = code ? m_codeFont : heading ? m_headingFont : m_bodyFont;
+			style.setFontFamilies(font.families());
+			if (heading && !code && m_explicitHeadingSize)
+				style.clearProperty(QTextFormat::FontSizeAdjustment);
+			if (font.pointSizeF() > 0)
+				style.setFontPointSize(font.pointSizeF());
+			spans.append(Span{fragment.position(), fragment.position() + fragment.length(), style});
+		}
+	}
+	QTextCursor cursor(doc);
+	cursor.beginEditBlock();
+	for (const auto &span : spans) {
+		cursor.setPosition(span.start);
+		cursor.setPosition(span.end, QTextCursor::KeepAnchor);
+		cursor.setCharFormat(span.style);
+	}
+	cursor.endEditBlock();
+}
+
 void MarkdownEditor::refresh(const QString &theme) {
 	QScopedValueRollback<bool> guard(m_busy, true);
 	m_refresh->stop();
@@ -469,6 +527,7 @@ void MarkdownEditor::refresh(const QString &theme) {
 			cursor.mergeCharFormat(fragment.charFormat());
 		}
 	}
+	applyDocumentFonts();
 	m_outline->expandAll();
 	for (int i : collapsed)
 		if (i < m_items.size())

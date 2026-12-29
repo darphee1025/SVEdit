@@ -655,13 +655,16 @@ QVariant ScintillaEditBase::inputMethodQuery(Qt::InputMethodQuery query) const
 
 		case Qt::ImFont:
 		{
-			char fontName[64];
 			const sptr_t style = send(SCI_GETSTYLEAT, pos);
-			const int len = static_cast<int>(sends(SCI_STYLEGETFONT, style, fontName));
+			const int len = static_cast<int>(send(SCI_STYLEGETFONT, style));
+			QByteArray fontName(len + 1, 0);
+			sends(SCI_STYLEGETFONT, style, fontName.data());
 			const int size = static_cast<int>(send(SCI_STYLEGETSIZE, style));
 			const bool italic = send(SCI_STYLEGETITALIC, style);
 			const int weight = send(SCI_STYLEGETBOLD, style) ? QFont::Bold : -1;
-			return QFont(QString::fromUtf8(fontName, len), size, weight, italic);
+			QFont font(QString(), size, weight, italic);
+			font.setFamilies(QString::fromUtf8(fontName.constData(), len).split(QChar(0x1f)));
+			return font;
 		}
 
 		case Qt::ImCursorPosition:

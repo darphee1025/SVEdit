@@ -735,7 +735,7 @@ void EditorView::configureBase() {
 	// 只把真正的文本增删当作“内容变化”。指示器着色也会产生 Update::Content，
 	// 若从 updateUi 派生，端口高亮会反过来触发自身形成循环，饿死大纲防抖计时器。
 	connect(this, &ScintillaEditBase::modified, this,
-		[this](Scintilla::ModificationFlags type, Scintilla::Position, Scintilla::Position,
+		[this](Scintilla::ModificationFlags type, Scintilla::Position pos, Scintilla::Position len,
 			Scintilla::Position, const QByteArray &, Scintilla::Position,
 			Scintilla::FoldLevel, Scintilla::FoldLevel) {
 			const auto flags = type
@@ -748,6 +748,7 @@ void EditorView::configureBase() {
 					| Scintilla::ModificationFlags::BeforeDelete);
 			if (before != Scintilla::ModificationFlags::None)
 				return;
+			gvAdjustPositions(int(pos), int(len), flags == Scintilla::ModificationFlags::InsertText);
 			emit textModified();
 		});
 	// 片段联动：同一名字的多处占位符由多选区同步输入，这里只负责平移后续停靠点。
@@ -1408,7 +1409,10 @@ bool EditorView::selectBeginEndBlockAt(int position) {
 
 void EditorView::applyFontToStyles() {
 	const QString family = resolvedFontFamily();
-	const QByteArray familyUtf8 = family.toUtf8();
+	QStringList families{family};
+	families.append(m_fontFallback);
+	families.removeDuplicates();
+	const QByteArray familyUtf8 = families.join(QChar(0x1f)).toUtf8();
 
 	sends(SCI_STYLESETFONT, STYLE_DEFAULT, familyUtf8.constData());
 	send(SCI_STYLESETSIZE, STYLE_DEFAULT, m_pointSize);
@@ -2216,7 +2220,8 @@ QString EditorView::applyBundledFont() {
 	return m_resolvedFamily;
 }
 
-void EditorView::setFontFamily(const QString &family) {
+void EditorView::setFontFamily(const QString &family, const QStringList &fallback) {
+	m_fontFallback = fallback;
 	m_fontFamily = family.trimmed();
 	// 启动时恢复的系统字体在 Qt5/basic font DB 下可能还没注册，先触发目录回退扫描。
 	if (!m_fontFamily.isEmpty())
@@ -2271,7 +2276,7 @@ void EditorView::setShowIndentGuides(bool enabled) {
 }
 
 void EditorView::setPointSize(int points) {
-	m_pointSize = std::clamp(points, 8, 36);
+	m_pointSize = std::clamp(points, 6, 48);
 	m_resolvedFamily = resolveFamily(m_fontFamily);
 	applyFontToStyles();
 	updateMinimapViewport();
@@ -2311,6 +2316,10 @@ void EditorView::setIndentWidth(int width) {
 }
 
 void EditorView::setDocumentText(const QString &text) {
+	if (m_gvimEnabled)
+		gvCancel();
+	m_gv.marks.clear();
+	m_gv.rangeFirst = m_gv.rangeLast = -1;
 	m_pinnedSignals.clear();
 	endSnippet();
 	// 整体换文本会清掉 Scintilla 的 marker；不能让下面按旧缓存判断“无需重画”。
@@ -3988,7 +3997,7 @@ void EditorView::applyColumnSelectionMode() {
 		send(SCI_SETSELECTIONMODE, SC_SEL_RECTANGLE, 0);
 }
 
-// ---- GV模式：Normal / Insert / Command-line ---------------------------------
+// ---- GV模式：Normal / Visual / Insert / Command-line ---------------------------------
 
 namespace {
 
@@ -4027,8 +4036,7 @@ int replaceInLine(const QRegularExpression &re, QString *text,
 	auto it = re.globalMatch(*text);
 	while (it.hasNext()) {
 		const QRegularExpressionMatch match = it.next();
-		if (match.capturedLength() <= 0)
-			continue;
+		// globalMatch 自行推进零宽匹配，允许在 ^ 和 $ 处批量插入。
 		matches.append(match);
 		if (!global)
 			break;
@@ -4068,14 +4076,18 @@ void EditorView::setGvimMode(GvimMode mode) {
 }
 
 void EditorView::updateGvimCaret() {
-	// 普通模式用块光标（gvim 的反色块），插入/命令行/关闭 GV 时回到插入竖线。
-	const bool block = m_gvimEnabled && m_gvimMode == GvimMode::Normal;
+	// 普通和可视模式用块光标（gvim 的反色块），插入/命令行/关闭 GV 时回到插入竖线。
+	const bool block = m_gvimEnabled && (m_gvimMode == GvimMode::Normal || gvVisual());
 	send(SCI_SETCARETSTYLE, block ? CARETSTYLE_BLOCK : CARETSTYLE_LINE);
 }
 
 void EditorView::setGvimEnabled(bool enabled) {
 	if (m_gvimEnabled == enabled)
 		return;
+	if (!enabled) {
+		gvCancel();
+		m_gv.recording = QChar();
+	}
 	m_gvimEnabled = enabled;
 	setGvimMode(GvimMode::Normal);
 	m_gvimPending.clear();
@@ -4098,6 +4110,9 @@ void EditorView::setGvimEnabled(bool enabled) {
 
 QString EditorView::gvimModeLabel() const {
 	switch (m_gvimMode) {
+	case GvimMode::Visual: return QStringLiteral("-- VISUAL --");
+	case GvimMode::VisualLine: return QStringLiteral("-- VISUAL LINE --");
+	case GvimMode::VisualBlock: return QStringLiteral("-- VISUAL BLOCK --");
 	case GvimMode::Insert:
 		return QStringLiteral("-- INSERT --");
 	case GvimMode::CommandLine:
@@ -4111,14 +4126,21 @@ QString EditorView::gvimModeLabel() const {
 QString EditorView::gvimInfoText() const {
 	QString file = filePath().isEmpty() ? QStringLiteral("[No Name]")
 		: QFileInfo(filePath()).fileName();
-	return QStringLiteral("%1  %2,%3").arg(file).arg(currentLine() + 1)
-		.arg(currentColumn() + 1);
+	const int line = gvVisual() ? lineAtPosition(m_gv.cursor) : currentLine();
+	const int column = gvVisual() ? gvColumn(m_gv.cursor) : currentColumn();
+	return QStringLiteral("%1  %2,%3").arg(file).arg(line + 1).arg(column + 1);
 }
 
 QString EditorView::gvimDetailText() const {
 	if (m_gvimMode == GvimMode::CommandLine)
 		return QString(m_gvimCommandPrefix) + m_gvimCommand;
 	QString detail;
+	if (!m_gv.recording.isNull())
+		detail = QStringLiteral("录制 @%1  ").arg(m_gv.recording);
+	if (!m_gv.reg.isNull())
+		detail += QStringLiteral("\"%1").arg(m_gv.reg);
+	if (!m_gv.op.isNull())
+		detail += m_gv.op;
 	if (!m_gvimCountText.isEmpty())
 		detail += m_gvimCountText;
 	if (!m_gvimPending.isEmpty())
@@ -4141,10 +4163,7 @@ bool EditorView::handleGvimKey(QKeyEvent *event) {
 		return false;
 	if (m_gvimMode == GvimMode::Insert) {
 		if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier) {
-			setGvimMode(GvimMode::Normal);
-			m_gvimMessage.clear();
-			updateGvimInputMethod();
-			emit gvimStateChanged();
+			gvCancel();
 			return true;
 		}
 		return false;
@@ -4152,254 +4171,6 @@ bool EditorView::handleGvimKey(QKeyEvent *event) {
 	if (m_gvimMode == GvimMode::CommandLine)
 		return handleGvimCommandKey(event);
 	return handleGvimNormalKey(event);
-}
-
-bool EditorView::handleGvimNormalKey(QKeyEvent *event) {
-	const int key = event->key();
-	const QString typed = event->text();
-	QChar ch = typed.size() == 1 ? typed.at(0) : QChar();
-	m_gvimMessage.clear();
-
-	if (key == Qt::Key_Escape) {
-		gvimResetPending();
-		m_gvimMessage.clear();
-		emit gvimStateChanged();
-		return true;
-	}
-	// Qt may mark arrow and page keys as keypad keys, even on laptops.
-	const auto mods = event->modifiers() & ~Qt::KeypadModifier;
-	bool control = mods == Qt::ControlModifier;
-#ifdef Q_OS_MACOS
-	// The physical Control key is Meta in Qt on macOS.
-	control = control || mods == Qt::MetaModifier;
-#endif
-	if (mods == Qt::NoModifier) {
-		switch (key) {
-		case Qt::Key_Left: ch = 'h'; break;
-		case Qt::Key_Down: ch = 'j'; break;
-		case Qt::Key_Up: ch = 'k'; break;
-		case Qt::Key_Right: ch = 'l'; break;
-		default: break;
-		}
-	}
-	const bool pageKey = mods == Qt::NoModifier && (key == Qt::Key_PageDown || key == Qt::Key_PageUp);
-	const bool full = pageKey || (control && (key == Qt::Key_F || key == Qt::Key_B));
-	const bool half = control && (key == Qt::Key_D || key == Qt::Key_U);
-	if (full || half) {
-		const int direction = (key == Qt::Key_PageUp || key == Qt::Key_B || key == Qt::Key_U) ? -1 : 1;
-		const int first = static_cast<int>(send(SCI_GETFIRSTVISIBLELINE));
-		const int distance = full ? gvimTakeCount() : (m_gvimCountText.isEmpty()
-			? std::max(1, static_cast<int>(send(SCI_LINESONSCREEN)) / 2) : gvimTakeCount());
-		for (int i = 0; i < distance; ++i) {
-			const auto before = send(SCI_GETCURRENTPOS);
-			if (full)
-				send(direction > 0 ? SCI_PAGEDOWN : SCI_PAGEUP);
-			else
-				send(direction > 0 ? SCI_LINEDOWN : SCI_LINEUP);
-			if (send(SCI_GETCURRENTPOS) == before) break;
-		}
-		if (half) {
-			const auto top = std::max<qint64>(0, first + qint64(direction) * distance);
-			send(SCI_SETFIRSTVISIBLELINE, static_cast<uptr_t>(top));
-			send(SCI_SCROLLCARET);
-		}
-		gvimFinishNormal();
-		return true;
-	}
-	if (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) {
-		if (event->modifiers() == Qt::ControlModifier && key == Qt::Key_R) {
-			send(SCI_REDO);
-			m_gvimMessage = QStringLiteral("重做");
-			gvimFinishNormal();
-			return true;
-		}
-		// Normal/Command 模式下不再把 Ctrl/Alt 组合交给普通编辑快捷键。
-		return true;
-	}
-
-	if (m_gvimPending == QLatin1String("g")) {
-		const int count = gvimTakeCount();
-		if (ch == QLatin1Char('g')) {
-			gotoLine(std::clamp(count - 1, 0, std::max(0, lineCount() - 1)));
-			m_gvimMessage = QStringLiteral("首行");
-		} else if (ch == QLatin1Char('e') || ch == QLatin1Char('E')) {
-			gvimBackwardWord(count, ch == QLatin1Char('E'));
-		} else if (ch == QLatin1Char('_')) {
-			gvimLineLastNonBlank();
-		} else if (ch == QLatin1Char('j')) {
-			gvimMoveScreenLine(1, count);
-		} else if (ch == QLatin1Char('k')) {
-			gvimMoveScreenLine(-1, count);
-		} else {
-			m_gvimMessage = QStringLiteral("未支持 g%1").arg(ch);
-		}
-		gvimFinishNormal();
-		return true;
-	}
-	if (m_gvimPending == QLatin1String("d")) {
-		if (ch == QLatin1Char('d')) {
-			const int count = gvimTakeCount();
-			const int line = currentLine();
-			gvimDeleteLines(line, count, true, true);
-			m_gvimMessage = QStringLiteral("删除 %1 行").arg(count);
-		} else {
-			m_gvimMessage = QStringLiteral("当前仅支持 dd");
-		}
-		m_gvimPending.clear();
-		gvimFinishNormal();
-		return true;
-	}
-	if (m_gvimPending == QLatin1String("y")) {
-		if (ch == QLatin1Char('y')) {
-			const int count = gvimTakeCount();
-			gvimYankLines(currentLine(), count);
-			m_gvimMessage = QStringLiteral("复制 %1 行").arg(count);
-		} else {
-			m_gvimMessage = QStringLiteral("当前仅支持 yy");
-		}
-		m_gvimPending.clear();
-		gvimFinishNormal();
-		return true;
-	}
-
-	if (ch.isDigit()) {
-		if (ch == QLatin1Char('0') && m_gvimCountText.isEmpty()) {
-			gvimSetCaret(gvimLineStart(currentLine()));
-			gvimFinishNormal();
-			return true;
-		}
-		m_gvimCountText += ch;
-		emit gvimStateChanged();
-		return true;
-	}
-
-	switch (ch.unicode()) {
-	case 'g':
-		m_gvimPending = QStringLiteral("g");
-		emit gvimStateChanged();
-		return true;
-	case 'd':
-		m_gvimPending = QStringLiteral("d");
-		emit gvimStateChanged();
-		return true;
-	case 'y':
-		m_gvimPending = QStringLiteral("y");
-		emit gvimStateChanged();
-		return true;
-	case 'G': {
-		const int count = m_gvimCountText.isEmpty() ? 0 : gvimTakeCount();
-		const int line = count > 0 ? count - 1 : lineCount() - 1;
-		gotoLine(std::clamp(line, 0, std::max(0, lineCount() - 1)));
-		m_gvimMessage = QStringLiteral("末行");
-		break;
-	}
-	case 'h':
-		for (int i = 0, count = gvimTakeCount(); i < count; ++i)
-			send(SCI_CHARLEFT);
-		break;
-	case 'j':
-		for (int i = 0, count = gvimTakeCount(); i < count; ++i)
-			send(SCI_LINEDOWN);
-		break;
-	case 'k':
-		for (int i = 0, count = gvimTakeCount(); i < count; ++i)
-			send(SCI_LINEUP);
-		break;
-	case 'l':
-		for (int i = 0, count = gvimTakeCount(); i < count; ++i)
-			send(SCI_CHARRIGHT);
-		break;
-	case '0':
-		gvimSetCaret(gvimLineStart(currentLine()));
-		break;
-	case '^': {
-		const int start = gvimLineStart(currentLine());
-		const int end = gvimLineEnd(currentLine());
-		int position = start;
-		while (position < end && (send(SCI_GETCHARAT, position) == ' '
-			|| send(SCI_GETCHARAT, position) == '\t'))
-			++position;
-		gvimSetCaret(position);
-		break;
-	}
-	case '$':
-		gvimSetCaret(gvimLineEnd(currentLine()));
-		break;
-	case 'i':
-		gvimEnterInsert();
-		break;
-	case 'a':
-		gvimEnterInsert(true);
-		break;
-	case 'o':
-		gvimEnterInsert(false, true);
-		break;
-	case 'O':
-		gvimEnterInsert(false, false, true);
-		break;
-	case ':':
-		gvimEnterCommandLine(QLatin1Char(':'));
-		break;
-	case '*': {
-		const int line = currentLine();
-		const auto text = gvimLineText(line);
-		const int offset = send(SCI_GETCURRENTPOS) - gvimLineStart(line);
-		const int column = QString::fromUtf8(text.toUtf8().left(offset)).size();
-		static const QRegularExpression word(QStringLiteral("[A-Za-z0-9_$]+"));
-		auto matches = word.globalMatch(text);
-		m_gvimMessage = QStringLiteral("光标处没有单词");
-		while (matches.hasNext()) {
-			const auto match = matches.next();
-			if (match.capturedEnd() < column)
-				continue;
-			if (match.capturedStart() <= column)
-				gvimExecuteSearch(QStringLiteral("(?<![A-Za-z0-9_$])") +
-					QRegularExpression::escape(match.captured()) + QStringLiteral("(?![A-Za-z0-9_$])"), '/');
-			break;
-		}
-		break;
-	}
-	case '/':
-		gvimEnterCommandLine(QLatin1Char('/'));
-		break;
-	case '?':
-		gvimEnterCommandLine(QLatin1Char('?'));
-		break;
-	case 'p':
-		gvimPasteLines(gvimTakeCount(), false);
-		break;
-	case 'P':
-		gvimPasteLines(gvimTakeCount(), true);
-		break;
-	case 'n':
-		gvimRepeatSearch(false);
-		break;
-	case 'N':
-		gvimRepeatSearch(true);
-		break;
-	case 'u':
-		send(SCI_UNDO);
-		m_gvimMessage = QStringLiteral("撤销");
-		break;
-	case 'x': {
-		if (!gvimEnsureWritable())
-			break;
-		const int count = gvimTakeCount();
-		const int length = static_cast<int>(send(SCI_GETTEXTLENGTH));
-		int position = static_cast<int>(send(SCI_GETCURRENTPOS));
-		send(SCI_BEGINUNDOACTION);
-		for (int i = 0; i < count && position < length; ++i)
-			send(SCI_DELETERANGE, static_cast<uptr_t>(position), 1);
-		send(SCI_ENDUNDOACTION);
-		break;
-	}
-	default:
-		if (!ch.isNull())
-			m_gvimMessage = QStringLiteral("未支持：%1").arg(ch);
-		break;
-	}
-	gvimFinishNormal();
-	return true;
 }
 
 bool EditorView::handleGvimCommandKey(QKeyEvent *event) {
@@ -4451,17 +4222,7 @@ bool EditorView::handleGvimCommandKey(QKeyEvent *event) {
 	return true;
 }
 
-void EditorView::gvimEnterInsert(bool afterCaret, bool openBelow, bool openAbove) {
-	if (openBelow || openAbove) {
-		gvimOpenLine(openBelow);
-		if (!m_gvimEnabled || m_gvimMode != GvimMode::Insert)
-			return;
-	}
-	if (afterCaret) {
-		const int line = currentLine();
-		if (static_cast<int>(send(SCI_GETCURRENTPOS)) < gvimLineEnd(line))
-			send(SCI_CHARRIGHT);
-	}
+void EditorView::gvimEnterInsert() {
 	setGvimMode(GvimMode::Insert);
 	m_gvimPending.clear();
 	m_gvimCountText.clear();
@@ -4482,13 +4243,10 @@ void EditorView::gvimEnterCommandLine(QChar prefix) {
 	emit gvimStateChanged();
 }
 
-void EditorView::gvimFinishNormal() {
-	m_gvimPending.clear();
-	m_gvimCountText.clear();
-	emit gvimStateChanged();
-}
-
 void EditorView::gvimResetPending() {
+	m_gv.op = m_gv.reg = QChar();
+	m_gv.multiplier = 1;
+	m_gv.keys.clear();
 	m_gvimPending.clear();
 	m_gvimCountText.clear();
 }
@@ -4496,13 +4254,7 @@ void EditorView::gvimResetPending() {
 int EditorView::gvimCount() const {
 	bool ok = false;
 	const int count = m_gvimCountText.toInt(&ok);
-	return ok && count > 0 ? count : 1;
-}
-
-int EditorView::gvimTakeCount() {
-	const int count = gvimCount();
-	m_gvimCountText.clear();
-	return count;
+	return ok && count > 0 ? std::min(count, 1000000) : 1;
 }
 
 int EditorView::gvimLineStart(int line) const {
@@ -4693,13 +4445,13 @@ void EditorView::gvimDeleteLines(int firstLine, int count, bool useRegister, boo
 	firstLine = std::clamp(firstLine, 0, total - 1);
 	count = std::clamp(count, 1, total - firstLine);
 	if (useRegister)
-		m_gvimRegister = gvimLinesText(firstLine, count);
+		gvSave(gvimLinesText(firstLine, count), GvimMode::VisualLine);
 	int start = gvimLineStart(firstLine);
 	int end = gvimLineEnd(firstLine + count - 1);
 	if (firstLine + count < total)
 		end = gvimLineStart(firstLine + count);
 	else if (firstLine > 0)
-		start = gvimLineStart(firstLine) - 1;
+		start = gvimLineEnd(firstLine - 1);
 	if (end <= start)
 		return;
 	if (grouped)
@@ -4710,38 +4462,6 @@ void EditorView::gvimDeleteLines(int firstLine, int count, bool useRegister, boo
 	const int remaining = lineCount();
 	if (remaining > 0)
 		gvimSetCaret(gvimLineStart(std::clamp(firstLine, 0, remaining - 1)));
-}
-
-void EditorView::gvimYankLines(int firstLine, int count) {
-	m_gvimRegister = gvimLinesText(firstLine, count);
-}
-
-void EditorView::gvimPasteLines(int count, bool before) {
-	if (m_gvimRegister.isEmpty()) {
-		m_gvimMessage = QStringLiteral("E353: 寄存器为空");
-		emit gvimStateChanged();
-		return;
-	}
-	if (!gvimEnsureWritable())
-		return;
-	const int line = currentLine();
-	const bool hasNewline = gvimLineEnd(line) < static_cast<int>(send(SCI_GETTEXTLENGTH))
-		&& send(SCI_GETCHARAT, gvimLineEnd(line)) == '\n';
-	int position = before ? gvimLineStart(line) : gvimLineEnd(line);
-	QString text = m_gvimRegister.repeated(count);
-	if (!before) {
-		if (hasNewline)
-			++position;
-		else
-			text.prepend(QLatin1Char('\n'));
-	}
-	send(SCI_BEGINUNDOACTION);
-	send(SCI_INSERTTEXT, static_cast<uptr_t>(position),
-		reinterpret_cast<sptr_t>(text.toUtf8().constData()));
-	send(SCI_ENDUNDOACTION);
-	const int targetLine = before ? line : line + 1;
-	gvimSetCaret(gvimLineStart(std::clamp(targetLine, 0, lineCount() - 1)));
-	m_gvimMessage = QStringLiteral("粘贴 %1 行").arg(count);
 }
 
 void EditorView::gvimOpenLine(bool below) {
@@ -4770,45 +4490,6 @@ bool EditorView::gvimMoveScreenLine(int delta, int count) {
 	gotoLine(line);
 	setCaretPosition(line, column);
 	return true;
-}
-
-bool EditorView::gvimBackwardWord(int count, bool bigWord) {
-	const QByteArray text = documentText().toUtf8();
-	if (text.isEmpty())
-		return false;
-	auto isWord = [bigWord](char c) {
-		if (bigWord)
-			return c != ' ' && c != '\t' && c != '\n' && c != '\r';
-		return isIdentChar(c) || static_cast<unsigned char>(c) >= 0x80;
-	};
-	int position = static_cast<int>(send(SCI_GETCURRENTPOS));
-	position = std::clamp(position, 0, static_cast<int>(text.size()) - 1);
-	for (int i = 0; i < count; ++i) {
-		if (position > 0)
-			--position;
-		while (position > 0 && !isWord(text.at(position)))
-			--position;
-		while (position > 0 && isWord(text.at(position - 1)))
-			--position;
-		while (position + 1 < text.size() && isWord(text.at(position + 1)))
-			++position;
-	}
-	gvimSetCaret(position);
-	return true;
-}
-
-void EditorView::gvimLineLastNonBlank() {
-	const int start = gvimLineStart(currentLine());
-	int position = gvimLineEnd(currentLine());
-	if (position > start)
-		--position;
-	while (position > start) {
-		const char ch = static_cast<char>(send(SCI_GETCHARAT, position));
-		if (ch != ' ' && ch != '\t')
-			break;
-		--position;
-	}
-	gvimSetCaret(position);
 }
 
 void EditorView::gvimExecuteCommandLine() {
@@ -4849,6 +4530,11 @@ void EditorView::gvimExecuteExCommand(const QString &body) {
 		emit gvimFileCommandRequested(normalized);
 		return;
 	}
+	if (command == "sp" || command == "split" || command == "vsp" || command == "vsplit"
+		|| command == "only") {
+		emit gvimFileCommandRequested(command);
+		return;
+	}
 	if (command == QLatin1String("gvoff")) {
 		setGvimEnabled(false);
 		return;
@@ -4867,8 +4553,7 @@ void EditorView::gvimExecuteExCommand(const QString &body) {
 	if (command == QLatin1String("%d")) {
 		if (!gvimEnsureWritable())
 			return;
-		m_gvimRegister = documentText() + (documentText().endsWith(QLatin1Char('\n'))
-			? QString() : QStringLiteral("\n"));
+		gvSave(gvimLinesText(0, lineCount()), GvimMode::VisualLine);
 		send(SCI_BEGINUNDOACTION);
 		send(SCI_DELETERANGE, 0, static_cast<int>(send(SCI_GETTEXTLENGTH)));
 		send(SCI_ENDUNDOACTION);
@@ -4889,9 +4574,31 @@ void EditorView::gvimExecuteExCommand(const QString &body) {
 		m_gvimMessage = QStringLiteral("第 %1 行").arg(line);
 		return;
 	}
-	if (command.startsWith(QLatin1String("s/")) || command.startsWith(QLatin1String("%s/"))) {
-		const bool wholeDocument = command.startsWith(QLatin1String("%s/"));
-		const QString spec = wholeDocument ? command.mid(1) : command;
+	static const QRegularExpression rangeCommand(
+		QStringLiteral(R"(^(?:(%|'<,'>|[0-9]+(?:,[0-9]+)?))?(s/.*|d|y)$)"));
+	const auto range = rangeCommand.match(command);
+	if (range.hasMatch()) {
+		const auto prefix = range.captured(1);
+		int first = currentLine(), last = first;
+		if (prefix == "%") {
+			first = 0;
+			last = lineCount() - 1;
+		} else if (prefix == "'<,'>") {
+			first = m_gv.rangeFirst;
+			last = m_gv.rangeLast;
+		} else if (!prefix.isEmpty()) {
+			first = prefix.section(',', 0, 0).toInt() - 1;
+			last = prefix.section(',', -1).toInt() - 1;
+		}
+		if (first < 0 || first > last || last >= lineCount()) {
+			m_gvimMessage = QStringLiteral("E16: 无效行范围");
+			return;
+		}
+		const QString spec = range.captured(2);
+		if (spec == "d" || spec == "y") {
+			gvApply(spec.front(), gvimLineStart(first), gvimLineStart(last), GvimMode::VisualLine);
+			return;
+		}
 		// 识别转义的分隔符（:s/a\/b/c/），否则正则里的 / 会把命令截断。
 		const int firstSlash = nextUnescapedSlash(spec, 1);
 		const int secondSlash = firstSlash < 0 ? -1 : nextUnescapedSlash(spec, firstSlash + 1);
@@ -4905,8 +4612,14 @@ void EditorView::gvimExecuteExCommand(const QString &body) {
 		const QString replacement = unescapeSlash(spec.mid(secondSlash + 1,
 			thirdSlash < 0 ? -1 : thirdSlash - secondSlash - 1));
 		const QString flags = thirdSlash < 0 ? QString() : spec.mid(thirdSlash + 1);
+		for (QChar flag : flags) {
+			if (flag != 'g' && flag != 'i') {
+				m_gvimMessage = QStringLiteral("未支持替换标志：%1").arg(flag);
+				return;
+			}
+		}
 		gvimReplaceInLines(pattern, replacement, flags.contains(QLatin1Char('g')),
-			wholeDocument, flags.contains(QLatin1Char('i')));
+			first, last, flags.contains(QLatin1Char('i')));
 		return;
 	}
 	if (command.startsWith(QLatin1String("g/")) && command.endsWith(QLatin1String("/d"))) {
@@ -5053,7 +4766,7 @@ void EditorView::gvimRepeatSearch(bool opposite) {
 }
 
 bool EditorView::gvimReplaceInLines(const QString &pattern, const QString &replacement,
-	bool global, bool wholeDocument, bool ignoreCase) {
+	bool global, int firstLine, int lastLine, bool ignoreCase) {
 	// vim 行为：空模式复用上一次搜索模式。
 	const QString effective = pattern.isEmpty() ? m_gvimSearchPattern : pattern;
 	if (effective.isEmpty()) {
@@ -5072,8 +4785,6 @@ bool EditorView::gvimReplaceInLines(const QString &pattern, const QString &repla
 	const int total = lineCount();
 	if (total <= 0)
 		return false;
-	const int firstLine = wholeDocument ? 0 : currentLine();
-	const int lastLine = wholeDocument ? total - 1 : currentLine();
 	const int caretLine = currentLine();
 	int changes = 0;
 	send(SCI_BEGINUNDOACTION);
@@ -5272,7 +4983,9 @@ void EditorView::setCaretPosition(int line, int byteColumn) {
 	const int clampedLine = std::max(0, line);
 	const int lineStart = static_cast<int>(send(SCI_POSITIONFROMLINE, static_cast<uptr_t>(clampedLine)));
 	const int lineEnd = static_cast<int>(send(SCI_GETLINEENDPOSITION, static_cast<uptr_t>(clampedLine)));
-	const int position = std::clamp(lineStart + std::max(0, byteColumn), lineStart, lineEnd);
+	int position = std::clamp(lineStart + std::max(0, byteColumn), lineStart, lineEnd);
+	while (position > lineStart && (send(SCI_GETCHARAT, position) & 0xc0) == 0x80)
+		--position;
 	send(SCI_SETSEL, static_cast<uptr_t>(position), static_cast<sptr_t>(position));
 	send(SCI_ENSUREVISIBLE, static_cast<uptr_t>(clampedLine));
 }
@@ -7258,6 +6971,8 @@ void EditorView::keyPressEvent(QKeyEvent *event) {
 }
 
 void EditorView::mousePressEvent(QMouseEvent *event) {
+	if (m_gvimEnabled && (gvVisual() || m_gv.blockLast >= 0))
+		gvCancel();
 	cancelPreeditForEdit();
 	if (snippetActive())
 		endSnippet();

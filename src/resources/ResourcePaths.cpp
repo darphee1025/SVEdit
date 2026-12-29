@@ -11,6 +11,7 @@ namespace {
 
 const char *kMonoFontFileName = "LXGWWenKaiMono-Medium.ttf";
 const char *kAdditionalFontFileNames[] = {
+	"SVEditLatinMono-Regular.ttf",
 	"UbuntuMono-Regular.ttf",
 	"UbuntuMono-Bold.ttf",
 	"UbuntuMono-Italic.ttf",

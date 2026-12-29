@@ -7,6 +7,8 @@
 namespace svedit {
 struct SheetStyle {
 	QColor ink, fill;
+	QString family;
+	qreal pointSize = 0;
 	bool bold = false, italic = false;
 	int format = 0;
 };

@@ -1,3 +1,5 @@
+#include "resources/FontPolicy.h"
+#include "settings/AppSettings.h"
 #include "terminal/TerminalPanel.h"
 
 #include "terminal/TerminalTheme.h"
@@ -6,7 +8,6 @@
 
 #include "app/DockPageTabs.h"
 #include "app/PanelMenuButton.h"
-#include "resources/BundledFont.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -17,7 +18,6 @@
 #include <QFileInfo>
 #include <QFont>
 #include <QFocusEvent>
-#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QInputMethodEvent>
@@ -447,23 +447,16 @@ void TerminalView::setTerminalFontSize(int pointSize)
 	applyTerminalFont();
 }
 
-void TerminalView::setTerminalFontFamily(const QString &family)
+void TerminalView::setTerminalFontFamily(const QString &family, const QString &chinese)
 {
+	m_chineseFamily = chinese;
 	m_fontFamily = family.trimmed();
 	applyTerminalFont();
 }
 
 void TerminalView::applyTerminalFont()
 {
-	QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-	QString family = m_fontFamily;
-	if (family == QLatin1String("svedit-bundled-mono")) {
-		const QString bundled = BundledFont::install().chosenFamily;
-		if (!bundled.isEmpty())
-			family = bundled;
-	}
-	if (!family.isEmpty())
-		font.setFamily(family);
+	QFont font = areaFont(terminalFont(m_fontFamily), FontChoice{{}, m_chineseFamily, 0});
 	const int base = font.pointSize() > 0 ? font.pointSize() : 10;
 	font.setPointSize(m_fontPointSize > 0 ? m_fontPointSize : std::max(8, base - 1));
 	setFont(font);
@@ -907,7 +900,7 @@ TerminalPanel::TerminalPanel(QWidget *parent)
 	layout->addWidget(m_stack, 1);
 	// 默认后端是完整终端；设置尚未下推时也先显示对应页，避免闪一下行式空白。
 	setBackend(m_backend);
-	setTerminalFontFamily(m_terminalFontFamily);
+	setTerminalFontFamily(m_terminalFontFamily, m_chineseFamily);
 	setTerminalFontSize(m_terminalFontSize);
 
 	m_childTimer = new QTimer(this);
@@ -1023,14 +1016,15 @@ void TerminalPanel::setTerminalFontSize(int pointSize)
 	}
 }
 
-void TerminalPanel::setTerminalFontFamily(const QString &family)
+void TerminalPanel::setTerminalFontFamily(const QString &family, const QString &chinese)
 {
+	m_chineseFamily = chinese;
 	m_terminalFontFamily = family.trimmed();
 	if (m_view)
-		m_view->setTerminalFontFamily(m_terminalFontFamily);
+		m_view->setTerminalFontFamily(m_terminalFontFamily, m_chineseFamily);
 	for (GhosttyTerminalView *view : m_sessions) {
 		if (view)
-			view->setTerminalFontFamily(m_terminalFontFamily);
+			view->setTerminalFontFamily(m_terminalFontFamily, m_chineseFamily);
 	}
 }
 
@@ -1511,7 +1505,7 @@ int TerminalPanel::newSession(const QString &directory,
 	auto *view = new GhosttyTerminalView(this);
 	view->setObjectName(QStringLiteral("ghosttyTerminal"));
 	view->setShellOverride(m_shellOverride);
-	view->setTerminalFontFamily(m_terminalFontFamily);
+	view->setTerminalFontFamily(m_terminalFontFamily, m_chineseFamily);
 	view->setTerminalFontSize(m_terminalFontSize);
 	view->setPathContext([this, view] { return sessionDirectory(view); },
 		[this] { return m_projectRootProvider ? m_projectRootProvider() : QString(); });

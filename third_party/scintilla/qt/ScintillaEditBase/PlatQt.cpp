@@ -148,7 +148,8 @@ public:
 	explicit FontAndCharacterSet(const FontParameters &fp) : characterSet(fp.characterSet) {
 		pfont = std::make_unique<QFont>();
 		pfont->setStyleStrategy(ChooseStrategy(fp.extraFontFlag));
-		pfont->setFamily(QString::fromUtf8(fp.faceName));
+		// SVEdit uses unit separators between ordered fallback families.
+		pfont->setFamilies(QString::fromUtf8(fp.faceName).split(QChar(0x1f)));
 		pfont->setPointSizeF(fp.size);
 		pfont->setBold(static_cast<int>(fp.weight) > 500);
 		pfont->setStretch(QStretchFromFontStretch(fp.stretch));

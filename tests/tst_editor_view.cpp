@@ -368,6 +368,17 @@ private slots:
 		QCOMPARE(raw.styleName(), QStringLiteral("Medium"));
 	}
 
+	void mixedFontListForEditorAndInputMethod() {
+		EditorView view;
+		const QStringList names{"Ubuntu Mono", BundledFont::install().chosenFamily, QString(80, 'x')};
+		view.setFontFamily(names.first(), names.mid(1));
+		view.setDocumentText(QStringLiteral("text 中文"));
+		const auto font = static_cast<QWidget *>(&view)->inputMethodQuery(Qt::ImFont).value<QFont>();
+		QCOMPARE(font.families(), names);
+		view.setFontFamily({});
+		QCOMPARE(view.resolvedFontFamily(), BundledFont::install().chosenFamily);
+	}
+
 	void ubuntuMonoIsBundledWithAllStyles() {
 		const BundledFontReport &report = BundledFont::install();
 		const BundledFontEntry *ubuntu = nullptr;
@@ -3141,6 +3152,193 @@ private slots:
 		view.setDocumentText(QStringLiteral("a:\n\tb: 1\n"));
 		view.formatDocument();
 		QCOMPARE(view.documentText(), QStringLiteral("a:\n  b: 1\n"));
+	}
+
+	void gvimVisualBlockEdits() {
+		EditorView view;
+		const auto original = QStringLiteral("ab中文\ncd34\nef56");
+		view.setDocumentText(original);
+		view.setGvimEnabled(true);
+		auto block = [&] { QTest::keyClick(&view, Qt::Key_V, Qt::ControlModifier); };
+		QTest::keyClicks(&view, "l");
+		block();
+		QCOMPARE(view.gvimMode(), EditorView::GvimMode::VisualBlock);
+		QTest::keyClicks(&view, "2jl");
+		QCOMPARE(int(view.send(SCI_GETSELECTIONS)), 3);
+		QVERIFY(view.gvimInfoText().endsWith("3,3"));
+		QTest::keyClicks(&view, "d");
+		QCOMPARE(view.documentText(), QStringLiteral("a文\nc4\ne6"));
+		QTest::keyClicks(&view, "P");
+		QCOMPARE(view.documentText(), original);
+		QTest::keyClicks(&view, "gg0");
+		block();
+		QTest::keyClicks(&view, "2jI// ");
+		QTest::keyClick(&view, Qt::Key_Escape);
+		QCOMPARE(view.documentText(), QStringLiteral("// ab中文\n// cd34\n// ef56"));
+		QCOMPARE(view.send(SCI_GETSELECTIONS), 1);
+		QTest::keyClicks(&view, "u");
+		QCOMPARE(view.documentText(), original);
+		QTest::keyClicks(&view, "G0");
+		block();
+		QTest::keyClicks(&view, "2klc");
+		QVERIFY(view.insertCommittedText(QStringLiteral("输入")));
+		QTest::keyClick(&view, Qt::Key_Escape);
+		QCOMPARE(view.documentText(), QStringLiteral("输入中文\n输入34\n输入56"));
+		QTest::keyClicks(&view, "u");
+		QCOMPARE(view.documentText(), original);
+	}
+
+	void gvimBlockColumnsAndReadOnly() {
+		EditorView view;
+		view.send(SCI_SETTABWIDTH, 4);
+		const QString original = QStringLiteral("abcd\n\tfoo\nx\n\n1234");
+		view.setDocumentText(original);
+		view.setGvimEnabled(true);
+		auto block = [&] {
+			QTest::keyClicks(&view, "gg02l");
+			QTest::keyClick(&view, Qt::Key_V, Qt::ControlModifier);
+			QTest::keyClicks(&view, "4j");
+		};
+		block();
+		QTest::keyClicks(&view, "d");
+		QCOMPARE(view.documentText(), QStringLiteral("abd\n   foo\nx\n\n124"));
+		QTest::keyClicks(&view, "u");
+		QCOMPARE(view.documentText(), original);
+		block();
+		QTest::keyClicks(&view, "A!");
+		QTest::keyClick(&view, Qt::Key_Escape);
+		QCOMPARE(view.documentText(), QStringLiteral("abc!d\n   ! foo\nx  !\n   !\n123!4"));
+		QTest::keyClicks(&view, "u");
+		block();
+		QTest::keyClicks(&view, "$A;");
+		QTest::keyClick(&view, Qt::Key_Escape);
+		QCOMPARE(view.documentText(), QStringLiteral("abcd;\n\tfoo;\nx;\n;\n1234;"));
+		QTest::keyClicks(&view, "u");
+		view.send(SCI_SETREADONLY, 1);
+		block();
+		QTest::keyClicks(&view, "d");
+		QVERIFY(view.gvimDetailText().contains("E45"));
+		QTest::keyClick(&view, Qt::Key_Escape);
+		block();
+		QTest::keyClicks(&view, "y");
+		QCOMPARE(view.documentText(), original);
+		QCOMPARE(view.gvimMode(), EditorView::GvimMode::Normal);
+	}
+
+	void gvimVisualRangesAndRegisters() {
+		EditorView view;
+		view.setDocumentText(QStringLiteral("中文abc\n中文def\n中文ghi"));
+		view.setGvimEnabled(true);
+		QTest::keyClicks(&view, "vl");
+		QCOMPARE(view.selectedText(), QStringLiteral("中文"));
+		QTest::keyClicks(&view, "\"ay");
+		QTest::keyClicks(&view, "Vjd");
+		QCOMPARE(view.documentText(), QStringLiteral("中文ghi"));
+		QTest::keyClicks(&view, "\"aP");
+		QCOMPARE(view.documentText(), QStringLiteral("中文中文ghi"));
+		QTest::keyClicks(&view, "uuggVj:s/./X/");
+		QTest::keyClick(&view, Qt::Key_Return);
+		QCOMPARE(view.documentText(), QStringLiteral("X文abc\nX文def\n中文ghi"));
+		QTest::keyClicks(&view, ":2,3d");
+		QTest::keyClick(&view, Qt::Key_Return);
+		QCOMPARE(view.documentText(), QStringLiteral("X文abc"));
+	}
+
+	void gvimWordsAndChanges() {
+		EditorView view;
+		view.setDocumentText(QStringLiteral("sig_a[0] foo 中文\nsig_b[1] bar"));
+		view.setGvimEnabled(true);
+		QTest::keyClicks(&view, "w");
+		QCOMPARE(view.currentColumn(), 5);
+		QTest::keyClicks(&view, "%");
+		QCOMPARE(view.currentColumn(), 7);
+		QTest::keyClicks(&view, "B");
+		QCOMPARE(view.currentColumn(), 0);
+		QTest::keyClicks(&view, "WE");
+		QCOMPARE(view.currentColumn(), 11);
+		QTest::keyClicks(&view, "bciwport");
+		QTest::keyClick(&view, Qt::Key_Escape);
+		QCOMPARE(view.documentText(), QStringLiteral("sig_a[0] port 中文\nsig_b[1] bar"));
+		QTest::keyClicks(&view, "j.");
+		QCOMPARE(view.documentText(), QStringLiteral("sig_a[0] port 中文\nsig_b[1] port"));
+		QTest::keyClicks(&view, "u");
+		QCOMPARE(view.documentText(), QStringLiteral("sig_a[0] port 中文\nsig_b[1] bar"));
+		QTest::keyClicks(&view, "ggd2W");
+		QCOMPARE(view.documentText(), QStringLiteral("中文\nsig_b[1] bar"));
+		QTest::keyClicks(&view, "rX");
+		QCOMPARE(view.documentText(), QStringLiteral("X文\nsig_b[1] bar"));
+		QTest::keyClicks(&view, "lCdone");
+		QTest::keyClick(&view, Qt::Key_Escape);
+		QCOMPARE(view.documentText(), QStringLiteral("Xdone\nsig_b[1] bar"));
+	}
+
+	void gvimFindMarksMacrosAndFolds() {
+		EditorView view;
+		view.setDocumentText(QStringLiteral("a,b,c\n  def\nghi"));
+		view.setGvimEnabled(true);
+		QTest::keyClicks(&view, "f,;");
+		QCOMPARE(view.currentColumn(), 3);
+		QTest::keyClicks(&view, ",");
+		QCOMPARE(view.currentColumn(), 1);
+		QTest::keyClicks(&view, "tc");
+		QCOMPARE(view.currentColumn(), 3);
+		QTest::keyClicks(&view, "Fa");
+		QCOMPARE(view.currentColumn(), 0);
+		QTest::keyClicks(&view, "j$ma");
+		QTest::keyClicks(&view, "ggI//");
+		QTest::keyClick(&view, Qt::Key_Escape);
+		QTest::keyClicks(&view, "'a");
+		QCOMPARE(view.currentColumn(), 2);
+		QTest::keyClicks(&view, "\x60" "a");
+		QCOMPARE(view.currentColumn(), 4);
+		QTest::keyClicks(&view, "ggqa0I>");
+		QTest::keyClick(&view, Qt::Key_Escape);
+		QTest::keyClicks(&view, "jq@a@@");
+		QCOMPARE(view.documentText(), QStringLiteral(">//a,b,c\n  >def\n>ghi"));
+		view.send(SCI_SETFOLDLEVEL, 0, SC_FOLDLEVELBASE | SC_FOLDLEVELHEADERFLAG);
+		view.send(SCI_SETFOLDLEVEL, 1, SC_FOLDLEVELBASE + 1);
+		QTest::keyClicks(&view, "ggzc");
+		QVERIFY(!view.send(SCI_GETLINEVISIBLE, 1));
+		QTest::keyClicks(&view, "zo");
+		QVERIFY(view.send(SCI_GETLINEVISIBLE, 1));
+	}
+
+	void gvimOperatorsAndAnchoredSubstitution() {
+		EditorView view;
+		view.setDocumentText(QStringLiteral("one two 中文\nthree four\nfive"));
+		view.setGvimEnabled(true);
+		QTest::keyClicks(&view, "dw");
+		QCOMPARE(view.documentText(), QStringLiteral("two 中文\nthree four\nfive"));
+		QTest::keyClicks(&view, "yw$p");
+		QCOMPARE(view.documentText(), QStringLiteral("two 中文two \nthree four\nfive"));
+		QTest::keyClicks(&view, "0wd$");
+		QCOMPARE(view.documentText(), QStringLiteral("two \nthree four\nfive"));
+		QTest::keyClicks(&view, "0sT");
+		QTest::keyClick(&view, Qt::Key_Escape);
+		QCOMPARE(view.documentText(), QStringLiteral("Two \nthree four\nfive"));
+		QTest::keyClicks(&view, "Vj:s/^/# /");
+		QTest::keyClick(&view, Qt::Key_Return);
+		QCOMPARE(view.documentText(), QStringLiteral("# Two \n# three four\nfive"));
+		QTest::keyClicks(&view, "u");
+		QCOMPARE(view.documentText(), QStringLiteral("Two \nthree four\nfive"));
+		QTest::keyClicks(&view, "gg0>>");
+		QVERIFY(view.documentText().startsWith(" ") || view.documentText().startsWith("\t"));
+		QTest::keyClicks(&view, "<<");
+		QCOMPARE(view.documentText(), QStringLiteral("Two \nthree four\nfive"));
+	}
+
+	void gvimUnicodeDelete() {
+		EditorView view;
+		view.setDocumentText(QStringLiteral("a中文😀b\n下一行"));
+		view.setGvimEnabled(true);
+		QTest::keyClicks(&view, "lx");
+		QCOMPARE(view.documentText(), QStringLiteral("a文😀b\n下一行"));
+		QTest::keyClicks(&view, "2x");
+		QCOMPARE(view.documentText(), QStringLiteral("ab\n下一行"));
+		QTest::keyClicks(&view, "5x");
+		QCOMPARE(view.documentText(), QStringLiteral("a\n下一行"));
+		QTest::keyClicks(&view, "uuu");
+		QCOMPARE(view.documentText(), QStringLiteral("a中文😀b\n下一行"));
 	}
 
 	void gvimNormalPageViewport() {

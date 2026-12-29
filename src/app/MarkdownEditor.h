@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QWidget>
+#include "settings/AppSettings.h"
 #include <QImage>
 #include <QVector>
 
@@ -25,6 +26,7 @@ signals:
 	void openDocument(const QString &file, const QString &fragment);
 public:
 	MarkdownEditor(EditorView *editor, QAction *mode);
+	void setFonts(const AppSettings &settings);
 	void refresh(const QString &theme);
 	void focusText();
 	bool eventFilter(QObject *watched, QEvent *event) override;
@@ -47,6 +49,10 @@ private:
 	void follow(const QString &href);
 	void insertMarkup(const QString &kind);
 	QString displaySource(QList<QPair<QString, QString>> &tables);
+	void applyDocumentFonts();
+	bool m_explicitHeadingSize = false;
+	QFont m_bodyFont, m_headingFont, m_codeFont;
+	bool m_overrideBody = false, m_overrideHeading = false, m_overrideCode = false;
 	QTextEdit *m_reader;
 	QLabel *m_notice;
 	QTimer *m_refresh;

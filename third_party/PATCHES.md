@@ -35,6 +35,10 @@
 - 回归证据：`tst_editor_view::dumpRulerDoesNotClipTopVisibleLine`（回退本补丁即失败：
   「视口最顶一行的文字被裁掉了（只剩行号）」）。
 
+### 补丁 P03：编辑器与输入法共用字体列表
+
+SVEdit 在 SCI_STYLESETFONT 的单个 UTF-8 字符串中用 U+001F 分隔有序字体名。Qt 端口 PlatQt.cpp 和 ScintillaEditBase.cpp 同步解码。输入法查询先读取所需字节数，再分配缓冲区，避免长字体列表超出原有的 64 字节。单字体不含分隔符。回归见 tst_editor_view::mixedFontListForEditorAndInputMethod。
+
 ### 5.6.7 → 5.6.9 升级记录（2026-11-04）
 
 - 上游 5.6.8（2026-10-31）：行首定位不再强制排版以提速、词素缓存上限 30→40 字节、字符类别与大小写转换升到 Unicode 17、

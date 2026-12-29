@@ -150,6 +150,16 @@ QJsonObject toJson(const AppSettings &settings) {
 	QJsonObject root;
 	root.insert(QStringLiteral("version"), 1);
 	root.insert(QStringLiteral("fontFamily"), settings.fontFamily);
+	QJsonObject fonts;
+	for (auto it = settings.fonts.cbegin(); it != settings.fonts.cend(); ++it) {
+		const auto &choice = it.value();
+		if (!choice.empty())
+			fonts.insert(it.key(), QJsonObject{{"latin", choice.latin}, {"chinese", choice.chinese}, {"size", choice.size}});
+	}
+	if (!fonts.isEmpty())
+		root.insert("fonts", fonts);
+	if (settings.useWorkbookFonts)
+		root.insert("useWorkbookFonts", true);
 	root.insert(QStringLiteral("workspaceRoot"), settings.workspaceRoot);
 	QJsonObject driveOverrides;
 	for (auto it = settings.doubleClickDriveOverrides.cbegin(); it != settings.doubleClickDriveOverrides.cend(); ++it)
@@ -259,6 +269,13 @@ QJsonObject toJson(const AppSettings &settings) {
 
 AppSettings fromJson(const QJsonObject &root) {
 	AppSettings settings;
+	const auto fonts = root.value("fonts").toObject();
+	for (auto it = fonts.begin(); it != fonts.end(); ++it) {
+		const auto row = it.value().toObject();
+		settings.fonts.insert(it.key(), FontChoice{row.value("latin").toString(),
+			row.value("chinese").toString(), row.value("size").toInt()});
+	}
+	settings.useWorkbookFonts = root.value("useWorkbookFonts").toBool();
 	if (root.contains(QStringLiteral("fontFamily")))
 		settings.fontFamily = root.value(QStringLiteral("fontFamily")).toString();
 	if (root.contains(QStringLiteral("workspaceRoot")))
@@ -645,7 +662,8 @@ QString taskPriorityTitle(TaskPriority priority) {
 }
 
 bool AppSettings::operator==(const AppSettings &other) const {
-	return fontFamily == other.fontFamily && workspaceRoot == other.workspaceRoot
+	return fonts == other.fonts && useWorkbookFonts == other.useWorkbookFonts
+		&& fontFamily == other.fontFamily && workspaceRoot == other.workspaceRoot
 		&& doubleClickDriveOverrides == other.doubleClickDriveOverrides
 		&& projectFile == other.projectFile
 		&& fileTreeHistoryLimit == other.fileTreeHistoryLimit
@@ -765,6 +783,17 @@ AppSettings SettingsStore::sanitized(AppSettings settings) {
 	}
 	// 字体家族只保留非空值；是否存在由应用侧按 QFontDatabase 再校验一次
 	settings.fontFamily = settings.fontFamily.trimmed();
+	for (auto it = settings.fonts.begin(); it != settings.fonts.end();) {
+		auto &choice = it.value();
+		choice.latin = choice.latin.trimmed();
+		choice.chinese = choice.chinese.trimmed();
+		if (choice.size)
+			choice.size = std::clamp(choice.size, 6, 48);
+		if (choice.empty())
+			it = settings.fonts.erase(it);
+		else
+			++it;
+	}
 	settings.workspaceRoot = settings.workspaceRoot.trimmed();
 	settings.projectFile = settings.projectFile.trimmed();
 	settings.fileTreeHistoryLimit = std::clamp(settings.fileTreeHistoryLimit, 1, 500);

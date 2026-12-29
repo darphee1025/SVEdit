@@ -55,6 +55,7 @@ public:
 	/// 画布上不再显示摘要，信息通过状态栏“提示”按钮查看。
 	QStringList summaryLines() const { return m_summaryLines; }
 	/// 运行时切换主题：更新画布缓存色、侧栏与标题，不重排布局。
+	void refreshFonts();
 	void applyTheme(const QString &themeId);
 
 signals:

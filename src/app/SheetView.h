@@ -7,8 +7,11 @@ class QTableView;
 class QToolBar;
 namespace svedit {
 class SheetModel;
+struct AppSettings;
 class SheetView final : public QWidget {
+	Q_OBJECT
 public:
+	void applyFonts(const AppSettings &settings);
 	SheetView(QWidget *parent, QToolBar *bar);
 	void load(const QByteArray &bytes, bool csv);
 	void focusSearch();

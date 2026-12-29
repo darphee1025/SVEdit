@@ -1,5 +1,8 @@
 #include "app/SheetView.h"
 #include "app/Workbook.h"
+#include "resources/FontPolicy.h"
+#include "settings/AppSettings.h"
+#include <QFontDatabase>
 
 #include <QAction>
 #include <QApplication>
@@ -22,6 +25,28 @@ class SheetModel final : public QAbstractTableModel {
 public:
 	explicit SheetModel(QObject *parent) : QAbstractTableModel(parent) {}
 	Workbook book;
+	QFont baseFont;
+	bool original = false;
+	QVector<QFont> styleFonts;
+	void rebuildFonts() {
+		styleFonts.clear();
+		QFontDatabase database;
+		QSet<QString> installed;
+		if (original) {
+			for (const auto &family : database.families())
+				installed.insert(family.toCaseFolded());
+		}
+		for (const auto &style : book.styles) {
+			QFont font = baseFont;
+			if (original && !style.family.isEmpty() && installed.contains(style.family.toCaseFolded()))
+				font.setFamilies(QStringList{style.family} + baseFont.families());
+			if (original && style.pointSize > 0)
+				font.setPointSizeF(style.pointSize);
+			font.setBold(style.bold);
+			font.setItalic(style.italic);
+			styleFonts.append(font);
+		}
+	}
 	const Sheet *sheet = nullptr;
 	QVector<int> rows;
 	int rowCount(const QModelIndex & = {}) const override { return rows.size(); }
@@ -44,12 +69,8 @@ public:
 			return (it->formula.isEmpty() ? it->text : "="+it->formula).toHtmlEscaped();
 		if (it->style >= 0 && it->style < book.styles.size()) {
 			const auto &style = book.styles.at(it->style);
-			if (role == Qt::FontRole && (style.bold || style.italic)) {
-				QFont font = QApplication::font();
-				font.setBold(style.bold);
-				font.setItalic(style.italic);
-				return font;
-			}
+			if (role == Qt::FontRole && (original || style.bold || style.italic))
+				return styleFonts.value(it->style, baseFont);
 			if (role == Qt::BackgroundRole && style.fill.isValid())
 				return style.fill;
 			if (role == Qt::ForegroundRole && style.ink.isValid())
@@ -95,6 +116,7 @@ SheetView::SheetView(QWidget *parent, QToolBar *bar) : QWidget(parent),
 	auto layout = new QVBoxLayout(this);
 	layout->setContentsMargins(0,0,0,0);
 	table->setObjectName("sheetTable");
+	model->baseFont = table->font();
 	table->setModel(model);
 	table->setSelectionMode(QAbstractItemView::ContiguousSelection);
 	table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -175,10 +197,31 @@ SheetView::SheetView(QWidget *parent, QToolBar *bar) : QWidget(parent),
 	});
 }
 
+void SheetView::applyFonts(const AppSettings &settings) {
+	model->original = settings.useWorkbookFonts;
+	model->baseFont = areaFont(QApplication::font(), settings.fonts.value("sheet"));
+	model->rebuildFonts();
+	applyFontToWidgetTree(table, model->baseFont);
+	detail->setFont(model->baseFont);
+	const int height = settings.fonts.value("sheet").empty()
+		? 34 : std::max(34, table->fontMetrics().height() + 6);
+	table->verticalHeader()->setDefaultSectionSize(height);
+	for (auto v : frozen) {
+		if (v) {
+			v->setFont(model->baseFont);
+			v->verticalHeader()->setDefaultSectionSize(table->verticalHeader()->defaultSectionSize());
+			v->viewport()->update();
+		}
+	}
+	table->viewport()->update();
+	arrange();
+}
+
 void SheetView::load(const QByteArray &bytes, bool csv) {
 	const int previous = tabs->currentIndex();
 	model->select(nullptr);
 	auto error = model->book.load(bytes,csv);
+	model->rebuildFonts();
 	QSignalBlocker guard(tabs);
 	while (tabs->count())
 		tabs->removeTab(0);
@@ -318,6 +361,7 @@ void SheetView::freeze() {
 		if (!model->rowCount() || !model->columnCount() || (i!=1 && !pinRow->isChecked()) || (i!=0 && !pinCol->isChecked()))
 			continue;
 		auto v = frozen[i] = new QTableView(table->viewport());
+		v->setFont(model->baseFont);
 		v->setModel(model);
 		v->setSelectionModel(table->selectionModel());
 		v->setEditTriggers(QAbstractItemView::NoEditTriggers);

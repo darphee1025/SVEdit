@@ -5,11 +5,14 @@
 #include <QToolButton>
 #include "log/RunLog.h"
 #include <QComboBox>
+#include <QCheckBox>
 #include "app/ProjectWaves.h"
 #include "Diagram.h"
 #include "app/MainWindow.h"
 #include "app/Theme.h"
 #include "app/Workbook.h"
+#include "app/SheetView.h"
+#include "resources/BundledFont.h"
 #include "app/MathRenderer.h"
 #include <QTextEdit>
 #include <QInputDialog>
@@ -507,6 +510,83 @@ private slots:
 		reader->setTextCursor(reader->document()->find("After"));
 		reader->insertPlainText("Tail");
 		QCOMPARE(w.currentEditor()->documentText(), QString::fromUtf8(raw).replace("After", "Tail"));
+	}
+	void independentDocumentFonts() {
+		QTemporaryDir dir;
+		qputenv("SVEDIT_STATE_DIR", dir.path().toUtf8());
+		AppSettings settings;
+		const auto han = BundledFont::install().chosenFamily;
+		settings.fonts["code"] = {"Ubuntu Mono", han, 0};
+		settings.fonts["markdown"] = {"Ubuntu Mono", han, 16};
+		settings.fonts["heading"] = {{}, {}, 22};
+		settings.fonts["mdCode"] = {"Ubuntu Mono", han, 14};
+		settings.fonts["sheet"] = {"Ubuntu Mono", han, 17};
+		settings.fonts["output"] = {{}, {}, 15};
+		QVERIFY(SettingsStore().save(settings));
+		const auto path = dir.filePath("fonts.md");
+		const QByteArray source("# Header\n\nBody 中文 **bold** `inline`\n\n```cpp\nint value;\n```\n");
+		QVERIFY(writeFile(path,source));
+		MainWindow w;
+		w.setRestoreOnStartup(false);
+		w.show();
+		QVERIFY(w.openPath(path));
+		QCOMPARE(w.currentEditor()->resolvedFontFamily(), QString("Ubuntu Mono"));
+		QCOMPARE(QApplication::font().pointSize(), 12);
+		auto *log = w.findChild<QPlainTextEdit *>("logText");
+		auto *issues = w.findChild<QTreeWidget *>("issueTree");
+		QVERIFY(log && issues);
+		QCOMPARE(log->font().pointSize(), 15);
+		QCOMPARE(issues->font().pointSize(), 15);
+		auto *reader = w.currentEditor()->findChild<QTextEdit *>("markdownText");
+		QVERIFY(reader);
+		QTRY_VERIFY(reader->toPlainText().contains("Header"));
+		auto format = [reader](const QString &text) { return reader->document()->find(text).charFormat(); };
+		QCOMPARE(format("Body").fontPointSize(), 16.0);
+		QCOMPARE(format("Header").fontPointSize(), 22.0);
+		QCOMPARE(format("inline").fontPointSize(), 14.0);
+		QCOMPARE(format("value").fontPointSize(), 14.0);
+		QCOMPARE(format("inline").font().families().value(0), QString("Ubuntu Mono"));
+		QCOMPARE(format("Header").font().pointSize(), 22);
+		QVERIFY(format("bold").fontWeight() >= QFont::Bold);
+		QCOMPARE(w.currentEditor()->documentText().toUtf8(), source);
+
+		QVERIFY(w.openPath(QFINDTESTDATA("fixtures/registers.xlsx")));
+		auto *sheet = w.currentEditor()->findChild<SheetView *>();
+		auto *table = w.currentEditor()->findChild<QTableView *>("sheetTable");
+		QVERIFY(sheet && table);
+		QCOMPARE(table->font().pointSize(), 17);
+		auto title = table->model()->index(0,0);
+		QVERIFY(title.data(Qt::FontRole).value<QFont>().bold());
+		QCOMPARE(title.data(Qt::FontRole).value<QFont>().pointSize(), 17);
+		QAction *preferences = nullptr;
+		for (auto *action : w.findChildren<QAction *>())
+			if (action->shortcut() == QKeySequence("Ctrl+,"))
+				preferences = action;
+		QVERIFY(preferences);
+		QTimer::singleShot(0, &w, [] {
+			auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+			if (!dialog)
+				return;
+			dialog->findChild<QCheckBox *>("useWorkbookFonts")->setChecked(true);
+			dialog->findChild<QSpinBox *>("sheetFontSize")->setValue(19);
+			dialog->findChild<QSpinBox *>("uiFontSize")->setValue(13);
+			dialog->findChild<QSpinBox *>("panelFontSize")->setValue(14);
+			dialog->accept();
+		});
+		preferences->trigger();
+		QCOMPARE(table->font().pointSize(), 19);
+		QCOMPARE(QApplication::font().pointSize(), 13);
+		QCOMPARE(w.currentEditor()->pointSize(), 12);
+		QCOMPARE(log->font().pointSize(), 15);
+		QVERIFY(SettingsStore().load().useWorkbookFonts);
+		QCOMPARE(title.data(Qt::FontRole).value<QFont>().pointSize(), 11);
+		QVERIFY(w.currentEditor()->writeProtected());
+		const auto csv = dir.filePath("data.csv");
+		QVERIFY(writeFile(csv, "signal,name\nA,中文\n"));
+		QVERIFY(w.openPath(csv));
+		auto *csvTable = w.currentEditor()->findChild<QTableView *>("sheetTable");
+		QVERIFY(csvTable);
+		QCOMPARE(csvTable->font().pointSize(), 19);
 	}
 	void workbookReadOnlyAndSheets() {
 		QTemporaryDir dir;

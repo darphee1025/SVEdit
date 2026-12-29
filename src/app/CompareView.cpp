@@ -1,3 +1,4 @@
+#include "resources/FontPolicy.h"
 #include "app/CompareView.h"
 
 #include "analysis/LineDiff.h"
@@ -367,7 +368,11 @@ void CompareView::applyEditorSettings(EditorView *editor, const QString &path) {
 	if (!editor)
 		return;
 	editor->setTheme(themeById(m_settings.theme).editor);
-	editor->setFontFamily(m_settings.fontFamily);
+	const auto families = codeFont(m_settings).families();
+	if (m_settings.fonts.value("code").empty())
+		editor->setFontFamily(m_settings.fontFamily);
+	else
+		editor->setFontFamily(families.value(0), families.mid(1));
 	editor->setPointSize(m_settings.pointSize);
 	editor->setLineSpacingFactor(m_settings.lineSpacing);
 	editor->setLineNumbersVisible(m_settings.showLineNumbers);

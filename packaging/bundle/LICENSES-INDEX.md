@@ -11,6 +11,7 @@
 | Scintilla | 5.6.9 | HPND（Historical Permission Notice and Disclaimer） | `Scintilla-License.txt` | 第三方源码，本地补丁说明见 `PATCHES.md` |
 | Lexilla | 5.5.4 | HPND | `Lexilla-License.txt` | 提供 Verilog/SystemVerilog 词法器 |
 | 霞鹜文楷等宽（LXGW WenKai Mono） | Medium | SIL Open Font License 1.1 | `OFL-LXGWWenKai.txt` | <https://github.com/lxgw/LxgwWenKai>；随包字体文件 SHA-256 见下 |
+| SVEdit Latin Mono | Regular | SIL Open Font License 1.1 | `OFL-LXGWWenKai.txt` | 从随包霞鹜文楷等宽提取并重命名的西文子集，用于中英文分别选字 |
 | Ubuntu Mono | 0.80 | Ubuntu Font Licence 1.0 | `UbuntuFontLicence-1.0.txt` | <https://fonts.google.com/specimen/Ubuntu+Mono>；Copyright 2011 Canonical Ltd.；四个字重随包，SHA-256 见下 |
 | 拼音词库（词条） | — | MIT | `phrase-pinyin-data-MIT.txt` | <https://github.com/mozillazg/phrase-pinyin-data> |
 | 拼音词库（单字读音） | — | MIT | `pinyin-data-MIT.txt` | <https://github.com/mozillazg/pinyin-data> |
@@ -32,6 +33,7 @@
 
 ```text
 字体  LXGWWenKaiMono-Medium.ttf  2a5e5c09d65225ad6619c7f4799d824b00c3239921b9e44245c079ad07941b33
+字体  SVEditLatinMono-Regular.ttf  ec2952c747d4e90263b7b24f1e5fac2eaacdc9d5b108c292558adeb7d181c754
 字体  UbuntuMono-Regular.ttf     b35dd9d2131d5d83a9b87fe9ad22c6288fa3d17688d43302c14da29812417d63
 字体  UbuntuMono-Bold.ttf        11f15c3a6bbd998a8695fdefb3475931c3789aa035d7546f2efe78e83b352f6b
 字体  UbuntuMono-Italic.ttf      960b2bc286c2ff7d49073303858c65e1fc9013c17a971b61123b02c39454ef75

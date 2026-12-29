@@ -88,7 +88,20 @@ struct ProjectFilesState {
 	}
 };
 
+// 未指定的语言和字号沿用该区域原有设置，避免升级时固化机器上的字体。
+struct FontChoice {
+	QString latin;
+	QString chinese;
+	int size = 0;
+	bool operator==(const FontChoice &other) const {
+		return latin == other.latin && chinese == other.chinese && size == other.size;
+	}
+	bool empty() const { return latin.isEmpty() && chinese.isEmpty() && !size; }
+};
+
 struct AppSettings {
+	QMap<QString, FontChoice> fonts;
+	bool useWorkbookFonts = false;
 	QString fontFamily; ///< 空 = 随包霞鹜文楷等宽
 	QString workspaceRoot; ///< 上次打开的工作目录（不存在时忽略）
 	QMap<QString, bool> doubleClickDriveOverrides; ///< 项目规范路径 → 本机双击追踪偏好

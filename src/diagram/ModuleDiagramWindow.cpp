@@ -1,3 +1,4 @@
+#include "resources/FontPolicy.h"
 #include "diagram/ModuleDiagramWindow.h"
 
 #include "diagram/ElkLayoutBridge.h"
@@ -956,7 +957,7 @@ private:
 			sb.index = i;
 			sb.rect = layout.rect;
 			sb.title = shortName;
-			QFont titleFont = QApplication::font();
+			QFont titleFont = diagramFont(QApplication::font());
 			titleFont.setBold(true);
 			const QFontMetricsF titleMetrics(titleFont);
 			sb.titleWidth = std::min(titleMetrics.horizontalAdvance(shortName),
@@ -1163,7 +1164,7 @@ private:
 			sb.index = i;
 			sb.rect = layout.rect;
 			sb.title = shortName;
-			QFont titleFont = QApplication::font();
+			QFont titleFont = diagramFont(QApplication::font());
 			titleFont.setBold(true);
 			const QFontMetricsF titleMetrics(titleFont);
 			sb.titleWidth = std::min(titleMetrics.horizontalAdvance(shortName),
@@ -1612,9 +1613,9 @@ private:
 	void paintContent(QPainter &painter) const {
 		painter.setRenderHint(QPainter::Antialiasing, true);
 		painter.setRenderHint(QPainter::TextAntialiasing, true);
-		QFont ui = QApplication::font();
+		QFont ui = diagramFont(QApplication::font());
 		ui.setPointSize(std::max(8, ui.pointSize()));
-		QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+		QFont mono = diagramFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 		mono.setPointSize(std::max(8, ui.pointSize() - 1));
 		paintElkContent(painter, ui, mono);
 	}
@@ -2985,6 +2986,11 @@ ModuleDiagramWindow::ModuleDiagramWindow(const ModuleGraph &graph, const AppSett
 			.arg(QString::number(initialMs / 1000.0, 'f', 1)));
 	});
 	updateSummary();
+}
+
+void ModuleDiagramWindow::refreshFonts() {
+	if (m_canvas)
+		m_canvas->refresh();
 }
 
 void ModuleDiagramWindow::applyTheme(const QString &themeId) {

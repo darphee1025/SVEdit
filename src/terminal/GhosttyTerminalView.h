@@ -47,7 +47,7 @@ public:
 	/// 终端字号（磅）；0 = 跟随界面默认。
 	void setTerminalFontSize(int pointSize);
 	/// 终端字体家族；空 = 跟随系统等宽。
-	void setTerminalFontFamily(const QString &family);
+	void setTerminalFontFamily(const QString &family, const QString &chinese = {});
 	QString plainText() const;
 	/// 程序用 OSC 0/2 设置的标题（已去掉控制字符与多余空白）；空串表示没有。
 	QString title() const { return m_title; }
@@ -151,7 +151,7 @@ private:
 	QString m_workingDirectory;
 	QMap<QString, QString> m_lastEnv;
 	QString m_shellOverride;
-	QString m_fontFamilyOverride;
+	QString m_fontFamilyOverride, m_chineseFamily;
 	int m_fontPointOverride = 0;
 	QFont m_font;
 	QFont m_boldFont;

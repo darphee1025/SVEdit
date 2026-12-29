@@ -2,7 +2,9 @@
 
 RTL 设计与验证工作台。项目波形扫描整个工程目录并优先列出 sim 下的 VCD、FST 和 FSDB。
 
-应用内下拉菜单跟随界面字号。macOS 用户打开 DMG 后，将 SVEdit 拖到同一窗口中的 Applications 即可安装。
+[设置 → 字体](docs/使用指南/31-语法高亮与主题.md)可分别设置源码、界面、面板、Markdown 正文与标题及代码、Excel / CSV、日志与问题、终端和图表的中英文字体与字号。支持混排预览和逐项还原，旧设置继续生效。应用内下拉菜单跟随界面字号。
+
+macOS 用户打开 DMG 后，将 SVEdit 拖到同一窗口中的 Applications 即可安装。
 
 SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代码编辑器，专注 Verilog / SystemVerilog / UVM
 的日常阅读、搜索、跳转与信号追踪。它不是完整的 IDE，也不替代仿真、综合或时序分析工具。
@@ -13,18 +15,18 @@ SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代�
 
 本仓库基于 [linshi-2026/svedit](https://cnb.cool/linshi-2026/svedit) 的 v261213.0，保留上游提交历史。感谢原作者 shilin、linshi 及各位贡献者。本分支的 SVEdit 主程序采用 [MIT 许可证](LICENSE)。第三方代码、字体、词库与运行库沿用各自许可证，见[组件清单](packaging/bundle/LICENSES-INDEX.md)。
 
-[下载 v261220.2 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261220.2)
+[下载 v261229.0 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261229.0)
 
 | 平台 | 下载 | 使用方式 |
 |---|---|---|
-| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261220.2/SVEdit-v261220.2-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
-| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261220.2/SVEdit-v261220.2-macOS-arm64.zip) | 解压后打开 SVEdit.app |
+| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261229.0/SVEdit-v261229.0-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
+| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261229.0/SVEdit-v261229.0-macOS-arm64.zip) | 解压后打开 SVEdit.app |
 | Windows x64 | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-Windows-x64-v261213.1.zip) | 解压到可写目录，运行 SVEdit.exe |
-| CentOS 7.9 / RHEL 兼容 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261220.2/svedit-centos7-v261220.2.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
+| CentOS 7.9 / RHEL 兼容 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261229.0/svedit-centos7-v261229.0.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
 | deepin 25 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.tar.gz) | 自带 Qt6，解压后运行 `./svedit` |
 | deepin 25 amd64 | [DEB](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.deb) | 使用系统 Qt6，执行 `sudo apt install ./svedit-deepin25-v261213.1.deb` |
 
-[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261220.2/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261220.2)
+[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261229.0/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261229.0)
 
 macOS 应用使用本地临时签名，未公证。Windows 绿色版未签名，使用独立终端。
 
@@ -97,7 +99,7 @@ open dist/SVEdit.app
 - 标签可拖出为独立编辑窗口（带路径栏与状态行，关闭时归位或按设置关闭其中的标签）。
 - 新建模板、用户 `.tmpl` / `.snippet`、文件头与模块例化生成。
 - 五页签搜索、项目搜索、任务标签（源码里加粗正体、按优先级着色并与任务面板同色）、问题面板、当前 HDL 文件实时结构与预处理诊断、非注释代码行含非英文字符的警告（注释与字符串除外，可 `lint_off` 抑制）、内置 Lint、slang/Verilator 及带 VCS/Xcelium 模板的自定义工具。
-- 自然宽度标签、超长当前标签栏内省略与 `»N` 折叠搜索、文件对比（左右/上下分栏或单页合并视图，「比较选项」里可忽略空白、忽略文件头或全部注释）、按相对路径并排的只读文件夹对比（单栏五列 / 双栏左右两树 + 中间差异列，逐行对齐、滚动同步）、Perforce 多选添加/版本历史/提交、完整终端或行式终端、GV 三态模式（Normal 下按 `*` 高亮完整标识符）与内置拼音（六套候选框主题、,/. 翻页、大小写保留，以及 HDL/UVM 注释词组、视频编解码优先词、分段/整句/简拼/纠错与本地学习）。
+- 自然宽度标签、超长当前标签栏内省略与 `»N` 折叠搜索、文件对比（左右/上下分栏或单页合并视图，「比较选项」里可忽略空白、忽略文件头或全部注释）、按相对路径并排的只读文件夹对比（单栏五列 / 双栏左右两树 + 中间差异列，逐行对齐、滚动同步）、Perforce 多选添加/版本历史/提交、完整终端或行式终端、GV 模式（`v/V/Ctrl+V` 字符、行和块选，块插入与粘贴，组合命令、重复修改、宏、标记、折叠和分栏，`*` 高亮完整标识符）与内置拼音（六套候选框主题、,/. 翻页、大小写保留，以及 HDL/UVM 注释词组、视频编解码优先词、分段/整句/简拼/纠错与本地学习）。
 
 完整操作、项目文件语法、参数与边界见[使用指南](docs/使用指南/00-导读.md)；应用内按 **F1**
 可查找同一份指南构建出的离线 HTML。

@@ -1,3 +1,4 @@
+#include "app/FontSettingsPage.h"
 #include "app/SettingsDialog.h"
 
 #include "app/FileManagerLauncher.h"
@@ -9,10 +10,7 @@
 #include "input/PinyinUserDialog.h"
 #include "lint/LintTool.h"
 #include "perforce/Perforce.h"
-#include "resources/BundledFont.h"
 #include "resources/ResourcePaths.h"
-#include "resources/SystemFonts.h"
-#include "resources/UserFonts.h"
 
 #include <QAction>
 #include <QCheckBox>
@@ -25,7 +23,6 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QStandardPaths>
-#include <QFontDatabase>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -142,8 +139,8 @@ SettingsDialog::SettingsDialog(const AppSettings &settings,
 	setSizeGripEnabled(true);
 	const QRect available = screen() ? screen()->availableGeometry()
 		: QRect(0, 0, 1280, 800);
-	const int preferredWidth = qBound(600, 640, available.width() - 80);
-	const int preferredHeight = qBound(440, 520, available.height() - 80);
+	const int preferredWidth = qBound(600, 780, available.width() - 80);
+	const int preferredHeight = qBound(440, 680, available.height() - 80);
 	setMinimumSize(qMin(600, available.width() - 80), qMin(440, available.height() - 80));
 	resize(preferredWidth, preferredHeight);
 
@@ -196,146 +193,8 @@ SettingsDialog::SettingsDialog(const AppSettings &settings,
 	}
 	layout->addWidget(tabs, 1);
 
-	// ---- 字体 ----
-	// 字体页内容高度随界面字号变化；放进滚动区，避免默认窗口高度下说明文字被裁掉。
-	auto *fontScroll = new QScrollArea(this);
-	fontScroll->setWidgetResizable(true);
-	fontScroll->setFrameShape(QFrame::NoFrame);
-	auto *fontPage = new QWidget;
-	auto *fontForm = new QFormLayout(fontPage);
-	fontForm->setContentsMargins(8, 8, 8, 8);
-	fontForm->setVerticalSpacing(6);
-	// 用普通下拉而不是 QFontComboBox：后者的取值/默认项语义含糊（实测默认显示应用字体，
-	// 按确定会把"随包字体"悄悄改成它），这里显式列出"随包"与系统等宽字体。
-	m_fontCombo = new QComboBox(fontPage);
-	m_fontCombo->setObjectName(QStringLiteral("settingsFontCombo"));
-	m_fontCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-	m_fontCombo->setMinimumContentsLength(18);
-	m_fontCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-	m_fontCombo->addItem(QStringLiteral("随包：霞鹜文楷等宽"), QString());
-	const BundledFontReport &bundledReport = BundledFont::install();
-	for (const BundledFontEntry &entry : bundledReport.entries) {
-		if (entry.defaultFont || entry.family.isEmpty())
-			continue;
-		m_fontCombo->addItem(QStringLiteral("随包：%1").arg(entry.displayName), entry.family);
-	}
-	UserFonts::rescan();
-	// Qt5/CentOS 7 基线没有 fontconfig，主动扫描标准目录里的等宽字体补进 Qt 字体库。
-	// 这些家族按文件名已筛过等宽，不能再依赖 isFixedPitch（部分字体的元数据并不可靠）。
-	const QStringList discoveredSystemFamilies = SystemFonts::registerMonoFonts();
-	QFontDatabase database;
-	QSet<QString> listedFamilies;
-	QSet<QString> bundledFamilies;
-	for (const BundledFontEntry &entry : bundledReport.entries)
-		bundledFamilies.insert(entry.family.toCaseFolded());
-	bundledFamilies.insert(bundledReport.chosenFamily.toCaseFolded());
-	bundledFamilies.insert(BundledFont::resolvedFamily(settings.pointSize).toCaseFolded());
-	const auto isBundledFamily = [&](const QString &family) {
-		return bundledFamilies.contains(family.toCaseFolded());
-	};
-	// Qt5 的 families() 是非静态成员，Qt6 为静态；用实例调用两边都成立
-	for (const QString &family : database.families()) {
-		if (isBundledFamily(family))
-			continue;
-		const bool discovered = discoveredSystemFamilies.contains(family, Qt::CaseInsensitive);
-		if (discovered || database.isFixedPitch(family)) {
-			m_fontCombo->addItem(family, family);
-			listedFamilies.insert(family);
-		}
-	}
-	// 个别 Qt 版本对刚注册的应用字体不会立刻刷新 families()，直接补齐扫描结果。
-	for (const QString &family : discoveredSystemFamilies) {
-		if (isBundledFamily(family) || listedFamilies.contains(family))
-			continue;
-		m_fontCombo->addItem(family, family);
-		listedFamilies.insert(family);
-	}
-	const QStringList customFamilies = UserFonts::families();
-	if (!customFamilies.isEmpty()) {
-		m_fontCombo->insertSeparator(m_fontCombo->count());
-		for (const QString &family : customFamilies) {
-			if (isBundledFamily(family) || listedFamilies.contains(family))
-				continue;
-			m_fontCombo->addItem(QStringLiteral("%1（自定义）").arg(family), family);
-			listedFamilies.insert(family);
-		}
-	}
-	if (settings.fontFamily.isEmpty()) {
-		m_fontCombo->setCurrentIndex(0);
-	} else {
-		int index = m_fontCombo->findData(settings.fontFamily);
-		if (index < 0) {
-			m_fontCombo->addItem(settings.fontFamily, settings.fontFamily);
-			index = m_fontCombo->count() - 1;
-		}
-		m_fontCombo->setCurrentIndex(index);
-	}
-	fontForm->addRow(QStringLiteral("代码/界面字体："), m_fontCombo);
-
-	auto *fontDirEdit = new QLineEdit(
-		QDir::toNativeSeparators(UserFonts::fontDirectory()), fontPage);
-	fontDirEdit->setReadOnly(true);
-	fontDirEdit->setCursorPosition(0);
-	fontDirEdit->setToolTip(fontDirEdit->text());
-	fontForm->addRow(QStringLiteral("自定义字体目录："), fontDirEdit);
-
-	auto *fontHint = new QLabel(QStringLiteral(
-		"把 .ttf / .otf / .ttc 放进去，重新打开本窗口即可出现；系统等宽字体也会自动列出。"),
-		fontPage);
-	fontHint->setWordWrap(true);
-	fontHint->setMinimumWidth(0);
-	fontHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-	fontHint->setTextInteractionFlags(Qt::TextSelectableByMouse);
-	fontForm->addRow(fontHint);
-	auto *openFontDir = new QPushButton(QStringLiteral("打开字体目录"), fontPage);
-	connect(openFontDir, &QPushButton::clicked, this, [] {
-		const QString directory = UserFonts::fontDirectory();
-		filemanager::reveal(directory, directory);
-	});
-	auto *fontDirRow = new QWidget(fontPage);
-	auto *fontDirLayout = new QHBoxLayout(fontDirRow);
-	fontDirLayout->setContentsMargins(0, 0, 0, 0);
-	fontDirLayout->addWidget(openFontDir);
-	fontDirLayout->addStretch(1);
-	fontForm->addRow(fontDirRow);
-
-	m_pointSize = new QSpinBox(fontPage);
-	m_pointSize->setRange(6, 48);
-	m_pointSize->setSuffix(QStringLiteral(" pt"));
-	m_pointSize->setValue(settings.pointSize);
-	fontForm->addRow(QStringLiteral("代码字号："), m_pointSize);
-
-	m_uiPointSize = new QSpinBox(fontPage);
-	m_uiPointSize->setRange(0, 32);
-	m_uiPointSize->setSpecialValueText(QStringLiteral("跟随系统"));
-	m_uiPointSize->setSuffix(QStringLiteral(" pt"));
-	m_uiPointSize->setToolTip(QStringLiteral("菜单、对话框、文件树、大纲等界面文字；代码区字号独立设置"));
-	m_uiPointSize->setValue(settings.uiPointSize);
-	fontForm->addRow(QStringLiteral("界面字号："), m_uiPointSize);
-
-	m_panelPointSize = new QSpinBox(fontPage);
-	m_panelPointSize->setRange(6, 36);
-	m_panelPointSize->setSuffix(QStringLiteral(" pt"));
-	m_panelPointSize->setValue(settings.panelPointSize);
-	m_panelPointSize->setToolTip(QStringLiteral("文件树、项目层次、UVM 层次、大纲、任务、搜索和信号追踪面板"));
-	fontForm->addRow(QStringLiteral("面板字号："), m_panelPointSize);
-	auto *uiSizeHint = new QLabel(
-		QStringLiteral("界面字号=菜单/对话框/导航；面板字号=停靠面板内容；代码字号=编辑器。"
-			"中文缺字时自动回退随包霞鹜文楷等宽。"),
-		fontPage);
-	uiSizeHint->setWordWrap(true);
-	uiSizeHint->setMinimumWidth(0);
-	uiSizeHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-	fontForm->addRow(uiSizeHint);
-
-	m_lineSpacing = new QDoubleSpinBox(fontPage);
-	m_lineSpacing->setRange(0.8, 3.0);
-	m_lineSpacing->setSingleStep(0.05);
-	m_lineSpacing->setDecimals(2);
-	m_lineSpacing->setValue(settings.lineSpacing);
-	fontForm->addRow(QStringLiteral("行距倍数："), m_lineSpacing);
-	fontScroll->setWidget(fontPage);
-	tabs->addTab(fontScroll, QStringLiteral("字体"));
+	m_fonts = new FontSettingsPage(settings, tabs);
+	tabs->addTab(m_fonts, QStringLiteral("字体"));
 
 	// ---- 编辑 ----
 	auto *editPage = new QWidget(this);
@@ -1066,17 +925,13 @@ AppSettings SettingsDialog::settings() const {
 
 AppSettings SettingsDialog::collect() {
 	AppSettings result = m_settings;
-	result.fontFamily = m_fontCombo->currentData().toString();
-	result.pointSize = m_pointSize->value();
-	result.uiPointSize = m_uiPointSize->value();
-	result.panelPointSize = m_panelPointSize->value();
+	m_fonts->store(result);
 	result.signalCycleTimeoutSeconds = m_signalCycleTimeout->value();
 	result.fileTreeHistoryLimit = m_fileTreeHistoryLimit->value();
 	result.notificationMaxCount = m_notificationMaxCount->value();
 	result.notificationMaxAgeDays = m_notificationMaxAgeDays->value();
 	result.tabConversion = m_tabConversion->currentData().toString();
 	result.detachedCloseBehavior = m_detachedClose->currentData().toString();
-	result.lineSpacing = m_lineSpacing->value();
 	result.useTabs = m_useTabs->isChecked();
 	result.tabWidth = m_tabWidth->value();
 	result.indentWidth = m_indentWidth->value();
@@ -1974,10 +1829,7 @@ void SettingsDialog::reject() {
 void SettingsDialog::resetToDefaults() {
 	// 只重置窗口里的控件；点“确定”才会写盘，取消仍然不动配置
 	const AppSettings defaults;
-	m_fontCombo->setCurrentIndex(0);
-	m_pointSize->setValue(defaults.pointSize);
-	m_uiPointSize->setValue(defaults.uiPointSize);
-	m_panelPointSize->setValue(defaults.panelPointSize);
+	m_fonts->restore(defaults);
 	m_signalCycleTimeout->setValue(defaults.signalCycleTimeoutSeconds);
 	m_fileTreeHistoryLimit->setValue(defaults.fileTreeHistoryLimit);
 	m_notificationMaxCount->setValue(defaults.notificationMaxCount);
@@ -1995,7 +1847,6 @@ void SettingsDialog::resetToDefaults() {
 	m_dimInactiveBranches->setChecked(defaults.dimInactiveBranches);
 	m_tabConversion->setCurrentIndex(0);
 	m_detachedClose->setCurrentIndex(0);
-	m_lineSpacing->setValue(defaults.lineSpacing);
 	m_useTabs->setChecked(defaults.useTabs);
 	m_tabWidth->setValue(defaults.tabWidth);
 	m_indentWidth->setValue(defaults.indentWidth);

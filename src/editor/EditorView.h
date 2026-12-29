@@ -173,7 +173,7 @@ public:
 	/// 应用当前选择的字体；空家族表示随包字体，返回实际使用的家族名。
 	QString applyBundledFont();
 	/// 设置代码字体家族；空字符串回到随包字体，字体缺失时回退并提示。
-	void setFontFamily(const QString &family);
+	void setFontFamily(const QString &family, const QStringList &fallback = {});
 	QString resolvedFontFamily() const;
 
 	void setDocumentText(const QString &text);
@@ -256,12 +256,15 @@ public:
 
 	enum class GvimMode {
 		Normal,
+		Visual,
+		VisualLine,
+		VisualBlock,
 		Insert,
 		CommandLine,
 	};
 	Q_ENUM(GvimMode)
 
-	/// GV模式：Normal/Insert/Command-line 三态，按键由内置 vi 层解释。
+	/// GV模式：Normal/Visual/Insert/Command-line，按键由内置 vi 层解释。
 	void setGvimEnabled(bool enabled);
 	bool gvimEnabled() const { return m_gvimEnabled; }
 	GvimMode gvimMode() const { return m_gvimMode; }
@@ -396,29 +399,48 @@ private:
 	bool keyMayModify(const QKeyEvent *event) const;
 	bool handleGvimKey(QKeyEvent *event);
 	bool handleGvimNormalKey(QKeyEvent *event);
+	bool gvVisual() const;
+	void gvKey(QChar ch);
+	void gvReplay(QString keys, int count);
+	void gvCancel();
+	void gvShowSelection();
+	void gvApply(QChar op, int from, int to, GvimMode shape);
+	void gvPut(int count, bool before);
+	void gvSave(const QString &text, GvimMode shape);
+	void gvBeginInsert(int pos);
+	void gvEndInsert();
+	void gvChanged();
+	void gvMove(const QString &motion, int count);
+	int gvWord(int pos, QChar motion, int count) const;
+	int gvClass(int pos, bool big) const;
+	int gvNext(int pos) const;
+	int gvPrev(int pos) const;
+	int gvColumn(int pos) const;
+	int gvAt(int line, int column, bool materialize = false);
+	int gvFirst(int line) const;
+	QString gvText(int start, int end) const;
+	void gvReplace(int start, int end, const QString &text);
+	void gvBlock(QChar op, int first, int last, int left, int right);
+	void gvIndent(int first, int last, bool right);
+	void gvFold(QChar command);
+	void gvAdjustPositions(int position, int length, bool inserted);
 	bool handleGvimCommandKey(QKeyEvent *event);
 	/// 统一切换 GV 模式：普通模式块光标，插入/命令行竖线。
 	void setGvimMode(GvimMode mode);
 	void updateGvimCaret();
-	void gvimEnterInsert(bool afterCaret = false, bool openBelow = false, bool openAbove = false);
+	void gvimEnterInsert();
 	void gvimEnterCommandLine(QChar prefix);
-	void gvimFinishNormal();
 	void gvimResetPending();
 	int gvimCount() const;
-	int gvimTakeCount();
 	void gvimDeleteLines(int firstLine, int count, bool useRegister, bool grouped);
-	void gvimYankLines(int firstLine, int count);
-	void gvimPasteLines(int count, bool before);
 	void gvimOpenLine(bool below);
 	bool gvimMoveScreenLine(int delta, int count);
-	bool gvimBackwardWord(int count, bool bigWord);
-	void gvimLineLastNonBlank();
 	void gvimExecuteCommandLine();
 	void gvimExecuteExCommand(const QString &body);
 	void gvimExecuteSearch(const QString &pattern, QChar direction);
 	void gvimRepeatSearch(bool opposite);
 	bool gvimReplaceInLines(const QString &pattern, const QString &replacement,
-		bool global, bool wholeDocument, bool ignoreCase = false);
+		bool global, int firstLine, int lastLine, bool ignoreCase);
 	void gvimDeleteMatchingLines(const QString &pattern);
 	void gvimReadFileAfterLine(const QString &path);
 	bool gvimSearchSelect(const QString &pattern, bool backward, bool wrap = true);
@@ -566,12 +588,31 @@ private:
 	qreal m_lineSpacing = 1.25;
 	QString m_resolvedFamily;
 	QString m_fontFamily;
+	QStringList m_fontFallback;
 	bool m_columnSelectionMode = false;
 	bool m_gvimEnabled = false;
 	GvimMode m_gvimMode = GvimMode::Normal;
 	QString m_gvimPending;
 	QString m_gvimCountText;
-	QString m_gvimRegister;
+	struct GvRegister {
+		QString text;
+		GvimMode shape = GvimMode::Visual;
+	};
+	struct GvState {
+		int anchor = 0, cursor = 0, desiredColumn = -1;
+		bool toEnd = false;
+		QChar op, reg, recording, lastMacro, find, target;
+		int multiplier = 1;
+		QHash<QChar, GvRegister> registers;
+		QHash<QChar, int> marks;
+		QHash<QChar, QString> macros;
+		QString keys, repeat;
+		bool replaying = false, inserting = false;
+		int insertAt = 0, insertLength = 0;
+		int blockLast = -1, blockColumn = 0;
+		bool blockAppend = false;
+		int rangeFirst = -1, rangeLast = -1;
+	} m_gv;
 	QString m_gvimCommand;
 	QChar m_gvimCommandPrefix = QLatin1Char(':');
 	QString m_gvimMessage;

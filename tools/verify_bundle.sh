@@ -45,6 +45,7 @@ else
 	bad "缺少随包字体 $FONT"
 fi
 for spec in \
+	"SVEditLatinMono-Regular.ttf:ec2952c747d4e90263b7b24f1e5fac2eaacdc9d5b108c292558adeb7d181c754" \
 	"UbuntuMono-Regular.ttf:b35dd9d2131d5d83a9b87fe9ad22c6288fa3d17688d43302c14da29812417d63" \
 	"UbuntuMono-Bold.ttf:11f15c3a6bbd998a8695fdefb3475931c3789aa035d7546f2efe78e83b352f6b" \
 	"UbuntuMono-Italic.ttf:960b2bc286c2ff7d49073303858c65e1fc9013c17a971b61123b02c39454ef75" \

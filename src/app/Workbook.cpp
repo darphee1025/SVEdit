@@ -199,6 +199,13 @@ bool loadStyles(const QByteArray &bytes, Workbook &book) {
 		if (tag == QLatin1String("font")) {
 			SheetStyle style;
 			while (xml.readNextStartElement()) {
+				if (xml.name() == QLatin1String("name"))
+					style.family = attr(xml,"val").trimmed();
+				if (xml.name() == QLatin1String("sz")) {
+					const auto size = attr(xml,"val").toDouble();
+					if (size >= 1 && size <= 96)
+						style.pointSize = size;
+				}
 				if (xml.name() == QLatin1String("b"))
 					style.bold = attr(xml,"val") != "0";
 				if (xml.name() == QLatin1String("i"))

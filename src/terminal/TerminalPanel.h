@@ -89,7 +89,7 @@ public:
 	/// 终端字号（磅）；0 = 跟随界面默认（固定字体 -1）。
 	void setTerminalFontSize(int pointSize);
 	/// 终端字体家族；空 = 跟随系统等宽字体。
-	void setTerminalFontFamily(const QString &family);
+	void setTerminalFontFamily(const QString &family, const QString &chinese = {});
 	/// 路径解析上下文与打开回调（行式终端用）。
 	void setPathContext(std::function<QString()> cwd,
 		std::function<QString()> projectRoot);
@@ -126,7 +126,7 @@ private:
 	std::function<void(const QByteArray &)> m_send;
 	QTimer *m_cursorTimer = nullptr;
 	bool m_cursorOn = true;
-	QString m_fontFamily;
+	QString m_fontFamily, m_chineseFamily;
 	int m_fontPointSize = 0;
 	std::function<QString()> m_pathCwd;
 	std::function<QString()> m_pathRoot;
@@ -159,7 +159,7 @@ public:
 	/// 终端字号（磅）；0 = 跟随界面默认。两种后端共用。
 	void setTerminalFontSize(int pointSize);
 	/// 终端字体家族；空 = 跟随系统等宽。两种后端共用。
-	void setTerminalFontFamily(const QString &family);
+	void setTerminalFontFamily(const QString &family, const QString &chinese = {});
 	QString terminalFontFamily() const { return m_terminalFontFamily; }
 	/// 当前内嵌 shell 的工作目录（读 /proc/<child>/cwd）；不可用时回退启动目录/家目录。
 	QString currentDirectory() const;
@@ -269,6 +269,7 @@ private:
 	QString m_lastDirectory;
 	QMap<QString, QString> m_lastEnv;
 	QString m_shellOverride;
+	QString m_chineseFamily;
 	QString m_terminalFontFamily = QStringLiteral("svedit-bundled-mono");
 	int m_terminalFontSize = 13;
 	int m_liveStart = 0;   // 活动行在文档中的起始位置（其后到文末都是活动行）
