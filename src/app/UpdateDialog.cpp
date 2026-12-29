@@ -1,6 +1,7 @@
 #include "app/UpdateDialog.h"
 #include "app/Version.h"
 
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -142,7 +143,8 @@ void UpdateDialog::fail(const QString &message) {
 	m_timer->stop();
 	m_step = Step::Idle;
 	m_progress->hide();
-	m_status->setText(message + "\n原版本未被替换。");
+	m_status->setText(message);
+	m_stage.reset();
 	if (m_background) {
 		emit backgroundError(message);
 		deleteLater();
@@ -223,21 +225,32 @@ void UpdateDialog::install() {
 		m_status->setText("已交给系统安装器。请确认安装结果后重新启动。");
 		return;
 	}
+#ifdef Q_OS_MACOS
+	const auto parent = updates::macInstallDirectory(QCoreApplication::applicationDirPath(),
+		"/Applications", QDir::home().filePath("Applications"));
+	if (!QDir().mkpath(parent)) {
+		fail("无法创建应用目录：" + parent);
+		return;
+	}
+	const auto pattern = QStringLiteral(".svedit-update-XXXXXX");
+#else
 	const auto parent = QFileDialog::getExistingDirectory(this, "选择安装位置，将新建独立目录并保留旧版", QDir::homePath());
 	if (parent.isEmpty()) {
 		m_download->setEnabled(true);
 		return;
 	}
+	const auto pattern = "SVEdit-" + m_release.tag + "-XXXXXX";
+#endif
 	if (!updates::verifyFile(m_path, m_release)) {
 		fail("安装包在选择目录期间发生变化，请重新下载。");
 		return;
 	}
-	m_stage = std::make_unique<QTemporaryDir>(QDir(parent).filePath("SVEdit-" + m_release.tag + "-XXXXXX"));
+	m_stage = std::make_unique<QTemporaryDir>(QDir(parent).filePath(pattern));
 	if (!m_stage->isValid()) {
-		fail("无法创建独立安装目录，请选择有写权限的位置。");
+		fail("无法在此位置创建更新目录，请检查写入权限：" + parent);
 		return;
 	}
-	m_status->setText("正在解包到 " + m_stage->path());
+	m_status->setText("正在解包并校验新版应用…");
 	if (m_package == updates::Package::MacArm) {
 		run(Step::Extract, "/usr/bin/ditto", {"-x", "-k", m_path, m_stage->path()});
 	} else {
@@ -258,9 +271,13 @@ void UpdateDialog::launch() {
 		fail("未找到有效的 SVEdit 启动程序。");
 		return;
 	}
+	const auto parent = QFileInfo(m_stage->path()).absolutePath();
+	const QString destination = m_package == updates::Package::MacArm
+		? "安装位置：" + QDir(parent).filePath("SVEdit.app") + "\n此位置已有的 SVEdit 将被替换。"
+		: "新位置：" + m_stage->path() + "\n原应用及快捷方式保持不变。";
 	if (QMessageBox::question(this, "启动新版本",
-		"校验已通过。保存未保存的文档，启动新版本并关闭当前窗口？\n新位置：" + m_stage->path()
-		+ "\n原应用及快捷方式保持不变。", QMessageBox::Yes | QMessageBox::Cancel,
+		"校验已通过。保存未保存的文档，启动新版本并关闭当前窗口？\n" + destination,
+		QMessageBox::Yes | QMessageBox::Cancel,
 		QMessageBox::Cancel) != QMessageBox::Yes || !m_prepare()) {
 		m_stage.reset();
 		m_status->setText("已取消，当前版本继续运行。");
@@ -268,14 +285,27 @@ void UpdateDialog::launch() {
 		return;
 	}
 	QProcess program;
+	program.setProcessEnvironment(m_process.processEnvironment());
+#ifdef Q_OS_MACOS
+	program.setWorkingDirectory(parent);
+	const auto error = updates::installMacApp(*m_stage, [&program](const QString &exe) {
+		program.setProgram(exe);
+		return program.startDetached();
+	});
+	if (!error.isEmpty()) {
+		fail(error);
+		return;
+	}
+	m_stage.reset();
+#else
 	program.setProgram(path);
 	program.setWorkingDirectory(m_stage->path());
-	program.setProcessEnvironment(m_process.processEnvironment());
 	if (!program.startDetached()) {
 		fail("无法启动新版本：" + program.errorString());
 		return;
 	}
 	m_stage->setAutoRemove(false);
+#endif
 	parentWidget()->close();
 }
 

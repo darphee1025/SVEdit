@@ -4,7 +4,7 @@ RTL 设计与验证工作台。项目波形扫描整个工程目录并优先列�
 
 [设置 → 字体](docs/使用指南/31-语法高亮与主题.md)可分别设置源码、界面、面板、Markdown 正文与标题及代码、Excel / CSV、日志与问题、终端和图表的中英文字体与字号。支持混排预览和逐项还原，旧设置继续生效。应用内下拉菜单跟随界面字号。
 
-macOS 用户打开 DMG 后，将 SVEdit 拖到同一窗口中的 Applications 即可安装。
+macOS 用户打开 DMG 后，将 SVEdit 拖到同一窗口中的 Applications 即可安装。新版更新器使用固定的 SVEdit.app 路径。早期版本如已安装在带日期的目录，可先退出并把新版拖入“应用程序”。
 
 SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代码编辑器，专注 Verilog / SystemVerilog / UVM
 的日常阅读、搜索、跳转与信号追踪。它不是完整的 IDE，也不替代仿真、综合或时序分析工具。
@@ -15,18 +15,18 @@ SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代�
 
 本仓库基于 [linshi-2026/svedit](https://cnb.cool/linshi-2026/svedit) 的 v261213.0，保留上游提交历史。感谢原作者 shilin、linshi 及各位贡献者。本分支的 SVEdit 主程序采用 [MIT 许可证](LICENSE)。第三方代码、字体、词库与运行库沿用各自许可证，见[组件清单](packaging/bundle/LICENSES-INDEX.md)。
 
-[下载 v261229.0 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261229.0)
+[下载 v261229.1 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261229.1)
 
 | 平台 | 下载 | 使用方式 |
 |---|---|---|
-| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261229.0/SVEdit-v261229.0-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
-| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261229.0/SVEdit-v261229.0-macOS-arm64.zip) | 解压后打开 SVEdit.app |
+| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261229.1/SVEdit-v261229.1-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
+| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261229.1/SVEdit-v261229.1-macOS-arm64.zip) | 解压后打开 SVEdit.app |
 | Windows x64 | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-Windows-x64-v261213.1.zip) | 解压到可写目录，运行 SVEdit.exe |
-| CentOS 7.9 / RHEL 兼容 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261229.0/svedit-centos7-v261229.0.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
+| CentOS 7.9 / RHEL 兼容 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261229.1/svedit-centos7-v261229.1.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
 | deepin 25 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.tar.gz) | 自带 Qt6，解压后运行 `./svedit` |
 | deepin 25 amd64 | [DEB](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.deb) | 使用系统 Qt6，执行 `sudo apt install ./svedit-deepin25-v261213.1.deb` |
 
-[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261229.0/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261229.0)
+[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261229.1/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261229.1)
 
 macOS 应用使用本地临时签名，未公证。Windows 绿色版未签名，使用独立终端。
 

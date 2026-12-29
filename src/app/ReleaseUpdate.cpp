@@ -11,6 +11,11 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSysInfo>
+#ifdef Q_OS_MACOS
+#include <QProcess>
+#include <QTemporaryDir>
+#include <stdio.h>
+#endif
 
 namespace svedit::updates {
 
@@ -114,6 +119,61 @@ bool verifyFile(const QString &path, const Release &r) {
 	QCryptographicHash hash(QCryptographicHash::Sha256);
 	return hash.addData(&file) && hash.result() == r.sha256;
 }
+
+#ifdef Q_OS_MACOS
+QString macInstallDirectory(const QString &runningDir, const QString &systemApps, const QString &userApps) {
+	// 已安装到个人应用目录的继续原位更新。旧版带日期目录、下载目录和磁盘映像
+	// 均不是安装目标，也不从这里删除用户的旧副本。
+	const auto userExeDir = QDir(userApps).filePath("SVEdit.app/Contents/MacOS");
+	if (QDir::cleanPath(runningDir) == userExeDir)
+		return userApps;
+	if (QFileInfo::exists(QDir(systemApps).filePath("SVEdit.app")))
+		return systemApps;
+	if (QFileInfo::exists(QDir(userApps).filePath("SVEdit.app")))
+		return userApps;
+	return QFileInfo(systemApps).isWritable() ? systemApps : userApps;
+}
+
+static bool isMacApp(const QString &path) {
+	const QFileInfo bundle(path);
+	const QFileInfo exe(path + "/Contents/MacOS/SVEdit");
+	const QFileInfo info(path + "/Contents/Info.plist");
+	if (bundle.isSymLink() || !bundle.isDir() || !exe.isFile() || !exe.isExecutable()
+			|| !info.isFile() || info.isSymLink() || exe.isSymLink()
+			|| exe.canonicalFilePath() != bundle.canonicalFilePath() + "/Contents/MacOS/SVEdit"
+			|| info.canonicalFilePath() != bundle.canonicalFilePath() + "/Contents/Info.plist")
+		return false;
+	QProcess readId;
+	readId.start("/usr/bin/plutil", {"-extract", "CFBundleIdentifier", "raw", info.filePath()});
+	return readId.waitForFinished(3000) && readId.exitStatus() == QProcess::NormalExit
+		&& readId.exitCode() == 0 && readId.readAllStandardOutput().trimmed() == "org.svedit.editor";
+}
+
+QString installMacApp(QTemporaryDir &stage, const std::function<bool(const QString &)> &start) {
+	if (!stage.isValid())
+		return "更新临时目录不可用。";
+	const auto incoming = stage.filePath("SVEdit.app");
+	const auto target = QFileInfo(stage.path()).absoluteDir().filePath("SVEdit.app");
+	if (!isMacApp(incoming))
+		return "新版应用标识或启动程序不正确，已取消安装。";
+	const QFileInfo existing(target);
+	const bool replace = existing.exists();
+	if (existing.isSymLink() || (replace && !isMacApp(target)))
+		return "目标不是可替换的 SVEdit 应用，已保留原文件：" + target;
+	// 同一卷内原子交换，旧版留在临时目录，启动失败时再换回。
+	const auto src = QFile::encodeName(incoming);
+	const auto dst = QFile::encodeName(target);
+	const unsigned int mode = replace ? RENAME_SWAP : RENAME_EXCL;
+	if (renamex_np(src.constData(), dst.constData(), mode) != 0)
+		return "无法安装到 " + target + "，请检查应用目录权限。";
+	if (start(target + "/Contents/MacOS/SVEdit"))
+		return {};
+	if (renamex_np(dst.constData(), src.constData(), mode) == 0)
+		return "无法启动新版，已恢复更新前的状态。";
+	stage.setAutoRemove(false);
+	return "新版启动失败且无法自动回退，已保留更新目录：" + stage.path();
+}
+#endif
 
 QString curlPath() {
 #ifdef Q_OS_WIN
