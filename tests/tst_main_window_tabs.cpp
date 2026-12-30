@@ -11677,8 +11677,13 @@ private slots:
 		QTemporaryDir dir;
 		QVERIFY(dir.isValid());
 		qputenv("SVEDIT_STATE_DIR", (dir.path() + QStringLiteral("/state")).toLocal8Bit());
+		// 反复切换项目时不弹出最近文件恢复对话框。
+		AppSettings settings;
+		settings.projectRestoreFileLimit = 0;
+		QVERIFY(SettingsStore(dir.filePath("state/settings.json")).save(settings));
+		writeScratch(dir.path(), QStringLiteral("demo.f"), "demo.sv\n");
 		const QString oldPath = writeScratch(dir.path(), QStringLiteral("old.svedit-project"),
-			"-file demo.sv\n");
+			"-f demo.f\n");
 		const QString newPath = writeScratch(dir.path(), QStringLiteral("new.svedit-project"),
 			"-doubleClickDrive\n-file demo.sv\n");
 		const QString source = writeScratch(dir.path(), QStringLiteral("demo.sv"),
@@ -11690,10 +11695,16 @@ private slots:
 			window.resize(1200, 800);
 			window.show();
 			auto *toggle = window.findChild<QAction *>(QStringLiteral("actionDoubleClickDrive"));
-			QVERIFY(toggle && !toggle->isEnabled());
+			QVERIFY(toggle && !toggle->isEnabled() && !toggle->isChecked());
 			QVERIFY(window.openProject(oldPath));
-			QVERIFY(toggle->isEnabled() && !toggle->isChecked());
+			QVERIFY(toggle->isEnabled() && toggle->isChecked());
+			toggle->trigger();
+			QVERIFY(!toggle->isChecked());
 			QVERIFY(window.openProject(newPath));
+			QVERIFY(toggle->isChecked());
+			QVERIFY(window.openProject(oldPath));
+			QVERIFY(!toggle->isChecked());
+			toggle->trigger();
 			QVERIFY(toggle->isChecked());
 			QVERIFY(window.openPath(source));
 			EditorView *editor = window.currentEditor();
@@ -11756,9 +11767,24 @@ private slots:
 		}
 		MainWindow restored;
 		restored.setRestoreOnStartup(false);
-		QVERIFY(restored.openProject(newPath));
+		QVERIFY(restored.openProject(oldPath));
 		auto *toggle = restored.findChild<QAction *>(QStringLiteral("actionDoubleClickDrive"));
 		QVERIFY(toggle && !toggle->isChecked());
+		QVERIFY(restored.openProject(newPath));
+		QVERIFY(toggle->isChecked());
+		toggle->trigger();
+		QVERIFY(!toggle->isChecked());
+		QVERIFY(restored.openProject(newPath));
+		QVERIFY(!toggle->isChecked());
+		toggle->trigger();
+		QVERIFY(toggle->isChecked());
+		auto *close = restored.findChild<QAction *>(QStringLiteral("actionCloseProject"));
+		QVERIFY(close);
+		close->trigger();
+		QVERIFY(!toggle->isEnabled() && !toggle->isChecked());
+		QFile oldConfig(oldPath);
+		QVERIFY(oldConfig.open(QIODevice::ReadOnly));
+		QCOMPARE(oldConfig.readAll(), QByteArray("-f demo.f\n"));
 		QFile config(newPath);
 		QVERIFY(config.open(QIODevice::ReadOnly));
 		QCOMPARE(config.readAll(), QByteArray("-doubleClickDrive\n-file demo.sv\n"));

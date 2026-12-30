@@ -15,18 +15,18 @@ SVEdit 是一个面向 RTL / UVM 工程师的 Linux / macOS / Windows 原生代�
 
 本仓库基于 [linshi-2026/svedit](https://cnb.cool/linshi-2026/svedit) 的 v261213.0，保留上游提交历史。感谢原作者 shilin、linshi 及各位贡献者。本分支的 SVEdit 主程序采用 [MIT 许可证](LICENSE)。第三方代码、字体、词库与运行库沿用各自许可证，见[组件清单](packaging/bundle/LICENSES-INDEX.md)。
 
-[下载 v261229.1 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261229.1)
+[下载 v261230.0 与 SHA-256 校验值](https://github.com/darphee1025/SVEdit/releases/tag/v261230.0)
 
 | 平台 | 下载 | 使用方式 |
 |---|---|---|
-| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261229.1/SVEdit-v261229.1-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
-| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261229.1/SVEdit-v261229.1-macOS-arm64.zip) | 解压后打开 SVEdit.app |
+| macOS Apple Silicon | [DMG](https://github.com/darphee1025/SVEdit/releases/download/v261230.0/SVEdit-v261230.0-macOS-arm64.dmg) | 打开磁盘映像，把 SVEdit 拖入 Applications |
+| macOS Apple Silicon | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261230.0/SVEdit-v261230.0-macOS-arm64.zip) | 解压后将 SVEdit.app 放入 Applications，升级时替换原应用 |
 | Windows x64 | [ZIP](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/SVEdit-Windows-x64-v261213.1.zip) | 解压到可写目录，运行 SVEdit.exe |
-| CentOS 7.9 / RHEL 兼容 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261229.1/svedit-centos7-v261229.1.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
+| CentOS 7.9 / RHEL 兼容 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261230.0/svedit-centos7-v261230.0.tar.gz) | 自带 Qt5，解压后运行 `./svedit` |
 | deepin 25 x86_64 | [tar.gz](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.tar.gz) | 自带 Qt6，解压后运行 `./svedit` |
 | deepin 25 amd64 | [DEB](https://github.com/darphee1025/SVEdit/releases/download/v261213.1/svedit-deepin25-v261213.1.deb) | 使用系统 Qt6，执行 `sudo apt install ./svedit-deepin25-v261213.1.deb` |
 
-[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261229.1/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261229.1)
+[SHA-256 校验文件](https://github.com/darphee1025/SVEdit/releases/download/v261230.0/SHA256SUMS) · [对应源码](https://github.com/darphee1025/SVEdit/tree/v261230.0)
 
 macOS 应用使用本地临时签名，未公证。Windows 绿色版未签名，使用独立终端。
 
@@ -86,7 +86,7 @@ open dist/SVEdit.app
 - 私有结构体转储（首行 `// Struct : …`）按头部注释自动识别并分列着色，顶部列号标尺对齐到每个数据列并支持右键切换 0/1 起；悬停或单击数据单元可看字段路径、位宽、数值与 union 分支，Cmdtype 撞数时可指定映射并记住。
 - 项目模块树、文件视图、大纲、代码地图、隐式线网标记与改动脉条。
 - F3 定义跳转（非 ANSI 端口在端口表行与方向声明行之间循环）、工具栏「赋值」跳转（跨模块先停在模块边界）、右键「向上一级 / 进入子模块」、`Ctrl+Space` HDL/UVM 补全、UVM 字段编辑器（勾选决定是否进注册块，flags/进制按字段独立、多选批量应用改动）、代码片段、符号/数字悬停提示。
-- HDL 右键信号可用五种颜色固定高亮。开启双击追踪后，双击实例名进入子模块。选中一段 RTL 按 Ctrl+W 可按源码顺序批量加入波形，macOS 也支持 Command+W。
+- HDL 右键信号可用五种颜色固定高亮。新旧项目默认支持双击信号追踪驱动、Shift + 双击查看负载、双击实例名进入子模块。可在「项目 → 双击信号追踪驱动」按项目关闭。选中一段 RTL 按 Ctrl+W 可按源码顺序批量加入波形，macOS 也支持 Command+W。
 - 内置 VCD/FST 查看器支持前后跳变、上升沿和下降沿、X/Z 搜索、游标吸附、按时间定位与返回上次缩放。
 - 新建项目和直接打开的 .f、.lst 默认双击 HDL 信号跳到驱动，Shift + 双击查看负载。双击跨层追踪可逐步回看连接。打开波形时仅追加历史，其他情况下自动显示日志，点击历史位置可回到源码。可在「项目」菜单按工程开关，已有项目保留原来的选词行为。
 - 驱动/负载追踪树、信号路径图、只读模块图与可导出的 PNG。

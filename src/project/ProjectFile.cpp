@@ -234,7 +234,7 @@ QString projectFileCommentHeader() {
 		"#   -include <目录>           头文件搜索目录，可重复\n"
 		"#   -define <NAME[=VALUE]>    工程宏，可重复\n"
 		"#   -env <NAME=VALUE>         项目级环境变量，供 $VAR / ${VAR} 展开\n"
-		"#   -doubleClickDrive        默认双击信号追踪驱动\n"
+		"#   -doubleClickDrive        双击信号追踪驱动（默认开启，可在项目菜单关闭）\n"
 		"#   -top <模块名>             顶层模块，可重复；留空自动识别\n"
 		"#   -uvm_home <目录>          UVM 源码根目录（例如 uvm-1800.2-2020.3.2）\n"
 		"#   -uvm                      加载 uvm_home/src 下的 .sv/.svh，供阅读与跳转\n"
@@ -579,8 +579,6 @@ ResolvedProject loadFileListProject(const QString &fileListPath, const QString &
 	config.baseDir = resolvedBase;
 	config.workspaceRoot = info.absolutePath();
 	config.filelistRelativeToFile = false;
-	const auto suffix = info.suffix().toLower();
-	config.doubleClickDrive = suffix == QStringLiteral("f") || suffix == QStringLiteral("lst");
 
 	EnvExpander expander(config.projectDir, config.env);
 	FileListOptions options;
